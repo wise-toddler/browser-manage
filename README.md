@@ -31,7 +31,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_get_tab_activity` | Open duration, last visited, idle time per tab | Extension |
 | `browser_get_stale_tabs` | Find tabs idle longer than threshold | Extension |
 | **Multi-Profile** | | |
-| `browser_list_profiles` | List all connected browser profiles | Registry |
+| `browser_list_profiles` | List all connected browser profiles with display name | Registry |
 | `browser_search_all_tabs` | Search tabs across all profiles | Extension |
 | **Page automation** (background tabs, no focus) | | |
 | `browser_read_page` | Role/name tree with stable `[ref=N]` | Extension |
@@ -62,17 +62,40 @@ All extension-based tools take `--profile`: the name you gave the profile in the
 ## Setup
 
 ### 1. Install Extension
-1. Open `edge://extensions` or `chrome://extensions`
+1. Open `edge://extensions`, `chrome://extensions` or `brave://extensions`
 2. Enable "Developer mode"
 3. Click "Load unpacked" → select `extension/` folder
 4. Repeat for each browser profile you want to manage
 
+Developer mode is per profile. A profile with it off disables the unpacked extension on the next reload (`browser_reload_extension` included), and that profile drops out of `browser_list_profiles` until you turn it back on.
+
+On Linux, `--load-extension=/path/to/browser-manage/extension` in the launch flags of Brave or Chromium (e.g. `~/.config/brave-flags.conf`) loads it in every profile at start instead. Google Chrome 137 and later ignores that flag; load unpacked there.
+
 ### 2. Install Native Host
 ```bash
 cd native-host
-./install.sh
+./install.sh            # extension id derived from ../extension's path
+./install.sh <ext-id>   # or the id chrome://extensions shows
 ```
-This registers the native messaging host for Chrome and Edge.
+This registers the native messaging host for every Chromium-family browser found on the machine (Chrome, Chromium, Brave, Brave Origin, Edge; Linux and macOS). Unpacked extensions get their id from the directory path, so the browser must load the extension from that same path. The manifest points at a generated `native-host/run-host.sh` that pins the `python3` found at install time (a browser started from the Dock or an app menu has a minimal PATH).
+
+Re-run `install.sh` after pulling an update that touches `native-host/` (the manifest path and launcher are generated, and `host.py` no longer carries a machine-specific interpreter path).
+
+A Brave profile registers as `brave-<id>` even though Brave's user agent says Chrome: the extension reads its brand from the UA client hints (`navigator.userAgentData.brands`) and from `navigator.brave`, both available to its service worker.
+
+### 2b. Firefox family (Firefox, Mullvad Browser)
+
+The same sources run in Firefox 140+ (tab groups and the built-in data consent need it) from a separate manifest (`extension/manifest.firefox.json`, gecko id `tab-manager@browser-manage`).
+
+1. Run `extension/build-firefox.sh`. It stages the build in `dist/firefox/`.
+2. Run `native-host/install.sh`. It writes the host manifest to `~/.mozilla/native-messaging-hosts/` on Linux and to `~/Library/Application Support/Mozilla/NativeMessagingHosts/` on macOS. Mullvad Browser reads the Mozilla path too.
+3. Install the add-on. Pick one:
+   - **Signed (release Firefox):** install the signed `.xpi` from the project's releases. The maintainer makes it once per version with `build-firefox.sh --sign`, using the AMO API credentials of the account that owns the add-on id (`WEB_EXT_API_KEY`, `WEB_EXT_API_SECRET`).
+   - **Unsigned from source (Mullvad, ESR, Developer Edition, Nightly):** close the browser. Add `user_pref("xpinstall.signatures.required", false);` to the profile's `user.js`. Write a file named `tab-manager@browser-manage` into the profile's `extensions/` directory, with the absolute path of `dist/firefox/` as its only content. The browser loads the add-on from that directory on every start. After a rebuild, `browser_reload_extension` loads the new code.
+   - **Temporary:** `about:debugging#/runtime/this-firefox` > **Load Temporary Add-on** > `dist/firefox/manifest.json`. The browser removes it on restart.
+4. In `about:addons` > Tab Manager for LLM, set **Run in Private Windows** to Allow (Mullvad is always private). Under **Permissions and data**, allow access to all websites.
+
+The profile registers as `firefox-<id>` or `mullvad-<id>`, with the display name `Firefox` or `Mullvad`. Firefox has no `chrome.debugger`, so tools use debugger-free paths: screenshots use `tabs.captureTab` (visible viewport, works on background tabs), input uses DOM events, and scripts run through `scripting.executeScript`. Console and network capture, viewport emulation, and per-tab memory return `unsupported`.
 
 ### 3. Configure MCP Server
 Add to Claude settings:
@@ -94,11 +117,17 @@ Or manually in `~/.claude/settings.json`:
 
 ## Multi-Profile Support
 
-Each browser profile generates a unique ID (stored in `chrome.storage.local`) and registers itself in `/tmp/tab-manager-registry.json`. The native host creates per-profile IPC files:
+Each browser profile generates a unique ID (stored in `chrome.storage.local`) and registers itself in `/tmp/tab-manager-registry.json`. The browser part of the id is `chrome`, `brave` or `edge`, from the extension's UA client hint brands (Brave's user agent alone says Chrome). The native host creates per-profile IPC files:
 
 ```
 /tmp/tab-manager-edge-<profile-id>.sock      # one per browser profile (file IPC fallback: ...-cmd.json)
 ```
+
+### Profile names
+
+`browser_list_profiles` adds the display name the browser shows for each profile (`Work`, `Personal`, or the account name of a signed-in profile that kept its default local name). The server reads the extension's `profileId` from each profile's extension storage with a small built-in LevelDB reader (Snappy tables and logs; the record with the highest sequence number wins, so a copied profile is not confused with the original), then takes the name from the browser's `Local State`. A name set in the extension popup overrides it. It scans the usual user data dirs for Chrome, Chromium, Brave, Brave Origin and Edge on Linux (`$XDG_CONFIG_HOME` honoured) and macOS. `BROWSER_MANAGE_USER_DATA_DIRS` (`os.pathsep`-separated `browser=path` entries) replaces the list for discovery and for `install.sh`; a bare path counts for every browser. Firefox-family browsers are named after the browser (`Firefox`, `Mullvad`). The `profile` argument of every tool accepts the id, a part of it, the display name, `browser/name` (`edge/Work`, for a name two browsers share), or the profile directory name (`Default`, `Work`).
+
+A tool called without `profile` returns an error that lists the active profiles. `bm.py` resolves its profile argument through the same rules (it used to carry its own table): `bm status work` needs a profile named Work. A `profile` that matches several entries (Chrome and Edge both with a profile named `Personal`, say) is an error that lists the candidates; use `browser/name` or the id then.
 
 ## Memory Hog Detection
 
@@ -122,6 +151,8 @@ browser-manage/
 └── mcp-server/
     ├── server.py              # thin: lists/dispatches from the tool registry
     ├── ipc.py                 # profile registry + socket transport (file IPC fallback)
+    ├── browser_dirs.py        # where each browser keeps its profiles (shared with native-host/install.sh)
+    ├── profiles_meta.py       # profile display names (Local State + extension storage)
     ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions
     ├── analysis.py            # cleanup categories, PR status, dispose classifier
     └── tests/test_host_ipc.py

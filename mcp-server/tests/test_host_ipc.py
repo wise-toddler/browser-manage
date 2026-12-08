@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import importlib.util
 import json
 import os
 import random
@@ -14,11 +15,17 @@ import threading
 import time
 
 TMP = tempfile.mkdtemp(prefix="tm-ipc-")
+# Never the developer's live browser profiles (test_profiles_meta.py covers those paths)
+os.environ["BROWSER_MANAGE_USER_DATA_DIRS"] = os.path.join(TMP, "no-browsers")
 # Must be set before ipc/tools import: they read it once
 os.environ["TAB_MANAGER_DIR"] = TMP
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.dirname(HERE)
 HOST = os.path.join(os.path.dirname(SERVER_DIR), "native-host", "host.py")
+# host.py as a module (its main() only runs under __main__), for its pure helpers
+_spec = importlib.util.spec_from_file_location("host", HOST)
+host = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(host)
 sys.path.insert(0, SERVER_DIR)
 
 import ipc  # noqa: E402
@@ -63,7 +70,7 @@ class FakeExtension:
         self.proc = subprocess.Popen([sys.executable, HOST, "chrome-extension://test/"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, env={**os.environ, "TAB_MANAGER_DIR": TMP})
         self.lock = threading.Lock()
-        self.send({"action": "identify", "payload": {"browser": "edge", "profile": "testprof", "name": "Work"}})
+        self.send({"action": "identify", "payload": {"browser": "edge", "profile": "testprof", "name": "Work", "extensionId": "abcdefghijklmnopabcdefghijklmnop"}})
         threading.Thread(target=self.loop, daemon=True).start()
 
     def send(self, msg):
@@ -101,14 +108,24 @@ def wait_for(cond, timeout=5):
 
 
 def entry():
-    return ipc.resolve_profile(PROFILE)
+    return ipc.lookup_profile(PROFILE)[0]
 
 
 def main():
+    cases = {"Edge": "edge", "brave": "brave", "../x": "unknown", "": "unknown", None: "unknown", "a/b": "unknown"}
+    for value, want in cases.items():
+        assert host.safe_name(value, "unknown") == want, (value, host.safe_name(value, "unknown"))
+    print("PASS safe_name: the extension's browser name is lower-cased and limited to letters and digits")
+    good = "abcdefghijklmnopabcdefghijklmnop"
+    for value, want in {good: good, "../../..": None, good.upper(): None, "q" * 32: None, None: None}.items():
+        assert host.safe_extension_id(value) == want, (value, host.safe_extension_id(value))
+    print("PASS safe_extension_id: only a 32-letter a-p id reaches the registry")
     ext = FakeExtension()
     assert wait_for(lambda: entry() and entry().get("sock") and os.path.exists(entry()["sock"])), "host never registered a socket"
     sock = entry()["sock"]
     assert oct(os.stat(sock).st_mode & 0o777) == "0o600", oct(os.stat(sock).st_mode & 0o777)
+    assert (entry()["browser"], entry()["extension_id"]) == ("edge", "abcdefghijklmnopabcdefghijklmnop"), entry()
+
     print("PASS socket registered with 0600:", sock)
 
     r = ipc.send_extension_command("echo", {"hello": "world"}, profile=PROFILE)
