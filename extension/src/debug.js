@@ -5,6 +5,8 @@ import { isForeignFrameError, sleep } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
+// full=true (read_network out_path): the body goes to a file, so only the worker's memory limits it
+const BODY_FULL_CAP = 64 * 1024 * 1024;
 const LOAD_WAIT_MS = 10000;
 const DURATION_MAX_MS = 60000;
 // tabId -> capture. A stopped capture keeps its buffers (active=false) so it can still be read after the
@@ -231,7 +233,7 @@ function decodeBody(body, base64, mime) {
   return { body, base64: true };
 }
 
-export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit = 100, clear = false, requestId } = {}) {
+export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit = 100, clear = false, requestId, full = false } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const { cap, started, error } = await ensure(tabId);
   if (error) return { error };
@@ -241,7 +243,8 @@ export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit
     try {
       const r = await withDebugger(tabId, cmd => cmd('Network.getResponseBody', { requestId }));
       const { body, base64 } = decodeBody(r.body, r.base64Encoded, e?.mime);
-      return { requestId, url: e?.url, status: e?.status, mime: e?.mime, base64: !!base64, length: body.length, truncated: body.length > BODY_CAP, body: body.slice(0, BODY_CAP) };
+      const cap = full ? BODY_FULL_CAP : BODY_CAP;
+      return { requestId, url: e?.url, status: e?.status, mime: e?.mime, base64: !!base64, length: body.length, truncated: body.length > cap, body: body.slice(0, cap) };
     } catch (err) {
       return { error: `no body for ${requestId}: ${err.message}` };
     }

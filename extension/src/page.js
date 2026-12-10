@@ -67,6 +67,10 @@ export function domAction(p) {
     return 'ok';
   }
   if (!el) return 'no element';
+  // No target (activeElement is <body>) or a point over nothing: a click there does nothing, so say so instead of ok
+  if (p.action === 'click' && (el === document.body || el === document.documentElement) && !/^\s*(body|html)\s*$/i.test(p.selector || '')) {
+    return `nothing clickable there: the click would land on <${el.tagName.toLowerCase()}> (pass a selector, ref, text or x/y on the element itself)`;
+  }
   if (p.action === 'focus') { el.focus?.(); return 'ok'; }
   if (p.action === 'click') {
     el.scrollIntoView({block:'center'});
@@ -96,6 +100,56 @@ export function domAction(p) {
 }
 
 // Center of the element matching sel (open shadow roots included) after scrolling it into view, or null if absent
+// click text=...: the element a user means by that visible text, i.e. the nearest clickable ancestor of the best
+// match (Angular/React put the handler on a div around a <p>), marked with a one-off attribute so the normal
+// selector path clicks it. textContent, not innerText: a background tab that never painted can report empty innerText
+export function markByText(text) {
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const want = clean(text);
+  if (!want) return { error: 'text is empty' };
+  const MARK = 'data-bm-text';
+  for (const old of document.querySelectorAll(`[${MARK}]`)) old.removeAttribute(MARK);
+  const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
+    '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
+    '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
+  const shown = e => !e.closest('[hidden],[aria-hidden=true]') && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }));
+  const label = e => clean([e.getAttribute('aria-label'), e.getAttribute('title'), e.tagName === 'INPUT' ? e.value : ''].filter(Boolean).join(' '));
+  // Text nodes holding the first word, climbed (a few levels, short texts only) to the element whose whole text
+  // has the wanted text: "View <b>Statement</b>" splits across nodes. Labels (aria-label, title, button value) too
+  const first = want.split(' ')[0];
+  const exact = [], partial = [];
+  const add = (e, t) => { if (t === want) exact.push(e); else if (t.includes(want)) partial.push(e); };
+  const scan = root => {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) {
+      if (!n.textContent.toLowerCase().includes(first)) continue;
+      let e = n.parentElement;
+      for (let up = 0; e && up < 4 && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BODY|HTML)$/.test(e.tagName); up++, e = e.parentElement) {
+        const t = clean(e.textContent);
+        if (t.length > 200) break;
+        if (t.includes(want)) { add(e, t); break; }
+      }
+    }
+    for (const e of root.querySelectorAll('[aria-label],[title],input[value]')) add(e, label(e));
+    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) scan(e.shadowRoot);
+  };
+  scan(document);
+  const found = exact.length ? exact : partial;
+  if (!found.length) return { error: `no element with text "${text}"` };
+  const clickableOf = e => {
+    const c = e.closest(CLICKABLE);
+    if (c) return c;
+    // div/span "buttons": the outermost ancestor with a pointer cursor (the handler sits on it)
+    let best = null;
+    for (let x = e; x && x !== document.body; x = x.parentElement) if (getComputedStyle(x).cursor === 'pointer') best = x;
+    return best || e;
+  };
+  const targets = [...new Set(found.map(clickableOf))];
+  const target = targets.find(shown) || targets[0];
+  target.setAttribute(MARK, '1');
+  return { selector: `[${MARK}="1"]`, matches: targets.length };
+}
+
 export function selectorCenter(sel) {
   // Every match (open shadow roots included). With several, the one a user would hit: visible, on top at its
   // centre (a modal over the page), inside an open dialog; the hidden inline copy of a widget loses
@@ -269,7 +323,7 @@ export function snapshotPage(opts) {
     const lineOf = (n, indent) => {
       const el = n.el;
       if (!n.role) return `${indent}text "${cut(n.text, 120)}"`;
-      const name = cut(nameOf(el, n.role), 100);
+      const name = cut(n.name || nameOf(el, n.role), 100);
       const bits = [`${indent}${n.role}${name ? ` "${name.replace(/"/g, "'")}"` : ''} [ref=${refOf(el)}]`];
       if (n.role === 'heading') bits.push(`level=${el.getAttribute('aria-level') || el.tagName.slice(1)}`);
       if ('value' in el && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'].includes(n.role) && el.value) bits.push(`value="${cut(String(el.value), 60)}"`);
@@ -311,6 +365,23 @@ export function snapshotPage(opts) {
         if (n.interactive) score += 0.2;
         scored.push({ n, score, i });
       });
+      if (!scored.length) {
+        // Nothing matched by role and name: plain text the walk skipped (inside a named node, or reported hidden in
+        // a tab that never painted), listed as its nearest clickable ancestor so the ref can be clicked
+        const seen = new Set();
+        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let t; (t = w.nextNode()) && scored.length < 20;) {
+          const txt = clean(t.textContent), low = txt.toLowerCase();
+          const el = t.parentElement;
+          if (!el || SKIP.has(el.tagName) || !(low.includes(q) || tokens.every(k => low.includes(k)))) continue;
+          let target = el.closest('a[href],button,summary,label,[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[onclick],[tabindex]:not([tabindex="-1"])');
+          if (!target) for (let x = el, up = 0; x && x !== document.body && up < 6; x = x.parentElement, up++) if (getComputedStyle(x).cursor === 'pointer') target = x;
+          target ||= el;
+          if (seen.has(target)) continue;
+          seen.add(target);
+          scored.push({ n: { el: target, role: roleOf(target) || 'text', name: txt, interactive: false }, score: 0, i: scored.length });
+        }
+      }
       scored.sort((a, b) => b.score - a.score || a.i - b.i);
       const top = scored.slice(0, 20);
       const out = top.map(s => lineOf(s.n, ''));

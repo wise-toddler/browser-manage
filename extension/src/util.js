@@ -2,6 +2,19 @@
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// The browser refuses tab edits while the user drags a tab ("Tabs cannot be edited right now (user may be
+// dragging a tab)"); the drag ends within seconds, so retry for up to ~5s instead of failing the call
+export async function editTabs(fn, tries = 10) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= tries || !/cannot be edited right now/i.test(e?.message || '')) throw e;
+      await sleep(500);
+    }
+  }
+}
+
 export const CDP_TIMEOUT_MS = 8000;
 
 // A stuck call must reject so the caller can recover (and the debugger session gets dropped);

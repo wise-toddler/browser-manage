@@ -97,4 +97,33 @@ assert _landed("x", "x") and not _landed("x", "") and _landed("42", "42.0") and 
 assert _landed("=2*21", "42") and not _landed("=1/0", "#DIV/0!") and not _landed("=A1", "")
 assert _landed("'=literal", "=literal") and not _landed("'=literal", "'=literal")
 print("PASS sheets read-back checks")
+# run_script out_path: the full result goes to a file (string as-is, other values as JSON, base64 decoded to bytes)
+import base64  # noqa: E402
+import ipc  # noqa: E402
+import tools.script as script  # noqa: E402
+with tempfile.TemporaryDirectory() as d:
+    answers = {"s": {"result": "a,b\n1,2", "type": "string"}, "o": {"result": {"k": [1, 2]}, "type": "object"},
+               "b": {"result": "data:application/pdf;base64," + base64.b64encode(b"%PDF-1.7 x").decode(), "type": "string"}}
+    for key, want in (("s", b"a,b\n1,2"), ("o", b'{"k": [1, 2]}'), ("b", b"%PDF-1.7 x")):
+        script.send_extension_command = lambda a, p, timeout=10, profile=None, key=key: (sent.append((a, p, timeout)), answers[key])[1]
+        out = os.path.join(d, key)
+        r = json.loads(run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": out, "out_encoding": "base64" if key == "b" else "text"}))
+        assert r["path"] == out and r["bytes"] == len(want) and open(out, "rb").read() == want, (key, r)
+        assert sent[-1][1]["full"] is True and sent[-1][2] > 40, sent[-1]
+    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": "relative.txt"}).startswith("Error: out_path must be an absolute path")
+print("PASS run_script out_path")
+
+# A lost answer: a ping tells a stuck command (extension alive) from a silent extension; reads are retried once it's back
+replies = []
+ipc.send_to_entry = lambda entry, action, payload, timeout=10: replies.pop(0)
+ipc.RECOVER_WAIT_S = 2
+replies[:] = ["pong"]
+r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "action", {}, 18)
+assert r["extension_alive"] and not r["retryable"] and "may still have run" in r["error"], r
+replies[:] = [{"error": ipc.TIMEOUT_ERROR}, "pong", [{"id": 1}]]
+assert ipc._after_timeout({"pid": 1, "last_seen": 0}, "getTabs", {}, 10) == [{"id": 1}]
+replies[:] = [{"error": ipc.TIMEOUT_ERROR}] * 10
+r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "runScript", {}, 18)
+assert not r["extension_alive"] and not r["retryable"] and "still silent" in r["error"], r
+print("PASS timeout diagnosis")
 print("ALL PASS")

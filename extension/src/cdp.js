@@ -27,7 +27,8 @@ async function acquire(tabId) {
   s.refs++; // counted before awaiting so a concurrent release can't detach mid-attach
   try {
     if (!s.attached) {
-      s.attaching ||= chrome.debugger.attach({ tabId }, '1.3')
+      // Bounded: an attach that never settles (tab mid-navigation, busy renderer) would hang the whole command
+      s.attaching ||= withTimeout(chrome.debugger.attach({ tabId }, '1.3'), CDP_TIMEOUT_MS, 'debugger attach')
         // Survives a service worker restart where Chrome kept our attachment but this map was lost
         .catch(e => { if (!/already attached/i.test(e?.message || '')) throw e; })
         .then(() => {

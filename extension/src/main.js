@@ -31,7 +31,7 @@ export const ACTIONS = {
   closeTabs: p => closeTabs(p.tabIds),
   action: (p, ctx) => doAction(p.tabId, p, ctx),
   screenshot: p => screenshotTab(p.tabId, p),
-  runScript: p => runScript(p.tabId, p.code, p.timeoutMs), // feedback: small (timeoutMs)
+  runScript: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full), // feedback: small (timeoutMs); full: no result cap (out_path)
   getScriptInfo: () => getScriptInfo(),
   openTabs: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active),
   createGroup: p => createGroup(p.name, p.color, p.tabIds),
