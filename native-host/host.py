@@ -1,4 +1,4 @@
-#!/opt/homebrew/bin/python3.13
+#!/usr/bin/env python3
 """Native messaging host for Tab Manager extension."""
 
 import json
@@ -12,11 +12,10 @@ import selectors
 import traceback
 import atexit
 
+import profile_dir
+
 # All paths live under one dir; TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
 BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
-# Default IPC files (backward compatible)
-DEFAULT_CMD_FILE = os.path.join(BASE_DIR, "tab-manager-cmd.json")
-DEFAULT_RESULT_FILE = os.path.join(BASE_DIR, "tab-manager-result.json")
 LOG_FILE = os.path.join(BASE_DIR, "tab-manager-host.log")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 PENDING_TTL_S = 120
@@ -47,6 +46,16 @@ def profile_name(name):
     clean = ''.join(c for c in str(name or '').strip().lower() if c.isalnum() or c in '-_')[:24]
     return clean or None
 
+def safe_name(value, default):
+    """`value` lower-cased when it is letters and digits only, else `default`: it becomes part of registry keys and socket paths."""
+    value = str(value or "").lower()
+    return value if value.isalnum() else default
+
+def safe_extension_id(value):
+    """`value` when it is a Chromium extension id (32 letters a-p), else None: the server joins it into a path."""
+    value = str(value or "")
+    return value if len(value) == 32 and set(value) <= set("abcdefghijklmnop") else None
+
 def _edit_registry(fn):
     """Read-modify-write the registry under an exclusive lock (one host per profile runs concurrently)."""
     with open(REGISTRY_FILE + '.lock', 'w') as lock:
@@ -65,12 +74,13 @@ class Host:
     """One host process: extension stdin framing, MCP socket clients, file-IPC fallback and registry entry."""
 
     def __init__(self):
-        """Start with default IPC paths and no listener until the extension identifies itself."""
-        # Dynamic per-profile IPC paths (set after identify message)
-        self.cmd_file = DEFAULT_CMD_FILE
-        self.result_file = DEFAULT_RESULT_FILE
+        """No IPC paths and no listener until the extension identifies itself."""
+        # Per-profile IPC files, known once the extension has identified itself
+        self.cmd_file = None
+        self.result_file = None
         self.sock_path = None
         self.identity = None
+        self.extension_id = None
 
         self.sel = selectors.DefaultSelector()
         self.listener = None
@@ -81,6 +91,7 @@ class Host:
         self._next_id = 0
         # Name the user gave this profile in the popup ("work"); MCP callers can pass it as --profile
         self.name = None
+        self.location = None
 
         # Bytes read from the extension but not yet a complete frame; large messages (screenshots)
         # arrive across many reads, and dropping a partial read would desync the whole stream
@@ -121,6 +132,8 @@ class Host:
 
     def write_result(self, result):
         """Write result for MCP server to read."""
+        if not self.result_file:
+            return
         output = {'timestamp': time.time(), 'data': result}
         with open(self.result_file, 'w') as f:
             json.dump(output, f)
@@ -131,6 +144,7 @@ class Host:
         self.cmd_file = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}-cmd.json")
         self.result_file = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}-result.json")
         self.identity = {"browser": browser, "profile": safe_profile}
+        self.location = None
         log(f"Identity set: {browser}/{safe_profile}")
         self.open_listener(os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}.sock"))
         self.update_registry(browser, safe_profile)
@@ -171,15 +185,22 @@ class Host:
             self.sock_path = None
 
     def update_registry(self, browser, profile):
-        """Register this profile in the shared registry."""
+        """Register this profile in the shared registry, with the name and directory the browser gives it."""
+        if self.location is None:
+            self.location = profile_dir.find_profile(browser, profile, self.extension_id)
+        browser_name = profile_dir.display_name(browser, self.location)
+        directory = self.location and self.location["directory"]
         _edit_registry(lambda r: r.__setitem__(f"{browser}-{profile}", {
             "browser": browser,
             "profile": profile,
             "name": self.name,
+            "browser_name": browser_name,
+            "directory": directory,
             "cmd_file": self.cmd_file,
             "result_file": self.result_file,
             "sock": self.sock_path,
             "pid": os.getpid(),
+            "extension_id": self.extension_id,
             "last_seen": time.time()
         }))
 
@@ -204,7 +225,7 @@ class Host:
 
     def check_and_send_command(self):
         """Check for pending command and send to extension (file-IPC fallback, kept for one release)."""
-        if not os.path.exists(self.cmd_file):
+        if not self.cmd_file or not os.path.exists(self.cmd_file):
             return False
         try:
             with open(self.cmd_file, 'r') as f:
@@ -289,7 +310,8 @@ class Host:
         if message.get('action') == 'identify':
             payload = message.get('payload', {})
             self.name = profile_name(payload.get('name'))
-            self.set_ipc_paths(payload.get('browser', 'unknown'), payload.get('profile', 'default'))
+            self.extension_id = safe_extension_id(payload.get('extensionId'))
+            self.set_ipc_paths(safe_name(payload.get('browser'), 'unknown'), payload.get('profile', 'default'))
         elif message.get('action') == 'rename':
             # The popup renamed this profile: only the registry entry changes, the socket stays up
             self.name = profile_name(message.get('payload', {}).get('name'))
