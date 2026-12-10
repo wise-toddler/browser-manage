@@ -1,6 +1,8 @@
 """Console + network capture for a tab (CDP Runtime/Log/Network over a pinned debugger session)."""
 
+import base64
 import json
+import os
 import time
 
 from ipc import send_extension_command
@@ -74,13 +76,14 @@ async def browser_read_console(args):
     return [text("\n".join(lines))]
 
 
-@tool("browser_read_network", f"Read a tab's network requests (method, status, type, size, duration, failure). Pass request_id to get that response body (text decoded, capped 20KB). Starts capture if it isn't on; requests made before that aren't recorded (use browser_debug start with reload=true). {INFOBAR}", schema({
+@tool("browser_read_network", f"Read a tab's network requests (method, status, type, size, duration, failure). Pass request_id to get that response body (text decoded, capped 20KB; with out_path the whole body is written to that file, binary bodies as bytes). Starts capture if it isn't on; requests made before that aren't recorded (use browser_debug start with reload=true). {INFOBAR}", schema({
     "tab_id": {"type": "integer"},
     "url_pattern": {"type": "string", "description": "Substring the request URL must contain"},
     "only_failed": {"type": "boolean", "description": "Only network errors and HTTP status >= 400", "default": False},
     "limit": {"type": "integer", "description": "Most recent N matches", "default": 100},
     "clear": {"type": "boolean", "description": "Empty the network buffer after reading", "default": False},
     "request_id": {"type": "string", "description": "Return this request's response body instead of the list"},
+    "out_path": {"type": "string", "description": "With request_id: absolute file path to write the full body to (no 20KB cap)"},
 }, ["tab_id"]))
 async def browser_read_network(args):
     tab_id = args.get("tab_id")
@@ -88,9 +91,18 @@ async def browser_read_network(args):
         return [text(err)]
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
                "limit": args.get("limit", 100), "clear": args.get("clear", False), "requestId": args.get("request_id")}
-    r = send_extension_command("readNetwork", payload, timeout=30, profile=args.get("profile"))
+    out_path = args.get("out_path") if args.get("request_id") else None
+    if out_path and not (os.path.isabs(out_path) and os.path.isdir(os.path.dirname(out_path))):
+        return [text(f"Error: out_path must be an absolute path in an existing directory: {out_path}")]
+    r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=60 if out_path else 30, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return [text(err)]
+    if out_path:
+        body = r.get("body", "")
+        data = base64.b64decode(body) if r.get("base64") else body.encode("utf-8")
+        with open(out_path, "wb") as f:
+            f.write(data)
+        return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 64 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):
         head = f"{r.get('status')} {r.get('mime')} {r.get('url')} ({r.get('length')} chars{', truncated to 20000' if r.get('truncated') else ''}{', base64' if r.get('base64') else ''})"
         return [text(head + "\n\n" + r.get("body", ""))]

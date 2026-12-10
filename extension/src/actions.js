@@ -1,6 +1,6 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
 import { withDebugger, inPage, getDialog } from './cdp.js';
-import { domAction, selectorCenter, focusForTyping } from './page.js';
+import { domAction, selectorCenter, focusForTyping, markByText } from './page.js';
 import { sleep, isForeignFrameError, focusBlocked } from './util.js';
 import { refSelector } from './read.js';
 
@@ -75,7 +75,9 @@ async function waitForLoad(tabId, ms = 10000) {
 
 async function settled(tabId, p, extra = {}) {
   await sleep(p.wait ?? 400);
-  return { ok: true, ...extra, url: (await chrome.tabs.get(tabId)).url };
+  // Several elements carried that text: the visible one was clicked; say so, so the caller can check `hit`
+  const many = p.textMatches > 1 ? { textMatches: p.textMatches } : {};
+  return { ok: true, ...extra, ...many, url: (await chrome.tabs.get(tabId)).url };
 }
 
 // With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
@@ -332,6 +334,17 @@ export async function doAction(tabId, p, ctx) {
     const selector = refSelector(p.ref);
     if (!selector) return { error: `bad ref: ${p.ref}` };
     p = { ...p, selector };
+  }
+  if (p.action === 'click' && p.selector == null && p.x == null) {
+    // Without a target the click would go to document.activeElement (<body>) and report ok for nothing
+    if (typeof p.text !== 'string' || !p.text.trim()) return { error: 'click needs a target: selector, ref, text or x/y' };
+    try {
+      const m = await inPage(tabId, markByText, [p.text]);
+      if (!m || m.error) return { error: m?.error || `no element with text "${p.text}"` };
+      p = { ...p, selector: m.selector, textMatches: m.matches };
+    } catch (e) {
+      return { error: e.message };
+    }
   }
   try {
     if (p.action === 'activate') {

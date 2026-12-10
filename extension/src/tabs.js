@@ -1,5 +1,6 @@
 // --- Tab listing, open/close/group, memory, and the popup's pending-changes preview ---
 import { withDebugger } from './cdp.js';
+import { editTabs } from './util.js';
 import { markExtensionClosing } from './tracking.js';
 
 // Known memory-heavy URL patterns
@@ -108,7 +109,7 @@ export async function getTabsWithMemory() {
 
 export async function closeTabs(tabIds) {
   markExtensionClosing(tabIds);
-  await chrome.tabs.remove(tabIds);
+  await editTabs(() => chrome.tabs.remove(tabIds));
   return { closed: tabIds.length };
 }
 
@@ -119,7 +120,7 @@ export async function openTabs(urls, active) {
   const win = windows.find(w => w.focused) || windows[0];
   const tabIds = [], tabs = [];
   for (const url of urls) {
-    const tab = await chrome.tabs.create({ url, active: false, ...(win ? { windowId: win.id } : {}) });
+    const tab = await editTabs(() => chrome.tabs.create({ url, active: false, ...(win ? { windowId: win.id } : {}) }));
     tabIds.push(tab.id);
     // The requested URL: a just-created tab's own url is often still empty while it starts loading
     tabs.push({ tabId: tab.id, url, windowId: tab.windowId });
@@ -133,16 +134,16 @@ export async function createGroup(name, color, tabIds) {
     return { error: 'No tab IDs provided' };
   }
 
-  const groupId = await chrome.tabs.group({ tabIds });
-  await chrome.tabGroups.update(groupId, {
+  const groupId = await editTabs(() => chrome.tabs.group({ tabIds }));
+  await editTabs(() => chrome.tabGroups.update(groupId, {
     title: name,
     color: color || 'blue'
-  });
+  }));
   return { groupId, name, tabIds, success: true };
 }
 
 export async function addToGroup(groupId, tabIds) {
-  await chrome.tabs.group({ groupId, tabIds });
+  await editTabs(() => chrome.tabs.group({ groupId, tabIds }));
   return { groupId, added: tabIds.length };
 }
 
@@ -170,18 +171,18 @@ export async function applyChanges() {
   const results = { closed: 0, groupsCreated: 0 };
 
   if (toClose && toClose.length > 0) {
-    await chrome.tabs.remove(toClose);
+    await editTabs(() => chrome.tabs.remove(toClose));
     results.closed = toClose.length;
   }
 
   if (groups) {
     for (const [name, config] of Object.entries(groups)) {
       if (config.tabIds && config.tabIds.length > 0) {
-        const groupId = await chrome.tabs.group({ tabIds: config.tabIds });
-        await chrome.tabGroups.update(groupId, {
+        const groupId = await editTabs(() => chrome.tabs.group({ tabIds: config.tabIds }));
+        await editTabs(() => chrome.tabGroups.update(groupId, {
           title: name,
           color: config.color || 'blue'
-        });
+        }));
         results.groupsCreated++;
       }
     }

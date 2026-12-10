@@ -11,6 +11,11 @@ BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 FILE_POLL_S = 0.02
 TIMEOUT_ERROR = "timeout waiting for extension"
+# Actions that only read, so sending one again after a lost answer can't act twice
+READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStaleTabs", "readPage", "findInPage", "getPageText",
+                     "screenshot", "readConsole", "getScriptInfo"}
+PING_TIMEOUT_S = 3
+RECOVER_WAIT_S = 30
 
 
 def get_active_profiles() -> list:
@@ -66,9 +71,37 @@ def send_extension_command(action: str, payload: dict, timeout: int = 10, profil
         return {"error": f"Profile '{profile}' not found. Active: {active}"}
     result = send_to_entry(match, action, payload, timeout)
     if isinstance(result, dict) and result.get('error') == TIMEOUT_ERROR:
-        age = time.time() - match.get('last_seen', 0)
-        result['error'] = f"extension unresponsive (last pong {age:.0f}s ago, host pid {match.get('pid')})"
+        return _after_timeout(match, action, payload, timeout)
     return result
+
+
+def _alive(entry: dict) -> bool:
+    """Whether the extension answers a ping right now."""
+    return send_to_entry(entry, 'ping', {}, PING_TIMEOUT_S) == 'pong'
+
+
+def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> dict:
+    """A command got no answer: say whether the extension itself is alive, and retry a read once it is back."""
+    safe = action in READ_ONLY_ACTIONS
+    if _alive(entry):
+        # The worker answers, so this command is stuck on its tab (busy page, frozen tab), not the extension
+        advice = "retrying is safe" if safe else "check the page before retrying: the action may still have run"
+        return {"error": f"{action} got no answer within {timeout:.0f}s, but the extension is alive (it answered a ping): "
+                         f"the tab is busy or the command is stuck on it; {advice}", "extension_alive": True, "retryable": safe}
+    age = time.time() - entry.get('last_seen', 0)
+    waited = time.time()
+    while time.time() - waited < RECOVER_WAIT_S and not _alive(entry):
+        time.sleep(1)
+    back = time.time() - waited < RECOVER_WAIT_S
+    if back and safe:
+        result = send_to_entry(entry, action, payload, timeout)
+        if not (isinstance(result, dict) and result.get('error') == TIMEOUT_ERROR):
+            return result
+    state = f"it answered again after {time.time() - waited:.0f}s" if back else f"still silent after {RECOVER_WAIT_S}s"
+    advice = ("retry now" if back else "it usually recovers within a minute; retry in ~30s") if safe else \
+        "the command may still run once it recovers (it stays queued), so check the page before retrying"
+    return {"error": f"extension unresponsive (last pong {age:.0f}s ago, host pid {entry.get('pid')}): {state}; {advice}",
+            "extension_alive": back, "retryable": safe}
 
 
 def _send_to_socket(path: str, action: str, payload: dict, timeout: int) -> dict:

@@ -27,6 +27,8 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
 <div role="dialog"><input id="dfile" type="file" data-testid="dlgFile"></div>
 <div role="button" aria-label="Refresh dashboard" id="refresh">↻</div>
 <div id="open-panel" style="cursor:pointer" onclick="window.opened=(window.opened||0)+1"><span>Open panel</span></div>
+<div id="stmt" style="cursor:pointer"><div><p>View <b>Statement</b></p></div></div>
+<div role="button" aria-label="Panel A" id="inv"><p>Download Invoice</p></div>
 <div style="display:none"><button>Secret</button></div>
 <span aria-hidden="true"><button>Ghost</button></span>
 <div style="visibility:hidden"><button>Invisible</button></div>
@@ -35,7 +37,8 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
 <p>Second paragraph of the article body, long enough to count as the main content of this page for page text.</p></article>
 <div id="spinner">Loading…</div>
 <script>
-  window.clicks = 0; window.shadowClicks = 0; window.inputs = 0; window.changes = 0;
+  window.clicks = 0; window.shadowClicks = 0; window.inputs = 0; window.changes = 0; window.stmtClicks = 0;
+  document.getElementById('stmt').addEventListener('click', () => window.stmtClicks++);
   document.getElementById('login-btn').addEventListener('click', () => window.clicks++);
   const f = document.getElementById('file');
   f.addEventListener('input', () => window.inputs++);
@@ -135,6 +138,8 @@ try {
   assert.match(await top('shadow save'), /^button "Shadow Save"/);
   assert.match(await top('refresh'), /Refresh dashboard/);
   assert.strictEqual((await findInPage(TAB, 'zzzz nothing')).lines.length, 0);
+  // text inside a named node (aria-label wins the name): found through the text fallback, as its clickable ancestor
+  assert.match(await top('download invoice'), /^button "Download Invoice" \[ref=\d+\]/);
 
   // page text
   const pt = await getPageText(TAB, 50000);
@@ -152,6 +157,13 @@ try {
   r = await doAction(TAB, { action: 'type', ref: refFor(t, 'textbox "Email"'), text: 'a@b.co', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await evaluate("document.getElementById('email').value"), 'a@b.co');
   assert.match((await doAction(TAB, { action: 'click', ref: 424242, wait: 0 }, native)).error, /ref 424242 not found/);
+  // click by visible text: text split across nodes, handler on a pointer-cursor div two levels up
+  r = await doAction(TAB, { action: 'click', text: 'view statement', wait: 0 }, native);
+  assert(r.ok, JSON.stringify(r)); assert.strictEqual(await evaluate('window.stmtClicks'), 1);
+  assert.match((await doAction(TAB, { action: 'click', text: 'no such words here', wait: 0 }, native)).error, /no element with text/);
+  // no target at all, or one that resolves to <body>: refused instead of an ok for nothing
+  assert.match((await doAction(TAB, { action: 'click', wait: 0 }, native)).error, /click needs a target/);
+  assert.match(await evaluate(`document.activeElement.blur(), (${domAction})(${JSON.stringify({ action: 'click', x: 1, y: 2000 })})`), /no element|nothing clickable/);
   // DOM fallback (hidden tabs / blocked debugger) resolves refs inside shadow roots too
   assert.deepStrictEqual(await evaluate(`(${domAction})(${JSON.stringify({ action: 'click', selector: `[data-bm-ref="${shadowRef}"]` })})`), { ok: true, hit: 'button#s' });
   assert.strictEqual(await evaluate('window.shadowClicks'), 2);
