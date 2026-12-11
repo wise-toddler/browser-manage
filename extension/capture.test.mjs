@@ -95,7 +95,7 @@ try {
   }
   const evaluate = (tab, expr) => send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessions[tab]).then(r => r.result.value);
   // Up to 30s for each page to finish parsing (slow CI runners)
-  for (const tab of [1, 2]) for (let i = 0; i < 300 && (await evaluate(tab, 'document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 100));
+  for (const tab of [1, 2]) for (let i = 0; i < 300 && (await evaluate(tab, "location.protocol + document.readyState").catch(() => '')) !== 'file:complete'; i++) await new Promise(r => setTimeout(r, 100));
   assert.strictEqual(await evaluate(1, 'document.visibilityState'), 'visible');
   assert.strictEqual(await evaluate(2, 'document.visibilityState'), 'hidden', 'background target must be hidden for this test to mean anything');
 

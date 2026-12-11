@@ -81,8 +81,9 @@ try {
   ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && waiting.has(m.id)) { const { res, rej } = waiting.get(m.id); waiting.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); } };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
-  // Up to 30s for the page to finish parsing: a slow CI runner read it half-built at 5s
-  for (let i = 0; i < 300 && (await evaluate('document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 100));
+  // Up to 30s for the test page itself to finish parsing: the target starts on about:blank (already 'complete'),
+  // and a slow CI runner read the page half-built at 5s
+  for (let i = 0; i < 300 && (await evaluate("location.protocol + document.readyState").catch(() => '')) !== 'file:complete'; i++) await new Promise(r => setTimeout(r, 100));
 
   const TAB = 1;
   let blockDebugger = false;
