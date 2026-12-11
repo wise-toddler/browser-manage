@@ -61,6 +61,9 @@ def _describe(result: dict) -> str:
         parts.append(f"emulated {v['width']}x{v['height']}@{v['dpr']}{' mobile' if v.get('mobile') else ''}")
     if result.get("mode"):
         parts.append(result["mode"])
+    # e.g. the page's scroll position couldn't be put back after a full-page or offscreen capture
+    if result.get("warning"):
+        parts.append(f"warning: {result['warning']}")
     return ", ".join(parts)
 
 

@@ -1,5 +1,6 @@
 // Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage.
-// A module: it shares the hog list, duplicate rule and classifier maths with the worker through src/shared.js
+// A module: it shares the hog list, duplicate rule and classifier maths with the worker through src/shared.js.
+// Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
 import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance } from './src/shared.js';
 
 let allTabs = [];

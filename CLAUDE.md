@@ -48,9 +48,11 @@ browser-manage/
 ├── extension/                 # Edge/Chrome extension (MV3, module service worker)
 │   ├── manifest.json
 │   ├── src/main.js            # native port + the single action registry (native + popup)
-│   ├── src/cdp.js             # shared debugger sessions (refcounted, idle detach, pin)
+│   ├── src/cdp.js             # the only module touching chrome.debugger: shared sessions (refcounted, idle detach, pin) + adapter
+│   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
+│   ├── src/keys.js            # pure key tables for CDP keyboard input
 │   ├── src/page.js            # self-contained in-page functions (serialized into tabs)
-│   ├── src/{actions,capture,script,tabs,tracking,util,visible}.js
+│   ├── src/{actions,capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
 │   └── *.test.js / *.test.mjs # node tests, no deps
 ├── native-host/host.py        # native messaging <-> Unix socket (/tmp/tab-manager-<profile>.sock)
@@ -59,7 +61,7 @@ browser-manage/
     ├── ipc.py                 # profile registry + socket transport
     ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions
     ├── analysis.py            # cleanup categories, PR status, dispose classifier
-    └── tests/test_host_ipc.py
+    └── tests/                 # plain scripts; scripts/test.sh runs them all
 ```
 
 ### Adding New Features
@@ -106,7 +108,7 @@ Phase 1 — Data Collection (extension):
 
 Phase 2 — Smart Decisions (server):
 - [ ] `compute_activation_ratio()`: disposable (freshOpen heavy) vs sticky (activation heavy)
-- [ ] `compute_survival_rate()`: replaces hardcoded STALE_PATTERNS/KEEP_DOMAINS over time
+- [ ] `compute_survival_rate()`: data-driven keep/close rules instead of hand-written patterns
 - [ ] 30-day "no" override: kept but never activated for 30d → nudge anyway
 - [ ] Frozen group detection: group tabs (misc/reading list) with 0 activations for 30d
 - [ ] Tab temperature labels: hot/warm/cold/frozen on all tab listings
