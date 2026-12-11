@@ -125,8 +125,9 @@ export async function watchTab(tabId, { report = true, target = null } = {}) {
       chrome.tabs.onUpdated.removeListener(onUpdated);
       offDialog();
     },
-    // { tab (null once it's gone), changed (when report) }
-    async changes() {
+    // { tab (null once it's gone), changed (when report) }. loading: the navigation it waited for hasn't finished, so
+    // there is no new page to snapshot yet (the old one may not answer either)
+    async changes({ loading = false } = {}) {
       const now = await chrome.tabs.get(tabId).catch(() => null);
       if (!report) return { tab: now };
       const newTabs = await Promise.all(seen.newTabs.map(id => chrome.tabs.get(id)
@@ -134,7 +135,8 @@ export async function watchTab(tabId, { report = true, target = null } = {}) {
       const extras = { jsDialog: seen.jsDialog, newTabs, closed: !now };
       if (!now) return { tab: null, changed: diffState(before, null, extras) };
       // A dialog still open blocks the page: no second snapshot, the page as it was under the tab's url and title
-      const after = getDialog(tabId) ? { ...before, url: now.url, title: now.title } : await snapshot(tabId, now, target);
+      const after = loading ? { url: now.pendingUrl || now.url, title: now.title, failed: 'the page is still loading' }
+        : getDialog(tabId) ? { ...before, url: now.url, title: now.title } : await snapshot(tabId, now, target);
       return { tab: now, changed: diffState(before, after, extras) };
     },
   };
@@ -210,10 +212,14 @@ export async function paintWhile(tabId, fn, { strict = false } = {}) {
   }
 }
 
-// Wait for the DOM to settle after a load: no change in element count or text length for 500ms, at most maxMs (2s).
-// paint: screencast frames meanwhile, so a hidden tab renders what it would only render with frames (lazy lists,
-// requestAnimationFrame work). Resolves { settled_ms, painted }
-export async function settle(tabId, { maxMs = SETTLE_MAX_MS, paint = false } = {}) {
+// Wait for the DOM to settle after a load: no change in element count or text length for 500ms, at most 2s (or what
+// is left of the caller's budgetMs). paint: screencast frames meanwhile, so a hidden tab renders what it would only
+// render with frames (lazy lists, requestAnimationFrame work). Resolves { settled_ms, painted }
+export async function settle(tabId, { budgetMs = SETTLE_MAX_MS, paint = false } = {}) {
+  const maxMs = Math.max(0, Math.min(SETTLE_MAX_MS, budgetMs));
+  // A browser page takes no scripts, so there is nothing to poll (and a closed tab nothing to wait for)
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || isBrowserPage(tab.url)) return { settled_ms: 0, painted: false };
   const quiet = async () => {
     const t0 = Date.now();
     let last = null, since = t0;

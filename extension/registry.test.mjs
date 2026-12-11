@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 const calls = [];
 const reloaded = new Set();
-const listener = () => ({ addListener() {} });
+const listener = () => ({ addListener() {}, removeListener() {} });
 const storage = {};
 let popupListener, alarmListener;
 const ports = [];
@@ -38,7 +38,8 @@ globalThis.chrome = {
     get: async id => {
       if (id === 404) throw new Error('No tab with id: 404.');
       return { id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
-      status: id === 7 && !reloaded.has(7) ? 'unloaded' : 'complete', discarded: false };
+      // 8: a page that never finishes loading
+      status: id === 7 && !reloaded.has(7) ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded: false };
     },
     reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
   },
@@ -148,6 +149,17 @@ const fromPopup = (message) => new Promise(res => { assert.strictEqual(popupList
 ACTIONS.failing = { inPage: false, run: () => { throw new Error('boom'); } };
 assert.deepStrictEqual(await fromPopup({ action: 'failing' }), { error: 'boom' });
 assert.strictEqual(await fromPopup({ action: 'ping' }), 'pong');
+
+// Navigation waits: wait_until=none returns at once, before the load; load waits up to timeout_ms, and a page still
+// loading then is a warning, not an error
+let t0 = Date.now();
+u = await dispatch('action', { tabId: 8, action: 'navigate', url: 'https://example.com/slow', waitUntil: 'none' }, native);
+assert.deepStrictEqual([u.ok, u.ready, u.action, u.tab_id, 'changed' in u, u.loading], [true, 'loading', 'navigate', 8, false, undefined], JSON.stringify(u));
+assert.ok(Date.now() - t0 < 500, `wait_until=none took ${Date.now() - t0}ms`);
+t0 = Date.now();
+u = await dispatch('action', { tabId: 8, action: 'navigate', url: 'https://example.com/slow', timeoutMs: 1000, report: false }, native);
+assert.deepStrictEqual([u.ok, u.ready, u.loading, /still loading after 1s/.test(u.warning), 'changed' in u], [true, 'loading', true, true, false], JSON.stringify(u));
+assert.ok(Date.now() - t0 >= 1000 && Date.now() - t0 < 2000, `load wait took ${Date.now() - t0}ms`);
 
 // A tab that no longer exists: Chrome's bare "No tab with id" becomes what happened and how to find the tab again,
 // whether the handler threw it or caught it and answered { error }

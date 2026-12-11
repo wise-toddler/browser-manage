@@ -19,7 +19,7 @@ const failMessage = new Map(); // method -> the error text it fails with (defaul
 const sent = []; // [tabId, method, params]
 const evalHooks = new Map(); // tabId -> params => the page's answer to a Runtime.evaluate (a promise), or undefined for the default
 const answers = new Map(); // method -> params => its answer (a promise), for every tab
-const listener = () => ({ addListener() {} });
+const listener = () => ({ addListener() {}, removeListener() {} });
 globalThis.chrome = {
   debugger: {
     attach: async ({ tabId }) => {
@@ -44,6 +44,7 @@ globalThis.chrome = {
   },
   tabs: {
     get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), onRemoved: listener(),
+    onCreated: listener(), onUpdated: listener(),
     // Tab 47: the user cancels the infobar just as visible mode exempts the tab from discarding
     update: async (id, props) => { if (id === 47 && props.autoDiscardable === false) onDetach({ tabId: 47 }); return {}; },
   },
@@ -284,7 +285,7 @@ assert.strictEqual(count('detach', 22), 1, 'late attach detached');
 // debugger-free fallbacks, and debugger-only calls say unsupported instead of throwing. Own process: modules are
 // cached per process, and the ones above already saw a debugger
 const NO_DEBUGGER = `
-  const listener = () => ({ addListener() {} });
+  const listener = () => ({ addListener() {}, removeListener() {} });
   const scripted = [];
   globalThis.chrome = {
     runtime: { connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },
@@ -332,7 +333,7 @@ assert.ok(scripted.includes('domAction') && scripted.includes('pageEval'));
 // of ours across a worker restart, which nothing owns now), after the registered cleanups (visible mode's spoof)
 // ran in its page. Own process, importing main.js like the extension does, so every module registers first
 const RECONCILE = `
-  const listener = () => ({ addListener() {} });
+  const listener = () => ({ addListener() {}, removeListener() {} });
   const log = [];
   globalThis.chrome = {
     runtime: { id: 'self', connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },

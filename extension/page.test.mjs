@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 if (!existsSync(CHROME)) { console.log('SKIP page.test: Chrome not found'); process.exit(0); }
@@ -52,6 +53,21 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
   setTimeout(() => document.getElementById('spinner').remove(), 1500);
 </script></body></html>`);
 
+// Local http pages (127.0.0.1 only) for navigation: navigate takes http(s) URLs, and the test page is a file
+const HTML = (title, body) => `<!doctype html><html><head><title>${title}</title></head><body>${body}</body></html>`;
+const ROUTES = { '/a': HTML('Page A', '<h1>Alpha</h1><p>first page</p>'), '/b': HTML('Page B', '<h1>Beta</h1><h2>Second</h2><p>second page</p>') };
+const server = http.createServer((req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  // Answers after 3s: a navigation that is still loading when its timeout_ms runs out
+  if (path === '/slow') { setTimeout(() => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(HTML('Slow', '<h1>Slow</h1>')); }, 3000).unref(); return; }
+  if (!ROUTES[path]) { res.writeHead(404); res.end('not found'); return; }
+  res.writeHead(200, { 'content-type': 'text/html' });
+  res.end(ROUTES[path]);
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+server.unref();
+const base = `http://127.0.0.1:${server.address().port}`;
+
 const port = await new Promise(res => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
   // --hide-scrollbars: Linux draws classic scrollbars that take 15px from the viewport (macOS overlays them)
@@ -80,7 +96,18 @@ try {
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0; const waiting = new Map();
-  ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && waiting.has(m.id)) { const { res, rej } = waiting.get(m.id); waiting.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); } };
+  // CDP events go to the stubbed chrome.debugger.onEvent listeners (dialogs, screencast frames); the main frame's
+  // start/stop of loading is the tab's status, like chrome.tabs reports it
+  const eventListeners = [];
+  let navLoading = false, lastTab = { url: '', title: '' };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.id && waiting.has(m.id)) { const { res, rej } = waiting.get(m.id); waiting.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); return; }
+    if (!m.method) return;
+    if (m.params?.frameId === target.id && m.method === 'Page.frameStartedLoading') navLoading = true;
+    if (m.params?.frameId === target.id && m.method === 'Page.frameStoppedLoading') navLoading = false;
+    eventListeners.forEach(fn => fn({ tabId: 1 }, m.method, m.params));
+  };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
   // A page handler can run a beat after the input command returns on a slow CI runner: poll briefly for the count
@@ -88,21 +115,32 @@ try {
   // Up to 30s for the test page itself to finish parsing: the target starts on about:blank (already 'complete'),
   // and a slow CI runner read the page half-built at 5s
   for (let i = 0; i < 300 && (await evaluate("location.protocol + document.readyState").catch(() => '')) !== 'file:complete'; i++) await new Promise(r => setTimeout(r, 100));
+  await send('Page.enable');
 
   const TAB = 1;
   let blockDebugger = false;
   const detachListeners = [];
   // Like Chrome dropping our attachment (e.g. another extension's frame appeared): cdp.js forgets the session
   const block = on => { blockDebugger = on; if (on) detachListeners.forEach(fn => fn({ tabId: TAB })); };
-  const noop = () => ({ addListener() {} });
+  const noop = () => ({ addListener() {}, removeListener() {} });
   globalThis.chrome = {
     scripting: { executeScript: async ({ func, args }) => [{ result: await evaluate(`(${func})(...${JSON.stringify(args || [])})`) }] },
     debugger: {
       attach: async () => { if (blockDebugger) throw new Error('Cannot access a chrome-extension:// URL of different extension'); },
-      detach: async () => {}, sendCommand: (_t, method, params) => send(method, params), onEvent: noop(),
+      detach: async () => {}, sendCommand: (_t, method, params) => send(method, params),
+      onEvent: { addListener: fn => eventListeners.push(fn), removeListener: fn => eventListeners.splice(eventListeners.indexOf(fn), 1) },
       onDetach: { addListener: fn => detachListeners.push(fn) },
     },
-    tabs: { get: async id => ({ id, windowId: 1, active: true, status: 'complete', url: await evaluate('location.href') }), update: async () => ({}) },
+    tabs: {
+      // While a navigation is pending the old page may not answer an evaluate until it commits: no page call then
+      get: async id => ({ id, windowId: 1, active: true, ...(navLoading ? { url: lastTab.url, title: lastTab.title, status: 'loading' }
+        : await evaluate('({ url: location.href, title: document.title, rs: document.readyState })')
+          .then(x => (lastTab = { url: x.url, title: x.title, status: x.rs === 'complete' ? 'complete' : 'loading' }), () => ({ ...lastTab, status: 'loading' }))) }),
+      // Like chrome.tabs.update: the navigation starts, the call doesn't wait for it
+      update: async (_id, props) => { if (props.url) { navLoading = true; send('Page.navigate', { url: props.url }).catch(() => {}); } return {}; },
+      goBack: async () => { await evaluate('history.back(), 1'); },
+      onCreated: noop(), onUpdated: noop(),
+    },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
     storage: { local: { get: async () => ({}), set: async () => {} } },
   };
@@ -318,7 +356,40 @@ try {
   r = await screenshotTab(TAB, {});
   assert(r.data && typeof r.dpr === 'number', JSON.stringify({ ...r, data: r.data && r.data.length }));
 
-  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr)');
+  // Navigation waits: navigate between two local pages waits for the load and the DOM to settle, says where the tab
+  // ended up, and reports the url and title change and what the new page shows
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/a` }, native);
+  assert.deepStrictEqual([r.ok, r.action, r.tab_id, r.url, r.title, r.ready], [true, 'navigate', TAB, `${base}/a`, 'Page A', 'complete'], JSON.stringify(r));
+  assert(r.settled_ms >= 400 && r.settled_ms <= 2100 && r.painted === false, JSON.stringify(r));
+  assert.deepStrictEqual(r.changed.url, { from: `file://${page}`, to: `${base}/a` });
+  assert.deepStrictEqual(r.changed.title, { from: 'BM Test', to: 'Page A' });
+  assert.deepStrictEqual(r.changed.appeared, ['heading "Alpha"'], JSON.stringify(r.changed));
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/b` }, native);
+  assert.deepStrictEqual(r.changed, { url: { from: `${base}/a`, to: `${base}/b` }, title: { from: 'Page A', to: 'Page B' }, appeared: ['heading "Beta"', 'heading "Second"'] });
+  r = await doAction(TAB, { action: 'back' }, native);
+  assert.deepStrictEqual([r.ok, r.url, r.ready, r.changed.url], [true, `${base}/a`, 'complete', { from: `${base}/b`, to: `${base}/a` }], JSON.stringify(r));
+  // report=false: no snapshots, no changed
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/b`, report: false }, native);
+  assert.deepStrictEqual([r.ok, r.title, 'changed' in r], [true, 'Page B', false], JSON.stringify(r));
+  // A hidden tab gets screencast frames while it settles; paint=false never attaches just to paint
+  globalThis.chrome.tabs.get = async id => ({ ...(await getTab(id)), active: false });
+  try {
+    r = await doAction(TAB, { action: 'navigate', url: `${base}/a` }, native);
+    assert.deepStrictEqual([r.ok, r.title, r.painted], [true, 'Page A', true], JSON.stringify(r));
+    r = await doAction(TAB, { action: 'navigate', url: `${base}/b`, paint: false }, native);
+    assert.deepStrictEqual([r.ok, r.title, r.painted], [true, 'Page B', false], JSON.stringify(r));
+  } finally {
+    globalThis.chrome.tabs.get = getTab;
+  }
+  // Still loading when timeout_ms runs out: ready 'loading' and a warning, not an error
+  const tSlow = Date.now();
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/slow`, timeoutMs: 1000 }, native);
+  assert.deepStrictEqual([r.ok, r.ready, r.loading, /still loading/.test(r.warning), r.changed.unknown], [true, 'loading', true, true, 'the page is still loading'], JSON.stringify(r));
+  assert(Date.now() - tSlow < 2500, `slow navigate took ${Date.now() - tSlow}ms`);
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/a` }, native);
+  assert.strictEqual(r.title, 'Page A', JSON.stringify(r));
+
+  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr, navigation waits + report)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;
