@@ -108,7 +108,8 @@ async function start(tabId, p) {
           await sleep(750);
         }
       }
-      return evalValue(cmd, SPOOF);
+      // The live page: not fatal (new documents get the script anyway), but the caller hears about it
+      return evalValue(cmd, SPOOF).catch(e => { warnings.push(`the live page was not told it is visible (${e.message})`); return 'failed'; });
     });
     await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(e => warnings.push(`the tab can still be discarded (${e.message})`));
     v.timer = setTimeout(() => stopVisible(tabId, 'expired'), ms);

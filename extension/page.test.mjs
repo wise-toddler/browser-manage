@@ -263,6 +263,11 @@ try {
     globalThis.chrome.tabs.get = realGet;
   }
 
+  // evalValue in a real page: a throwing expression rejects with the page's error
+  const { withDebugger, evalValue } = await import('./src/cdp.js');
+  await assert.rejects(withDebugger(TAB, cmd => evalValue(cmd, 'null.x')), /^Error: page script failed: TypeError: Cannot read properties of null/);
+  assert.strictEqual(await withDebugger(TAB, cmd => evalValue(cmd, '2 + 3')), 5);
+
   // screenshots report dpr
   r = await screenshotTab(TAB, {});
   assert(r.data && typeof r.dpr === 'number', JSON.stringify({ ...r, data: r.data && r.data.length }));

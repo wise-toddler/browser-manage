@@ -182,9 +182,14 @@ export async function withDebugger(tabId, fn, { keep = true, allowDialog = false
   }
 }
 
-// The value of an expression evaluated in the page (by value); undefined when it threw
+// The value of an expression evaluated in the page (by value). Rejects with the page's own error when it threw
+// (first line, no stack), so callers report that instead of failing on an undefined value
 export const evalValue = (cmd, expression, extra = {}) =>
-  cmd('Runtime.evaluate', { expression, returnByValue: true, ...extra }).then(r => r.result?.value);
+  cmd('Runtime.evaluate', { expression, returnByValue: true, ...extra }).then(r => {
+    const x = r.exceptionDetails;
+    if (x) throw new Error(`page script failed: ${(x.exception?.description || x.text || 'unknown error').split('\n')[0]}`);
+    return r.result?.value;
+  });
 
 // The smallest screencast that still makes the renderer produce frames for a hidden tab (paint, visible mode)
 export const SCREENCAST_TINY = { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 };

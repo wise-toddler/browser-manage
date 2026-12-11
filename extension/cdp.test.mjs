@@ -166,6 +166,13 @@ failing.delete('Page.handleJavaScriptDialog');
 assert.deepStrictEqual([answered.ok, answered.alreadyClosed, answered.dialog?.type], [true, true, 'confirm'], JSON.stringify(answered));
 assert.deepStrictEqual(await withDebugger(23, cmd => cmd('B')), { method: 'B' });
 
+// evalValue hands back the page's own error (first line, no stack) instead of an undefined value callers trip over
+const { evalValue } = await import('./src/cdp.js');
+evalHooks.set(24, ({ expression }) => expression === 'boom()' && Promise.resolve({ result: { type: 'object', subtype: 'error' },
+  exceptionDetails: { text: 'Uncaught', exception: { description: 'ReferenceError: boom is not defined\n    at <anonymous>:1:1' } } }));
+await assert.rejects(withDebugger(24, cmd => evalValue(cmd, 'boom()')), e => e.message === 'page script failed: ReferenceError: boom is not defined');
+assert.strictEqual(await withDebugger(24, cmd => evalValue(cmd, 'fine')), 'on');
+
 // Owned pins: an unpin only ends its own owner's pin. Viewport and capture on one tab: resetting the viewport keeps
 // the capture's session; an owner that holds no pin (or whose pin went with an earlier, detached session) unpinning
 // is a no-op instead of dropping the other owner's pin
