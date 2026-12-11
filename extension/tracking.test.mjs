@@ -1,5 +1,6 @@
 // Run: node extension/tracking.test.mjs
-// Decision log + domain stats under bulk tab closes: no lost writes, reads flush the queue first, log capped.
+// Decision log + domain stats under bulk tab closes: no lost writes, reads flush the queue first, log capped. Then the
+// focus still running when a worker stopped is restored or ended once, never counted on forever.
 import assert from 'node:assert';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -76,5 +77,31 @@ const capped = await getDecisionLog();
 assert.deepStrictEqual([capped[0].features.domainTabCount, capped[499].features.domainTabCount], [500, 1]);
 assert.strictEqual((await getDomainStats())['big.com'].totalClosed, 600);
 
-console.log('tracking decision queue OK');
+// Worker restart (a fresh module instance per scenario, over the same storage). The stored active tab's running
+// focus comes back with activeTabId, so the next activation ends it once; a running focus on any other stored entry
+// has no known end and is dropped instead of counting until the tab closes
+const t0 = Date.now() - 60000;
+const restart = async (n, tracking, activeTabId, tabs, during = () => {}) => {
+  Object.assign(store, { tabTracking: tracking, activeTabId });
+  liveTabs.splice(0, liveTabs.length, ...tabs.map(id => ({ id, url: `https://t${id}.com/` })));
+  const mod = await import(`./src/tracking.js?restart=${n}`);
+  during(); // events that reach the new worker before its stored entries have loaded
+  await sleep(20);
+  return mod.getTabTracking();
+};
+let tr = await restart(1, { 7001: { createdAt: 1, lastVisitedAt: t0, domain: 'a.com', totalFocusMs: 1000, focusStartedAt: t0 },
+  7002: { createdAt: 1, lastVisitedAt: 1, domain: 'b.com', totalFocusMs: 0, focusStartedAt: t0 } }, 7001, [7001, 7002, 7003]);
+assert.deepStrictEqual([tr[7001].focusStartedAt, tr[7002].focusStartedAt, tr[7002].totalFocusMs], [t0, null, 0], 'active focus restored, stray one dropped');
+on.activated({ tabId: 7003 });
+assert.strictEqual(tr[7001].focusStartedAt, null);
+assert.ok(Math.abs(tr[7001].totalFocusMs - (1000 + Date.now() - t0)) < 1000, `focus ended by the next activation: ${tr[7001].totalFocusMs}`);
+// The activation that woke the worker came in before storage loaded: the stored focus ended at that activation
+let switchedAt;
+tr = await restart(2, { 8001: { createdAt: 1, lastVisitedAt: t0, domain: 'a.com', totalFocusMs: 0, focusStartedAt: t0 } }, 8001, [8001, 8002],
+  () => { on.activated({ tabId: 8002 }); switchedAt = Date.now(); });
+assert.strictEqual(tr[8001].focusStartedAt, null);
+assert.ok(Math.abs(tr[8001].totalFocusMs - (switchedAt - t0)) < 1000, `focus ended at the switch: ${tr[8001].totalFocusMs}`);
+assert.strictEqual(tr[8002].activationCount, 1);
+
+console.log('tracking decision queue + focus restore after a worker restart OK');
 process.exit(0); // the 5s tabTracking persist debounce would otherwise keep node alive
