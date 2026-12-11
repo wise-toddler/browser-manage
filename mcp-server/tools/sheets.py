@@ -42,7 +42,8 @@ return ed.innerText;"""
 
 def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | None]:
     """One type/key step in the tab: (its 'Error: ...' text or None, its warning or None)."""
-    r = send_extension_command("action", {"tabId": tab_id, "wait": 200, **p}, timeout=2 * ACTION_TIMEOUT_S, profile=profile)
+    # report=false: the read-back checks every cell, so the per-step change report would only cost time
+    r = send_extension_command("action", {"tabId": tab_id, "wait": 200, "report": False, **p}, timeout=2 * ACTION_TIMEOUT_S, profile=profile)
     if (err := ext_error(r, dict)):
         return err, None
     return None, r.get("warning")

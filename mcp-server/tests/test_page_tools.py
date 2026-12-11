@@ -142,6 +142,12 @@ with tempfile.TemporaryDirectory() as d:
     run("browser_upload", {"tab_id": 5, "paths": [small], "ref": 7})
     p = sent[-1][1]
     assert p["paths"] == [small] and p["files"][0]["name"] == "s.txt" and p["files"][0]["type"] == "text/plain", p
+    # Settle/expect/report like browser_action (no waitUntil: an upload is no navigation); the IPC wait covers the expect budget
+    assert {k: p[k] for k in ("timeoutMs", "paint", "report", "expectGone")} == {"timeoutMs": 15000, "paint": True, "report": True, "expectGone": False}, p
+    assert "waitUntil" not in p and sent[-1][2] == ipc.ACTION_TIMEOUT_S + 15, sent[-1][2]
+    run("browser_upload", {"tab_id": 5, "paths": [small], "ref": 7, "expect_text": "uploaded", "timeout_ms": 30000, "report": False})
+    p = sent[-1][1]
+    assert p["expectText"] == "uploaded" and p["timeoutMs"] == 30000 and p["report"] is False and sent[-1][2] == ipc.ACTION_TIMEOUT_S + 30, (p, sent[-1][2])
     run("browser_upload", {"tab_id": 5, "paths": [small, big], "selector": "#f"})
     assert "files" not in sent[-1][1], "over the cap: no base64 payload"
     # The fallback payload at the cap, as ipc sends it, still fits the browser's 1MB message limit

@@ -31,6 +31,18 @@ REF_PROP = {"ref": {"type": ["string", "integer"], "description": "Element ref f
 
 # A tool handler: args -> content list (a Failed list when the call failed)
 Handler = Callable[[dict], Awaitable[list]]
+# After an action (browser_action, browser_upload): settle, wait for an expected change, report what changed
+OBSERVE_TIMEOUT_MS = 15000
+OBSERVE_TIMEOUT_RANGE_MS = (1000, 60000)
+OBSERVE_PROPS = {
+    "expect_text": {"type": "string", "description": "Then wait until this text is in the page"},
+    "expect_selector": {"type": "string", "description": "Then wait until this matches (open shadow roots included)"},
+    "expect_url": {"type": "string", "description": "Then wait until the URL contains this"},
+    "expect_gone": {"type": "boolean", "default": False, "description": "expect_text/expect_selector must disappear instead"},
+    "timeout_ms": {"type": "integer", "default": OBSERVE_TIMEOUT_MS, "description": "Budget for load + expect, %d-%d" % OBSERVE_TIMEOUT_RANGE_MS},
+    "paint": {"type": "boolean", "default": True, "description": "Give a hidden tab frames while waiting, so lazy content renders"},
+    "report": {"type": "boolean", "default": True, "description": "Include `changed`: what the action changed in the page"},
+}
 # Argument names agents guess, and the real ones (prepare's did-you-mean, before difflib)
 ARG_SYNONYMS = {"script": "code", "ids": "tab_ids", "timeout": "timeout_ms"}
 # A tool-specific way to do what an unknown argument meant
@@ -193,6 +205,20 @@ async def dispatch(name: str, arguments: dict) -> list:
     if not entry:
         return fail(unknown_tool_error(name))
     return await entry.handler(arguments or {})
+
+
+def observe_payload(args: dict, wait_until: bool = True) -> dict:
+    """The extension's camelCase payload for OBSERVE_PROPS (and wait_until), defaults filled in so both sides agree."""
+    lo, hi = OBSERVE_TIMEOUT_RANGE_MS
+    timeout_ms = args.get("timeout_ms")
+    p: dict[str, Any] = {"timeoutMs": min(max(int(timeout_ms) if isinstance(timeout_ms, (int, float)) else OBSERVE_TIMEOUT_MS, lo), hi),
+         "paint": args.get("paint") is not False, "report": args.get("report") is not False, "expectGone": bool(args.get("expect_gone"))}
+    if wait_until:
+        p["waitUntil"] = args.get("wait_until") or "load"
+    for key, camel in (("expect_text", "expectText"), ("expect_selector", "expectSelector"), ("expect_url", "expectUrl")):
+        if args.get(key) is not None:
+            p[camel] = args[key]
+    return p
 
 
 def text(s: str) -> TextContent:

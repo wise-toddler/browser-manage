@@ -7,7 +7,7 @@ import os
 import re
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, path_policy_error, TAB_ID, REF_PROP
+from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, path_policy_error, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
 # in-page upload fallback (debugger blocked) only gets file bytes up to this much in total (~930KB once encoded;
@@ -194,11 +194,13 @@ def _upload_files(paths: list) -> tuple[list[str], list[dict] | None]:
 
 @tool("browser_upload", "Put local files into a page's <input type=file> (like the user picking them; "
       "fires input/change). Target it by ref from browser_read_page/browser_find, or a CSS selector. "
-      "Don't click file inputs: that opens a native picker you can't see.", schema({
+      "Don't click file inputs: that opens a native picker you can't see. expect_* waits for the page's reaction; "
+      "`changed` reports it.", schema({
     **TAB_ID,
     "paths": {"type": "array", "items": {"type": "string"}, "description": "Local file paths (~ allowed; not hidden files or folders, nothing under ~/Library)"},
     **REF_PROP,
     "selector": {"type": "string"},
+    **OBSERVE_PROPS,
 }, ["tab_id", "paths"]))
 async def browser_upload(args: dict) -> list:
     if (err := tab_id_error(args)):
@@ -212,10 +214,10 @@ async def browser_upload(args: dict) -> list:
         resolved, files = _upload_files(paths)
     except ValueError as e:
         return fail(f"Error: {e}")
-    payload = {"tabId": args["tab_id"], "paths": resolved, "ref": args.get("ref"), "selector": args.get("selector")}
+    payload = {"tabId": args["tab_id"], "paths": resolved, "ref": args.get("ref"), "selector": args.get("selector"), **observe_payload(args, wait_until=False)}
     if files:
         payload["files"] = files
-    r = send_extension_command("uploadFiles", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
+    r = send_extension_command("uploadFiles", payload, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
     return [text(json.dumps(r))]

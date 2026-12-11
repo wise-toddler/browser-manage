@@ -3,7 +3,7 @@
 import json
 
 from ipc import ACTION_TIMEOUT_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, TAB_ID, REF_PROP
+from tools import tool, schema, text, fail, ext_error, tab_id_error, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
 from tools.capture import screenshot
 
 
@@ -30,7 +30,8 @@ from tools.capture import screenshot
       "while click/scroll fall back to synthetic DOM events and return a `warning` "
       "(editors ignore them; read the result back); "
       "click real=true sends real mouse input there anyway, for controls that ignore synthetic clicks. "
-      "Returns a screenshot after the action (saved in the private runtime dir, pruned after a day) unless screenshot=false.", schema({
+      "Navigations wait for the page to load and settle; expect_text/expect_selector/expect_url wait for the result; "
+      "`changed` reports what the action changed. screenshot=true adds a screenshot.", schema({
     **TAB_ID,
     "action": {"type": "string", "enum": ["click", "type", "key", "scroll", "navigate", "back", "forward", "reload", "dialog", "paint", "visible", "activate"]},
     "x": {"type": "number"}, "y": {"type": "number"},
@@ -50,22 +51,29 @@ from tools.capture import screenshot
     "ms": {"type": "integer", "description": "for paint: how long to keep a hidden tab painting (100-15000, default 3000). "
            "For visible: how long the mode stays on (1000-600000, default 60000; 0 turns it off)"},
     "method": {"type": "string", "enum": ["screencast", "pump"], "description": "for paint: how frames are produced (default screencast)"},
-    "wait": {"type": "integer", "description": "ms to wait after the action before screenshot, default 400"},
-    "screenshot": {"type": "boolean", "default": True},
+    "wait": {"type": "integer", "description": "ms to let the page settle after the action (0-30000, default 400)"},
+    "wait_until": {"type": "string", "enum": ["load", "none"], "default": "load",
+                   "description": "load: after a navigation (also one a click/key starts), wait for the page to load and settle"},
+    **OBSERVE_PROPS,
+    "screenshot": {"type": "boolean", "default": False},
     "allow_focus": {"type": "boolean", "description": "Permit stealing the user's window focus (activate); refused by the extension otherwise", "default": False},
 }, ["tab_id", "action"]))
 async def browser_action(args: dict) -> list:
     tab_id, profile = args.get("tab_id"), args.get("profile")
     if (err := tab_id_error(args)):
         return fail(err)
-    payload = {k: v for k, v in args.items() if k not in ("tab_id", "profile", "screenshot", "allow_focus")}
+    payload = {k: v for k, v in args.items() if k not in ("tab_id", "profile", "screenshot", "allow_focus", "wait_until", *OBSERVE_PROPS)}
     payload["allowFocus"] = args.get("allow_focus", False)
+    payload.update(observe_payload(args))
+    # The extension may settle (wait), then wait up to timeoutMs for the load and the expected change
+    wait_s = min(max(args["wait"], 0), 30000) / 1000 if isinstance(args.get("wait"), (int, float)) else 0
     # tabId last: a stray tabId in args must not override the validated tab_id
-    result = send_extension_command("action", {**payload, "tabId": tab_id}, timeout=ACTION_TIMEOUT_S, profile=profile)
+    result = send_extension_command("action", {**payload, "tabId": tab_id}, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000 + wait_s, profile=profile)
+    # A failed expectation keeps its `changed`, `expect` (met: false, last), url and title in the second block
     if (err := ext_error(result, dict)):
         return fail(err, result)
     out = [text(json.dumps(result))]
-    if args.get("screenshot", True) and args["action"] != "activate":
+    if args.get("screenshot", False) and args["action"] != "activate":
         out = screenshot(args["tab_id"], profile, label=_label(args), at=result.get("at")) + out
     return out
 
