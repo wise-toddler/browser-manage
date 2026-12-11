@@ -1,9 +1,9 @@
 // --- Page reading (read_page / find / page text), wait_for and file upload ---
 // Reading runs through chrome.scripting in the isolated world: no debugger needed, so it works on hidden
 // tabs, on tabs where another extension's frame blocks the debugger, and never flashes the infobar.
-import { withDebugger, inPage } from './cdp.js';
+import { withDebugger, inPage, isDebuggerUnavailable, unavailableReason } from './cdp.js';
 import { snapshotPage, pageText, waitProbe, uploadTarget, describeUploadTarget, setInputFiles } from './page.js';
-import { sleep, isForeignFrameError, CDP_TIMEOUT_MS } from './util.js';
+import { sleep, CDP_TIMEOUT_MS } from './util.js';
 
 const WAIT_POLL_MS = 200;
 const WAIT_MAX_MS = 60000;
@@ -73,12 +73,14 @@ export async function waitFor(tabId, p = {}) {
 }
 
 // Debugger path: DOM.setFileInputFiles with real paths (any size, fires input + change).
-// Fallback when another extension's frame blocks the debugger: p.files = [{name, type, b64}] sent by the server
+// Fallback when another extension's frame blocks the debugger (or there is none): p.files = [{name, type, b64}]
+// sent by the server
 export async function uploadFiles(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const selector = targetSelector(p);
   if (!selector) return { error: 'upload needs ref or selector of the file input' };
   if (!Array.isArray(p.paths) || !p.paths.length) return { error: 'paths required' };
+  let reason;
   try {
     return await withDebugger(tabId, async (cmd) => {
       const r = await cmd('Runtime.evaluate', { expression: `(${uploadTarget})(${JSON.stringify(selector)})`, returnByValue: false });
@@ -94,11 +96,12 @@ export async function uploadFiles(tabId, p = {}) {
       return { ok: true, uploaded: p.paths.length, mode: 'debugger', ...which };
     });
   } catch (e) {
-    if (!isForeignFrameError(e)) return { error: e.message };
+    if (!isDebuggerUnavailable(e)) return { error: e.message };
+    reason = unavailableReason(e);
   }
   if (!Array.isArray(p.files) || !p.files.length) {
-    return { error: "Debugger blocked by another extension's frame, and the files are too large for the in-page fallback (700KB total)" };
+    return { error: `${reason[0].toUpperCase()}${reason.slice(1)}, and the files are too large for the in-page fallback (700KB total)` };
   }
   const r = await inPage(tabId, setInputFiles, [selector, p.files]);
-  return r === 'ok' ? { ok: true, uploaded: p.files.length, mode: "in-page (debugger blocked by another extension's frame)" } : { error: r };
+  return r === 'ok' ? { ok: true, uploaded: p.files.length, mode: `in-page (${reason})` } : { error: r };
 }

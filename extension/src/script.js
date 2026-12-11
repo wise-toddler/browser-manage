@@ -1,9 +1,9 @@
 // --- Script execution (console-like), gated by a human-managed domain allowlist ---
 // Default allowlist is ['*'] (all sites). To lock down, remove '*' in the popup and add domains;
 // the list is only editable from the popup, so the MCP side cannot widen it again.
-import { withDebugger, inPage, evalValue } from './cdp.js';
+import { withDebugger, inPage, evalValue, sendDebuggerCommand, isDebuggerUnavailable } from './cdp.js';
 import { pageEval } from './page.js';
-import { isForeignFrameError, withTimeout, isTimeout, TimeoutError, sleep } from './util.js';
+import { withTimeout, isTimeout, TimeoutError, sleep } from './util.js';
 
 const SCRIPT_TIMEOUT_MS = 8000;
 const SCRIPT_TIMEOUT_MAX_MS = 60000;
@@ -54,7 +54,7 @@ export async function getScriptInfo() {
   return { allowlist: scriptAllowlist, recent: scriptLog.slice(-20) };
 }
 
-// Fallback when the debugger is refused: indirect eval in the page's main world (subject to the page's CSP)
+// Fallback when the debugger is refused (or missing): indirect eval in the page's main world (subject to the page's CSP)
 async function evalInPage(tabId, code, timeoutMs, allowed, cap = SCRIPT_RESULT_CAP) {
   try {
     // Same re-check as the debugger path: the tab may have navigated since the URL check in runScript
@@ -77,7 +77,7 @@ async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RE
 
     // Raced outside cmd(): a probe timeout is an answer, and must not drop the session the way cmd timeouts do
     const probe = async () => {
-      const p = chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { expression: TASK_PROBE, awaitPromise: true, returnByValue: true });
+      const p = sendDebuggerCommand(tabId, 'Runtime.evaluate', { expression: TASK_PROBE, awaitPromise: true, returnByValue: true });
       try {
         return (await withTimeout(p, PROBE_MS, 'probe')).result?.value === true;
       } catch (e) {
@@ -156,7 +156,7 @@ export async function runScript(tabId, code, timeoutMs, full = false) {
   try {
     out = await evalWithDebugger(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap);
   } catch (e) {
-    out = isForeignFrameError(e) ? await evalInPage(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap) : { error: e.message };
+    out = isDebuggerUnavailable(e) ? await evalInPage(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap) : { error: e.message };
   }
   await logScript({ tabId, url: tab.url, code, ok: !out.error, error: out.error });
   return out;

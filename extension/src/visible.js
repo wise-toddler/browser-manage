@@ -6,7 +6,7 @@
 // The browser itself still treats the tab as hidden, so background timer throttling stays.
 // The mode lives in worker memory: a worker restart forgets it (no expiry, ms=0 says "not on") while Chrome may
 // keep the session and its spoof script until the tab detaches
-import { withDebugger, pin, unpin, evalValue, SCREENCAST_TINY, ackFrame } from './cdp.js';
+import { withDebugger, pin, unpin, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, onDebuggerDetach, HAS_DEBUGGER, noDebuggerResult } from './cdp.js';
 import { sleep, serialByKey } from './util.js';
 
 const DEFAULT_MS = 60000;
@@ -44,7 +44,7 @@ export const isVisibleMode = tabId => on.has(tabId);
 export const visibleFrames = tabId => on.get(tabId)?.frames ?? 0;
 
 // Count and acknowledge the mode's screencast frames
-chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+onDebuggerEvent(({ tabId }, method, params) => {
   const v = on.get(tabId);
   if (!v || method !== 'Page.screencastFrame') return;
   v.frames++;
@@ -52,7 +52,7 @@ chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
 });
 
 // Session gone (tab closed, the user hit Cancel on the infobar): the mode went with it
-chrome.debugger.onDetach.addListener(({ tabId }) => {
+onDebuggerDetach(({ tabId }) => {
   const v = on.get(tabId);
   if (!v) return;
   clearTimeout(v.timer);
@@ -62,6 +62,8 @@ chrome.debugger.onDetach.addListener(({ tabId }) => {
 
 // action=visible: ms > 0 turns the mode on (or extends it) for that long, ms=0 turns it off
 export function setVisible(tabId, p = {}) {
+  // Focus emulation, the spoof script and the screencast all need the debugger
+  if (!HAS_DEBUGGER) return Promise.resolve(noDebuggerResult('visible mode'));
   return serial(tabId, () => (Number(p.ms) === 0 ? stop(tabId, 'stopped') : start(tabId, p)));
 }
 

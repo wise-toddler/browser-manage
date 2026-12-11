@@ -56,10 +56,6 @@ export async function waitForComplete(tabId, ms) {
   return false;
 }
 
-// debugger.attach refuses any tab holding another extension's frame (e.g. an injected overlay iframe),
-// which kills every CDP tool on that tab; callers fall back to debugger-free APIs
-export const isForeignFrameError = e => /URL of different extension/.test(e?.message || '');
-
 // Pages the browser keeps every extension out of (no debugger, no scripts): its own pages and the web stores
 const BROWSER_PAGE_RE = /^(chrome|edge|devtools|view-source|chrome-untrusted|about):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons)/;
 export const isBrowserPage = url => !!url && url !== 'about:blank' && BROWSER_PAGE_RE.test(url);

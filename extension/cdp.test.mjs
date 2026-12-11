@@ -1,8 +1,10 @@
 // Run: node extension/cdp.test.mjs
 // Debugger session manager: shared attach, no detach under a concurrent caller, keep=false, timeout drop, error passthrough.
 // Then the pin owners on top of it (debug capture, viewport, visible mode, paint): pins stay balanced under
-// concurrent calls and failures, and our own detach leaves no stale dialog behind.
+// concurrent calls and failures, and our own detach leaves no stale dialog behind. Last, a browser with no
+// chrome.debugger at all falls back or says unsupported.
 import assert from 'node:assert';
+import { execFileSync } from 'node:child_process';
 
 const log = [];
 const detachFns = [], eventFns = [];
@@ -152,5 +154,42 @@ await late;
 await new Promise(r => setTimeout(r, 600));
 assert.strictEqual(count('detach', 22), 1, 'late attach detached');
 
-console.log('cdp session manager + pin owners OK');
+// A browser without chrome.debugger (Firefox-based): every module still loads, input and run_script take their
+// debugger-free fallbacks, and debugger-only calls say unsupported instead of throwing. Own process: modules are
+// cached per process, and the ones above already saw a debugger
+const NO_DEBUGGER = `
+  const listener = () => ({ addListener() {} });
+  const scripted = [];
+  globalThis.chrome = {
+    runtime: { connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },
+    storage: { local: { get: async () => ({}), set: async () => {} } },
+    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), query: async () => [],
+      get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}) },
+    windows: { get: async id => ({ id, focused: true, state: 'normal' }), getAll: async () => [] },
+    tabGroups: { query: async () => [] },
+    alarms: { create() {}, onAlarm: listener() },
+    scripting: { executeScript: async ({ func }) => { scripted.push(func.name); return [{ result:
+      func.name === 'pageEval' ? { ok: true, s: '2', t: 'number' } : func.name === 'domAction' ? 'ok' : 'example.com' }]; } },
+  };
+  const { dispatch } = await import(${JSON.stringify(new URL('./src/main.js', import.meta.url).href)});
+  const out = {};
+  for (const [name, action, payload] of [
+    ['click', 'action', { action: 'click', selector: '#b', wait: 0 }], ['paint', 'action', { action: 'paint', ms: 100 }],
+    ['visible', 'action', { action: 'visible', ms: 1000 }], ['capture', 'debugCapture', { mode: 'start' }], ['console', 'readConsole', {}],
+    ['viewport', 'setViewport', { width: 400, height: 400 }], ['script', 'runScript', { code: '1 + 1' }], ['shot', 'screenshot', {}],
+  ]) out[name] = await dispatch(action, { tabId: 5, ...payload });
+  out.scripted = scripted;
+  console.log(JSON.stringify(out));
+  process.exit(0);
+`;
+const nd = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', NO_DEBUGGER], { encoding: 'utf8' }).trim().split('\n').pop());
+assert.deepStrictEqual([nd.click.ok, nd.click.mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd.click));
+for (const k of ['paint', 'visible', 'capture', 'console', 'viewport']) {
+  assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
+}
+assert.deepStrictEqual(nd.script, { result: 2, type: 'number', mode: 'page-eval' });
+assert.ok(nd.shot.unsupported && /This browser has no debugger/.test(nd.shot.error), JSON.stringify(nd.shot));
+assert.ok(nd.scripted.includes('domAction') && nd.scripted.includes('pageEval'));
+
+console.log('cdp session manager + pin owners + no-debugger fallbacks OK');
 process.exit(0); // idle-detach timers would otherwise keep node alive for 30s

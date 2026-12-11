@@ -1,5 +1,37 @@
-// Ways to run things in a tab: a shared chrome.debugger session manager, and a chrome.scripting runner
+// Ways to run things in a tab: a shared chrome.debugger session manager, and a chrome.scripting runner.
+// This is the only module that touches chrome.debugger: everything else goes through the exports below, so a
+// browser without it (Firefox-based) only needs this file to know: subscriptions are no-ops there and attaching
+// fails with DebuggerMissingError, which callers treat like a foreign-frame refusal (debugger-free fallback, or
+// an error with unsupported: true)
 import { withTimeout, isTimeout, CDP_TIMEOUT_MS } from './util.js';
+
+// --- The debugger API, or its absence ---
+const api = globalThis.chrome?.debugger;
+export const HAS_DEBUGGER = !!api;
+export class DebuggerMissingError extends Error {}
+const MISSING = 'the debugger isn\'t available in this browser (no chrome.debugger API)';
+
+// debugger.attach refuses any tab holding another extension's frame (e.g. an injected overlay iframe),
+// which kills every CDP tool on that tab
+const isForeignFrameError = e => /URL of different extension/.test(e?.message || '');
+export const isDebuggerMissing = e => e instanceof DebuggerMissingError;
+// The debugger can't be had for this tab (foreign frame) or at all (missing): callers fall back to debugger-free APIs
+export const isDebuggerUnavailable = e => isForeignFrameError(e) || isDebuggerMissing(e);
+// Why, as a phrase for modes and messages
+export const unavailableReason = e => (isDebuggerMissing(e) ? 'no debugger in this browser' : "debugger blocked by another extension's frame");
+// The answer of a call that can't work without the debugger, in a browser that has none
+export const noDebuggerResult = what => ({ error: `${what} needs the debugger, which this browser doesn't have`, unsupported: true });
+
+// Debugger events and detaches, for every tab (fn gets ({ tabId }, method, params) / ({ tabId })). onDebuggerEvent
+// returns the unsubscribe
+export function onDebuggerEvent(fn) {
+  api?.onEvent.addListener(fn);
+  return () => api?.onEvent.removeListener(fn);
+}
+export const onDebuggerDetach = fn => api?.onDetach.addListener(fn);
+// A command on the tab's attachment outside withDebugger: no timeout, no session bookkeeping (event handlers,
+// probes that race their own timeout)
+export const sendDebuggerCommand = (tabId, method, params) => api.sendCommand({ tabId }, method, params);
 
 // One debugger attachment per tab, shared by every caller. Sessions stay attached between calls (no
 // infobar flicker, no re-attach cost) and detach after IDLE_DETACH_MS without use, unless pinned
@@ -14,12 +46,13 @@ const dialogs = new Map(); // tabId -> { type, message, url }
 export const getDialog = tabId => dialogs.get(tabId) || null;
 const dialogError = d => `the page is showing a ${d.type} dialog ("${(d.message || '').slice(0, 120)}"), which blocks it; close it with browser_action action=dialog accept=true|false`;
 
-chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+onDebuggerEvent(({ tabId }, method, params) => {
   if (method === 'Page.javascriptDialogOpening') dialogs.set(tabId, { type: params.type, message: params.message, url: params.url });
   else if (method === 'Page.javascriptDialogClosed') dialogs.delete(tabId);
 });
 
 async function acquire(tabId) {
+  if (!api) throw new DebuggerMissingError(MISSING);
   let s = sessions.get(tabId);
   if (!s) {
     s = { tabId, refs: 0, pins: 0, attached: false, attaching: null, idleTimer: null, dropAfter: false };
@@ -42,28 +75,28 @@ async function acquire(tabId) {
 
 function attach(s) {
   const { tabId } = s;
-  const raw = chrome.debugger.attach({ tabId }, '1.3');
+  const raw = api.attach({ tabId }, '1.3');
   // Bounded: an attach that never settles (tab mid-navigation, busy renderer) would hang the whole command
   return withTimeout(raw, CDP_TIMEOUT_MS, 'debugger attach')
     .catch(async e => {
       if (isTimeout(e)) {
         // The attach can still land later, with no session here to own it (infobar stuck, no idle detach):
         // detach it then, unless a newer session for the tab exists by then (it adopts the attachment)
-        raw.then(() => { if (!sessions.has(tabId)) chrome.debugger.detach({ tabId }).catch(() => {}); }, () => {});
+        raw.then(() => { if (!sessions.has(tabId)) api.detach({ tabId }).catch(() => {}); }, () => {});
         throw e;
       }
       if (!/already attached/i.test(e?.message || '')) throw e;
       // Survives a service worker restart where Chrome kept our attachment but this map was lost. Chrome words
       // that "Another debugger is already attached"; a command only goes through an attachment that is ours, so
       // one refused as "not attached" means someone else holds the tab: report that instead of adopting it
-      const ours = await withTimeout(chrome.debugger.sendCommand({ tabId }, 'Page.getNavigationHistory'), CDP_TIMEOUT_MS, 'debugger attach check')
+      const ours = await withTimeout(api.sendCommand({ tabId }, 'Page.getNavigationHistory'), CDP_TIMEOUT_MS, 'debugger attach check')
         .then(() => true, err => !/not attached/i.test(err?.message || ''));
       if (!ours) throw e;
     })
     .then(() => {
       s.attached = true;
       // Not awaited: Page.enable waits behind a dialog that's already open, and attach must not
-      chrome.debugger.sendCommand({ tabId }, 'Page.enable').catch(() => {});
+      api.sendCommand({ tabId }, 'Page.enable').catch(() => {});
     })
     .finally(() => { s.attaching = null; });
 }
@@ -83,11 +116,11 @@ function detachNow(s) {
   // Chrome fires no onDetach for our own detach, so the dialog bookkeeping ends here too: a dialog the user closes
   // while we're detached would otherwise fail every later call on the tab with "showing a dialog"
   dialogs.delete(s.tabId);
-  if (s.attached) { s.attached = false; chrome.debugger.detach({ tabId: s.tabId }).catch(() => {}); }
+  if (s.attached) { s.attached = false; api.detach({ tabId: s.tabId }).catch(() => {}); }
 }
 
 // Tab closed, navigated to a non-debuggable page, or the user hit Cancel on the infobar
-chrome.debugger.onDetach.addListener(({ tabId }) => {
+onDebuggerDetach(({ tabId }) => {
   const s = sessions.get(tabId);
   if (!s) return;
   clearTimeout(s.idleTimer);
@@ -104,7 +137,7 @@ chrome.debugger.onDetach.addListener(({ tabId }) => {
 export async function withDebugger(tabId, fn, { keep = true, allowDialog = false } = {}) {
   const s = await acquire(tabId);
   const cmd = (method, params, ms = CDP_TIMEOUT_MS, label = method) =>
-    withTimeout(chrome.debugger.sendCommand({ tabId }, method, params), ms, label);
+    withTimeout(api.sendCommand({ tabId }, method, params), ms, label);
   try {
     // A known open dialog: say so now instead of timing out behind it (allowDialog: the call that handles it)
     if (!allowDialog && dialogs.has(tabId)) throw new Error(dialogError(dialogs.get(tabId)));
@@ -128,8 +161,7 @@ export const evalValue = (cmd, expression, extra = {}) =>
 // The smallest screencast that still makes the renderer produce frames for a hidden tab (paint, visible mode)
 export const SCREENCAST_TINY = { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 };
 // Screencast frames must be acknowledged or the browser stops sending them
-export const ackFrame = (tabId, params) =>
-  chrome.debugger.sendCommand({ tabId }, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+export const ackFrame = (tabId, params) => sendDebuggerCommand(tabId, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
 
 // Hold a tab's session open regardless of idle time (for upcoming console/network capture)
 export async function pin(tabId) {

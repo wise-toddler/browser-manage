@@ -1,7 +1,7 @@
 // --- Screenshots via the debugger, so background tabs work without activating them ---
-import { withDebugger, inPage, evalValue } from './cdp.js';
+import { withDebugger, inPage, evalValue, isDebuggerUnavailable, isDebuggerMissing } from './cdp.js';
 import { saveScroll, restoreScroll, cropBox } from './page.js';
-import { isForeignFrameError, sleep, withTimeout, CDP_TIMEOUT_MS } from './util.js';
+import { sleep, withTimeout, CDP_TIMEOUT_MS } from './util.js';
 import { targetSelector, notFound } from './read.js';
 import { getViewportOverride } from './viewport.js';
 import { isVisibleMode } from './visible.js';
@@ -35,8 +35,8 @@ export async function screenshotTab(tabId, p = {}) {
       return out.error ? out : { ...out, format, dpr, ...(viewport ? { viewport } : {}) };
     });
   } catch (e) {
-    if (!isForeignFrameError(e)) return { error: e.message };
-    return captureVisibleWindow(tabId, shot);
+    if (!isDebuggerUnavailable(e)) return { error: e.message };
+    return captureVisibleWindow(tabId, shot, isDebuggerMissing(e));
   }
 }
 
@@ -117,12 +117,13 @@ function fullPageTile(content, tileY) {
   return { clip: { x: 0, y, width: content.width, height: h, scale: 1 }, extra: { pageHeight, tileY: y, tileHeight: h, ...truncated } };
 }
 
-// Debugger refused: capture what the window shows. Only works for the visible active tab, viewport only
-async function captureVisibleWindow(tabId, shot) {
+// Debugger refused (or missing): capture what the window shows. Only works for the visible active tab, viewport only
+async function captureVisibleWindow(tabId, shot, missing) {
   const tab = await chrome.tabs.get(tabId);
   const win = await chrome.windows.get(tab.windowId);
   if (!tab.active || win.state === 'minimized') {
-    return { error: "Debugger blocked by another extension's frame in this tab, so the only capture path is the visible window. The tab must be visible; bringing it to front takes focus of the user's window and needs browser_action action=activate with allow_focus=true." };
+    const why = missing ? 'This browser has no debugger' : "Debugger blocked by another extension's frame in this tab";
+    return { error: `${why}, so the only capture path is the visible window. The tab must be visible; bringing it to front takes focus of the user's window and needs browser_action action=activate with allow_focus=true.`, ...(missing ? { unsupported: true } : {}) };
   }
   const url = await withTimeout(chrome.tabs.captureVisibleTab(tab.windowId, { format: shot.format, ...shot.q }), CDP_TIMEOUT_MS, 'captureVisibleTab');
   const dpr = await inPage(tabId, () => devicePixelRatio).catch(() => undefined);

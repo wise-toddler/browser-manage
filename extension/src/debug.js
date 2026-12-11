@@ -1,7 +1,7 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
-import { withDebugger, pin, unpin } from './cdp.js';
-import { isForeignFrameError, sleep, serialByKey, waitForComplete } from './util.js';
+import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, isDebuggerMissing, noDebuggerResult } from './cdp.js';
+import { sleep, serialByKey, waitForComplete } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
@@ -121,19 +121,20 @@ export function reduceEvent(cap, method, params, now = Date.now()) {
   return false;
 }
 
-chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+onDebuggerEvent(({ tabId }, method, params) => {
   const cap = captures.get(tabId);
   if (cap?.active) reduceEvent(cap, method, params || {});
 });
 
 // User hit Cancel on the infobar or the session dropped: capture ends, what it recorded stays readable
-chrome.debugger.onDetach.addListener(({ tabId }) => {
+onDebuggerDetach(({ tabId }) => {
   const cap = captures.get(tabId);
   if (cap?.active) { cap.active = false; cap.endedAt = Date.now(); }
 });
 chrome.tabs.onRemoved.addListener(tabId => { captures.delete(tabId); });
 
 const BLOCKED = "Console/network capture needs the debugger, which this tab refuses because another extension has a frame in it";
+const refusal = e => (isDebuggerMissing(e) ? noDebuggerResult('Console/network capture') : { error: isDebuggerUnavailable(e) ? BLOCKED : e.message });
 
 function status(tabId) {
   const cap = captures.get(tabId);
@@ -163,7 +164,7 @@ async function begin(tabId, reload) {
   try {
     await pin(tabId);
   } catch (e) {
-    return { error: isForeignFrameError(e) ? BLOCKED : e.message };
+    return refusal(e);
   }
   // Buffer before enabling: Runtime.enable replays console messages logged so far, Log.enable its entries
   const prev = captures.get(tabId);
@@ -179,7 +180,7 @@ async function begin(tabId, reload) {
     // The stopped capture this one replaced stays readable
     if (prev) captures.set(tabId, prev); else captures.delete(tabId);
     unpin(tabId);
-    return { error: isForeignFrameError(e) ? BLOCKED : e.message };
+    return refusal(e);
   }
   return null;
 }
@@ -209,7 +210,7 @@ export async function debugCapture(tabId, { mode = 'status', reload = false, dur
 async function ensure(tabId) {
   if (captures.has(tabId)) return { cap: captures.get(tabId), started: false };
   const r = await start(tabId, false);
-  if (r.error) return { error: r.error };
+  if (r.error) return { refused: r };
   return { cap: captures.get(tabId), started: true };
 }
 
@@ -221,8 +222,8 @@ function matcher(pattern) {
 
 export async function readConsole(tabId, { pattern, onlyErrors = false, limit = 100, clear = false, pageOnly = true } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const { cap, started, error } = await ensure(tabId);
-  if (error) return { error };
+  const { cap, started, refused } = await ensure(tabId);
+  if (refused) return refused;
   const m = matcher(pattern);
   const own = pageOnly ? cap.console.filter(isPageMessage) : cap.console;
   const hits = own.filter(e => (!onlyErrors || e.level === 'error') && (m(e.text) || m(e.url)));
@@ -244,8 +245,8 @@ function decodeBody(body, base64, mime) {
 
 export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit = 100, clear = false, requestId, full = false } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const { cap, started, error } = await ensure(tabId);
-  if (error) return { error };
+  const { cap, started, refused } = await ensure(tabId);
+  if (refused) return refused;
   if (requestId) {
     if (!cap.active) return { error: 'Capture is stopped, and the browser drops response bodies with it. Start a capture (browser_debug action=start) and repeat the request.' };
     const e = cap.network.get(requestId);

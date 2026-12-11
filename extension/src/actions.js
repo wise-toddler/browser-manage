@@ -1,7 +1,10 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
-import { withDebugger, inPage, getDialog, evalValue, SCREENCAST_TINY, ackFrame } from './cdp.js';
+import {
+  withDebugger, inPage, getDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
+  isDebuggerUnavailable, isDebuggerMissing, unavailableReason, noDebuggerResult,
+} from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, describePoint } from './page.js';
-import { sleep, isForeignFrameError, focusBlocked, isTimeout, TimeoutError, waitForComplete } from './util.js';
+import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete } from './util.js';
 import { refSelector, notFound } from './read.js';
 import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
@@ -260,10 +263,10 @@ async function reloadTab(tabId, p) {
   const onEvent = ({ tabId: t }, method, params) => {
     if (t === tabId && method === 'Page.javascriptDialogOpening' && params.type === 'beforeunload') {
       // acceptedBeforeunload is reported only for an accept that went through
-      chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept: true }).then(() => { accepted = true; }, () => {});
+      sendDebuggerCommand(tabId, 'Page.handleJavaScriptDialog', { accept: true }).then(() => { accepted = true; }, () => {});
     }
   };
-  chrome.debugger.onEvent.addListener(onEvent);
+  const unsubscribe = onDebuggerEvent(onEvent);
   try {
     const r = await withDebugger(tabId, async cmd => {
       const open = getDialog(tabId);
@@ -277,7 +280,7 @@ async function reloadTab(tabId, p) {
     const out = await afterNavigation(tabId);
     return accepted ? { ...out, acceptedBeforeunload: true } : out;
   } finally {
-    chrome.debugger.onEvent.removeListener(onEvent);
+    unsubscribe();
   }
 }
 
@@ -310,7 +313,7 @@ async function paintFor(tabId, p) {
       frames++;
       ackFrame(tabId, params);
     };
-    chrome.debugger.onEvent.addListener(onEvent);
+    const unsubscribe = onDebuggerEvent(onEvent);
     try {
       await cmd('Page.enable');
       await cmd('Page.startScreencast', SCREENCAST_TINY);
@@ -318,7 +321,7 @@ async function paintFor(tabId, p) {
     } finally {
       // Visible mode may have started meanwhile, on this same screencast: leave it running then
       if (!isVisibleMode(tabId)) await cmd('Page.stopScreencast').catch(() => {});
-      chrome.debugger.onEvent.removeListener(onEvent);
+      unsubscribe();
     }
     return { ok: true, method: 'screencast', ms, frames };
   });
@@ -374,16 +377,20 @@ export async function doAction(tabId, p, ctx) {
       return await afterNavigation(tabId);
     }
   } catch (e) {
-    return { error: e.message };
+    return isDebuggerMissing(e) ? noDebuggerResult(p.action) : { error: e.message };
   }
+  let refused;
   try {
     return await withDebugger(tabId, cmd => cdpAction(tabId, p, cmd));
   } catch (e) {
-    if (!isForeignFrameError(e)) return { error: e.message };
+    if (!isDebuggerUnavailable(e)) return { error: e.message };
+    refused = e;
   }
-  // Debugger refused by another extension's frame: DOM fallback through chrome.scripting
-  if (!INPUT_ACTIONS.includes(p.action)) return { error: `${p.action} needs the debugger, which is blocked by another extension's frame in this tab` };
-  const mode = "dom-fallback (debugger blocked by another extension's frame)";
+  // Debugger refused by another extension's frame, or none in this browser: DOM fallback through chrome.scripting
+  if (!INPUT_ACTIONS.includes(p.action)) {
+    return isDebuggerMissing(refused) ? noDebuggerResult(p.action) : { error: `${p.action} needs the debugger, which is blocked by another extension's frame in this tab` };
+  }
+  const mode = `dom-fallback (${unavailableReason(refused)})`;
   try {
     return await domResult(tabId, p, await inPage(tabId, domAction, [p]), mode);
   } catch (e) {
