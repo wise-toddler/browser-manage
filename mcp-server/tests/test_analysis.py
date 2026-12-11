@@ -63,7 +63,6 @@ tabs.send_extension_command = learning.send_extension_command = fake_send
 
 def main():
     assert analysis.NEW_TAB_URLS == ["edge://newtab/", "chrome://newtab/", "about:newtab", "about:blank"]
-    assert tabs.NEW_TAB_URLS is analysis.NEW_TAB_URLS
     # Drift check: the extension's popup and worker read the same list from extension/src/shared.js
     with open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "extension", "src", "shared.js")) as f:
         shared = f.read()

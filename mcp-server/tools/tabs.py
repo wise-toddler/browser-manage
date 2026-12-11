@@ -2,9 +2,14 @@
 
 import json
 
-from analysis import NEW_TAB_URLS
+from analysis import find_duplicates
 from ipc import DEFAULT_TIMEOUT_S, send_extension_command
 from tools import tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, TAB_IDS
+
+
+# Tabs not visited for this long are stale (the extension's getStaleTabs falls back to the same, main.js)
+STALE_HOURS = 2
+GROUP_COLOR = "blue"
 
 
 def _close_timeout(n: int) -> float:
@@ -14,7 +19,7 @@ def _close_timeout(n: int) -> float:
 
 @tool("browser_create_group", "Create a tab group with specified tabs via extension.", schema({
     "name": {"type": "string", "description": "Name for the tab group"},
-    "color": {"type": "string", "description": "Color: grey, blue, red, yellow, green, pink, purple, cyan, orange", "default": "blue"},
+    "color": {"type": "string", "description": "Color: grey, blue, red, yellow, green, pink, purple, cyan, orange", "default": GROUP_COLOR},
     "tab_ids": {**TAB_IDS, "description": "Chrome tab IDs to group"},
 }, ["name", "tab_ids"]))
 async def create_group(args: dict) -> list:
@@ -31,7 +36,7 @@ async def create_group(args: dict) -> list:
                 if (err := ext_error(result)):
                     return fail(err, result)
                 return [text(f"Added {len(tab_ids)} tabs to existing group '{group_name}'")]
-    result = send_extension_command("createGroup", {"name": group_name, "color": args.get("color", "blue"), "tabIds": tab_ids}, profile=profile)
+    result = send_extension_command("createGroup", {"name": group_name, "color": args.get("color", GROUP_COLOR), "tabIds": tab_ids}, profile=profile)
     if (err := ext_error(result)):
         return fail(err, result)
     return [text(f"Created group '{group_name}' with {len(tab_ids)} tabs")]
@@ -81,15 +86,7 @@ async def close_duplicates(args: dict) -> list:
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
         return fail(err, tabs)
-    url_to_tabs: dict[str, list[dict]] = {}
-    for tab in tab_list(tabs):
-        url_to_tabs.setdefault(tab['url'], []).append(tab)
-    to_close = []
-    for url, same in url_to_tabs.items():
-        if url.startswith(tuple(NEW_TAB_URLS)):
-            to_close.extend([t['id'] for t in same])
-        elif len(same) > 1:
-            to_close.extend([t['id'] for t in same[1:]])
+    to_close = find_duplicates(tab_list(tabs))
     if not to_close:
         return [text("No duplicate tabs found")]
     result = send_extension_command("closeTabs", {"tabIds": to_close}, timeout=_close_timeout(len(to_close)), profile=profile)
@@ -113,10 +110,10 @@ async def get_tab_activity(args: dict) -> list:
 
 
 @tool("browser_get_stale_tabs", "Find tabs not visited in X hours. Default threshold is 2 hours.", schema({
-    "threshold_hours": {"type": "number", "description": "Hours of inactivity to consider stale", "default": 2},
+    "threshold_hours": {"type": "number", "description": "Hours of inactivity to consider stale", "default": STALE_HOURS},
 }))
 async def get_stale_tabs(args: dict) -> list:
-    return ext_result(send_extension_command("getStaleTabs", {"thresholdHours": args.get("threshold_hours", 2)}, profile=args.get("profile")))
+    return ext_result(send_extension_command("getStaleTabs", {"thresholdHours": args.get("threshold_hours", STALE_HOURS)}, profile=args.get("profile")))
 
 
 @tool("browser_close_by_ids", "Close specific tabs by their Chrome tab IDs.", schema({
@@ -138,7 +135,7 @@ async def close_by_ids(args: dict) -> list:
       "Returns the new tabs as JSON [{tab_id, url, group_id}] after the summary line.", schema({
     "urls": {"type": "array", "description": "URLs to open", "items": {"type": "string"}},
     "group": {"type": "string", "description": "Optional group name to put the new tabs in"},
-    "color": {"type": "string", "description": "Group color if a new group is created", "default": "blue"},
+    "color": {"type": "string", "description": "Group color if a new group is created", "default": GROUP_COLOR},
     "active": {"type": "boolean", "description": "Focus the first opened tab (also needs allow_focus)", "default": False},
     "allow_focus": {"type": "boolean", "description": "Permit stealing the user's window focus; refused by the extension otherwise", "default": False},
 }, ["urls"]))
@@ -159,7 +156,7 @@ async def open_tabs(args: dict) -> list:
     group_ids = {}
     group = args.get("group")
     if group and tab_ids:
-        grouped = await dispatch("browser_create_group", {"name": group, "color": args.get("color", "blue"), "tab_ids": tab_ids, "profile": profile})
+        grouped = await dispatch("browser_create_group", {"name": group, "color": args.get("color", GROUP_COLOR), "tab_ids": tab_ids, "profile": profile})
         msg += f"; {grouped[0].text}"
         group_ids = {t["id"]: t.get("groupId", -1) for t in tab_list(send_extension_command("getTabs", {}, profile=profile))}
     tabs = [{"tab_id": t["tabId"], "url": t.get("url"), "group_id": group_ids.get(t["tabId"], -1)} for t in opened]

@@ -9,6 +9,10 @@ from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
 from tools import tool, schema, text, fail, ext_error, tab_id_error, out_path_error, write_out, as_list, TAB_ID
 
 INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
+# Console/network reads return this many of the most recent matches by default
+READ_LIMIT = 100
+# A one-shot capture runs at most this long (debug.js DURATION_MAX_MS)
+DURATION_MAX_MS = 60000
 
 
 def _clock(ms: float | None) -> str:
@@ -43,13 +47,13 @@ def _header(r: dict, noun: str) -> str:
     **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "status"], "default": "status"},
     "reload": {"type": "boolean", "description": "start only: reload the tab after enabling capture", "default": False},
-    "duration_ms": {"type": "integer", "description": "start only: stop automatically after this long (max 60000)"},
+    "duration_ms": {"type": "integer", "description": f"start only: stop automatically after this long (max {DURATION_MAX_MS})"},
 }, ["tab_id"]))
 async def browser_debug(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return fail(err)
-    duration_ms = min(int(args.get("duration_ms") or 0), 60000)
+    duration_ms = max(0, min(int(args.get("duration_ms") or 0), DURATION_MAX_MS))
     result = send_extension_command("debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
                                                      "durationMs": duration_ms}, timeout=ACTION_TIMEOUT_S + duration_ms / 1000, profile=args.get("profile"))
     if (err := ext_error(result, dict)):
@@ -64,7 +68,7 @@ async def browser_debug(args: dict) -> list:
     "pattern": {"type": "string", "description": "Regex (case-insensitive) matched against message text and source URL; plain substring if not a valid regex"},
     "only_errors": {"type": "boolean", "default": False},
     "page_only": {"type": "boolean", "description": "Hide other extensions' messages, DevTools hook banners and browser intervention/tracking-prevention notices", "default": True},
-    "limit": {"type": "integer", "description": "Most recent N matches", "default": 100},
+    "limit": {"type": "integer", "description": "Most recent N matches", "default": READ_LIMIT},
     "clear": {"type": "boolean", "description": "Empty the console buffer after reading", "default": False},
 }, ["tab_id"]))
 async def browser_read_console(args: dict) -> list:
@@ -72,7 +76,7 @@ async def browser_read_console(args: dict) -> list:
     if (err := tab_id_error(args)):
         return fail(err)
     payload = {"tabId": tab_id, "pattern": args.get("pattern"), "onlyErrors": args.get("only_errors", False),
-               "limit": args.get("limit", 100), "clear": args.get("clear", False), "pageOnly": args.get("page_only", True)}
+               "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "pageOnly": args.get("page_only", True)}
     r = send_extension_command("readConsole", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
@@ -92,7 +96,7 @@ async def browser_read_console(args: dict) -> list:
     **TAB_ID,
     "url_pattern": {"type": "string", "description": "Substring the request URL must contain"},
     "only_failed": {"type": "boolean", "description": "Only network errors and HTTP status >= 400", "default": False},
-    "limit": {"type": "integer", "description": "Most recent N matches", "default": 100},
+    "limit": {"type": "integer", "description": "Most recent N matches", "default": READ_LIMIT},
     "clear": {"type": "boolean", "description": "Empty the network buffer after reading", "default": False},
     "request_id": {"type": "string", "description": "Return this request's response body instead of the list"},
     "out_path": {"type": "string", "description": "With request_id: absolute file path to write the full body to (no 20KB cap)"},
@@ -102,7 +106,7 @@ async def browser_read_network(args: dict) -> list:
     if (err := tab_id_error(args)):
         return fail(err)
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
-               "limit": args.get("limit", 100), "clear": args.get("clear", False), "requestId": args.get("request_id")}
+               "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "requestId": args.get("request_id")}
     out_path = args.get("out_path") if args.get("request_id") else None
     if out_path and (err := out_path_error(out_path)):
         return fail(err)

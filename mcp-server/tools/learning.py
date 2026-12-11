@@ -3,7 +3,8 @@
 from collections.abc import Iterator
 from typing import Any
 
-from analysis import categorize_tabs, extract_features_server_side, predict_dispose_probability
+from analysis import (COLD_START_DECISIONS, DISPOSE_THRESHOLD, HIGH_CONFIDENCE_DECISIONS, categorize_tabs,
+                      extract_features_server_side, predict_dispose_probability)
 from ipc import send_extension_command
 from tools import tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
 
@@ -63,10 +64,11 @@ async def smart_cleanup(args: dict) -> list:
         ]
         if predictions:
             predictions.sort(key=lambda x: x['dispose_probability'], reverse=True)
-            report['predicted_disposable'] = [p for p in predictions if p['dispose_probability'] > 0.6]
+            report['predicted_disposable'] = [p for p in predictions if p['dispose_probability'] > DISPOSE_THRESHOLD]
             report['prediction_stats'] = {
                 'total_decisions': len(decision_log),
-                'confidence': 'cold_start' if len(decision_log) < 30 else ('low' if len(decision_log) < 100 else 'high'),
+                'confidence': 'cold_start' if len(decision_log) < COLD_START_DECISIONS else
+                              ('low' if len(decision_log) < HIGH_CONFIDENCE_DECISIONS else 'high'),
             }
     return as_json(report)
 

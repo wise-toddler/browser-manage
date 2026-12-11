@@ -12,6 +12,11 @@ from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, TA
 # in-page upload fallback (debugger blocked) only gets file bytes up to this much in total (~930KB once encoded;
 # test_page_tools checks a full one still fits)
 UPLOAD_FALLBACK_MAX = 700 * 1024
+# Defaults and caps the extension applies too (read.js; test_extension_drift checks they agree)
+READ_PAGE_MAX_CHARS = 30000
+PAGE_TEXT_MAX_CHARS = 50000
+WAIT_TIMEOUT_MS = 10000
+WAIT_MAX_MS = 60000
 
 
 @tool("browser_read_page", "Accessibility-style tree of a tab: one line per element, "
@@ -20,21 +25,21 @@ UPLOAD_FALLBACK_MAX = 700 * 1024
       "all adds headings, landmarks and text. Works on background tabs; no focus change.", schema({
     **TAB_ID,
     "filter": {"type": "string", "enum": ["interactive", "all"], "default": "interactive"},
-    "max_chars": {"type": "integer", "default": 30000, "description": "Truncate the tree at a line boundary past this size"},
+    "max_chars": {"type": "integer", "default": READ_PAGE_MAX_CHARS, "description": "Truncate the tree at a line boundary past this size"},
     "ref": {**REF_PROP["ref"], "description": "Only read this element's subtree"},
 }, ["tab_id"]))
 async def browser_read_page(args: dict) -> list:
     if (err := tab_id_error(args)):
         return fail(err)
     r = send_extension_command("readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
-                                            "maxChars": args.get("max_chars", 30000), "ref": args.get("ref")}, profile=args.get("profile"))
+                                            "maxChars": args.get("max_chars", READ_PAGE_MAX_CHARS), "ref": args.get("ref")}, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
     s = r.get("scroll") if isinstance(r.get("scroll"), dict) else {}
     head = (f"url: {r.get('url')}\ntitle: {r.get('title')}\n"
             f"scroll: y={s.get('y')} of {s.get('height')} (viewport {s.get('viewport')}) · {r.get('nodes')} nodes")
     body = r.get("tree") or "(no matching elements)"
-    tail = f"\n[truncated: showing {args.get('max_chars', 30000)} of {r.get('chars')} chars; narrow with ref= or filter=interactive]" if r.get("truncated") else ""
+    tail = f"\n[truncated: showing {args.get('max_chars', READ_PAGE_MAX_CHARS)} of {r.get('chars')} chars; narrow with ref= or filter=interactive]" if r.get("truncated") else ""
     return [text(f"{head}\n{body}{tail}")]
 
 
@@ -61,15 +66,15 @@ async def browser_find(args: dict) -> list:
 
 @tool("browser_get_page_text", "Readable text of a tab: the article/main content when there is one, else the whole body. Works on background tabs.", schema({
     **TAB_ID,
-    "max_chars": {"type": "integer", "default": 50000},
+    "max_chars": {"type": "integer", "default": PAGE_TEXT_MAX_CHARS},
 }, ["tab_id"]))
 async def browser_get_page_text(args: dict) -> list:
     if (err := tab_id_error(args)):
         return fail(err)
-    r = send_extension_command("getPageText", {"tabId": args["tab_id"], "maxChars": args.get("max_chars", 50000)}, profile=args.get("profile"))
+    r = send_extension_command("getPageText", {"tabId": args["tab_id"], "maxChars": args.get("max_chars", PAGE_TEXT_MAX_CHARS)}, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
-    tail = f"\n[truncated at {args.get('max_chars', 50000)} of {r.get('chars')} chars]" if r.get("truncated") else ""
+    tail = f"\n[truncated at {args.get('max_chars', PAGE_TEXT_MAX_CHARS)} of {r.get('chars')} chars]" if r.get("truncated") else ""
     return [text(f"url: {r.get('url')}\ntitle: {r.get('title')}\nsource: <{r.get('source')}>\n\n{r.get('text')}{tail}")]
 
 
@@ -82,14 +87,14 @@ async def browser_get_page_text(args: dict) -> list:
     "text": {"type": "string", "description": "Text that must appear in the page's visible text"},
     "url_contains": {"type": "string"},
     "gone": {"type": "boolean", "default": False, "description": "Wait for the selector/ref/text to disappear instead"},
-    "timeout_ms": {"type": "integer", "default": 10000, "description": "Max 60000"},
+    "timeout_ms": {"type": "integer", "default": WAIT_TIMEOUT_MS, "description": f"Max {WAIT_MAX_MS}"},
 }, ["tab_id"]))
 async def browser_wait_for(args: dict) -> list:
     if (err := tab_id_error(args)):
         return fail(err)
     if not any(args.get(k) is not None for k in ("selector", "ref", "text", "url_contains")):
         return fail("Error: give at least one of selector, ref, text, url_contains")
-    timeout_ms = min(int(args.get("timeout_ms", 10000)), 60000)
+    timeout_ms = max(0, min(int(args.get("timeout_ms", WAIT_TIMEOUT_MS)), WAIT_MAX_MS))
     payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "text": args.get("text"),
                "urlContains": args.get("url_contains"), "gone": bool(args.get("gone")), "timeoutMs": timeout_ms}
     # The extension's last probe can start just before its deadline and take CDP_S

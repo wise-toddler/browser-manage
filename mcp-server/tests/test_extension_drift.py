@@ -12,8 +12,13 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "native-host"))
 
+import analysis  # noqa: E402
 import host  # noqa: E402
 import ipc  # noqa: E402
+import tools.debug  # noqa: E402
+import tools.page  # noqa: E402
+import tools.script  # noqa: E402
+import tools.tabs  # noqa: E402
 
 
 def js(name: str) -> str:
@@ -26,6 +31,13 @@ def js_const(name: str, const: str) -> int:
     """The number a `const NAME = 1234;` line in extension/src/<name> sets."""
     m = re.search(rf"^(?:export )?const {const} = (\d+);", js(name), re.M)
     assert m, f"{const} not found in {name}"
+    return int(m.group(1))
+
+
+def js_num(name: str, pattern: str) -> int:
+    """The number group of `pattern` (a regex with one (\\d+)) in extension/src/<name>."""
+    m = re.search(pattern, js(name))
+    assert m, f"{pattern!r} not found in {name}"
     return int(m.group(1))
 
 
@@ -56,5 +68,48 @@ def check_timeouts() -> None:
     print("PASS timeout budget: load/CDP/offscreen waits and IN_PAGE match the extension; in-page calls get the load wait; host TTL > max wait")
 
 
+def check_defaults() -> None:
+    assert js_num("read.js", r"maxChars: p\.maxChars \|\| (\d+)") == tools.page.READ_PAGE_MAX_CHARS
+    assert js_num("read.js", r"getPageText\(tabId, maxChars = (\d+)\)") == tools.page.PAGE_TEXT_MAX_CHARS
+    assert js_num("read.js", r"p\.timeoutMs \?\? (\d+)") == tools.page.WAIT_TIMEOUT_MS
+    assert js_const("read.js", "WAIT_MAX_MS") == tools.page.WAIT_MAX_MS
+    assert js_const("script.js", "SCRIPT_TIMEOUT_MS") == tools.script.SCRIPT_TIMEOUT_MS
+    assert js_const("script.js", "SCRIPT_TIMEOUT_MAX_MS") == tools.script.SCRIPT_TIMEOUT_MAX_MS
+    assert js_num("script.js", r"Math\.max\(n, (\d+)\)") == tools.script.SCRIPT_TIMEOUT_MIN_MS
+    assert js_const("debug.js", "DURATION_MAX_MS") == tools.debug.DURATION_MAX_MS
+    assert js_num("main.js", r"getStaleTabs\(p\.thresholdHours \|\| (\d+)\)") == tools.tabs.STALE_HOURS
+    assert js_num("tracking.js", r"getStaleTabs\(thresholdHours = (\d+)\)") == tools.tabs.STALE_HOURS
+    print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours match the extension")
+
+
+# Pairs of URLs and whether the duplicate rule calls them the same page: the exact full URL, query and hash included
+SAME_PAGE = [
+    ("https://example.com/a", "https://example.com/a", True),
+    ("https://example.com/a#x", "https://example.com/a#y", False),
+    ("https://example.com/a?p=1", "https://example.com/a?p=2", False),
+    ("https://console.cloud.google.com/logs?project=alpha", "https://console.cloud.google.com/logs?project=beta", False),
+    ("https://example.com/a", "https://example.com/a/", False),
+    ("https://example.com/a", "https://EXAMPLE.com/a", False),
+    ("http://example.com/a", "https://example.com/a", False),
+]
+
+
+def check_duplicate_rule() -> None:
+    # The extension's rule, as text: shared.js keys a tab by its URL unchanged. If that line changes, the table above
+    # (and analysis.duplicate_key) must change with it
+    m = re.search(r"^export const duplicateKey = (\w+) => (.+);$", js("shared.js"), re.M)
+    assert m and m.group(1) == m.group(2), f"shared.js duplicateKey is no longer the identity: {m and m.group(0)}"
+    for a, b, same in SAME_PAGE:
+        assert (analysis.duplicate_key(a) == analysis.duplicate_key(b)) is same, (a, b, same)
+        tabs = [{"id": 1, "url": a, "groupId": -1}, {"id": 2, "url": b, "groupId": -1}]
+        assert analysis.find_duplicates(tabs) == ([2] if same else []), (a, b)
+        assert [t["id"] for t in analysis.categorize_tabs(tabs, check_prs=False)["duplicates"]] == ([2] if same else []), (a, b)
+    # New-tab pages: every one of them goes (the popup's findDuplicates does the same)
+    assert analysis.find_duplicates([{"id": 3, "url": "edge://newtab/"}, {"id": 4, "url": "about:blank"}]) == [3, 4]
+    print(f"PASS duplicate rule: shared.js duplicateKey is the identity, and the server's rule agrees on {len(SAME_PAGE)} URL pairs")
+
+
 if __name__ == "__main__":
     check_timeouts()
+    check_defaults()
+    check_duplicate_rule()
