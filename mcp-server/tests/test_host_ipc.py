@@ -57,6 +57,7 @@ def fake_result(action, payload):
         "waitFor": {"ok": True, "matched": "selector", "ms": 0},
         "uploadFiles": {"ok": True, "files": 1, "mode": "cdp"},
         "setViewport": {"ok": True, "viewport": {"width": 390, "height": 844, "dpr": 1, "mobile": False}, "measured": {"width": 390}},
+        "download": {"status": 200, "mime": "text/plain", "url": "https://example.com/a.txt", "bytes": 2, "b64": "aGk=", "mode": "page"},
     }.get(action, {"ok": True})
 
 
@@ -285,7 +286,7 @@ def main():
     print("PASS host not running: clear retryable error at once (old file-IPC entry, missing socket)")
 
     names = [t.name for t in asyncio.run(server.list_tools())]
-    assert len(names) == 33, len(names)  # listed tools (hidden ones are callable but not listed)
+    assert len(names) == 34, len(names)  # listed tools (hidden ones are callable but not listed)
     shot = os.path.join(TMP, "shot.jpg")
     args = {
         "browser_create_group": {"name": "G", "tab_ids": [1]},
@@ -299,6 +300,7 @@ def main():
         "browser_wait_for": {"tab_id": 1, "selector": "a", "timeout_ms": 1000}, "browser_upload": {"tab_id": 1, "selector": "input", "paths": [__file__]},
         "browser_set_viewport": {"tab_id": 1, "width": 390, "height": 844}, "browser_close_group": {"name": "G"},
         "browser_sheets_write": {"tab_id": 2, "cells": {"B2": "hi"}}, "browser_tab": {"name": "ex", "url": "https://example.com/"},
+        "browser_download": {"tab_id": 1, "url": "https://example.com/a.txt", "out_path": os.path.join(TMP, "dl.txt")},
     }
     for n in names:
         out = asyncio.run(server.call_tool(n, {"profile": PROFILE, **args.get(n, {})}))

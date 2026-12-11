@@ -17,6 +17,7 @@ import tools.profiles  # noqa: F401
 import tools.learning  # noqa: F401
 import tools.script  # noqa: F401
 import tools.page  # noqa: F401
+import tools.download  # noqa: F401
 import tools.capture  # noqa: F401
 import tools.actions  # noqa: F401
 import tools.debug  # noqa: F401

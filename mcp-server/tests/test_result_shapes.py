@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import server  # noqa: E402,F401  (registers every tool)
 import tools.actions  # noqa: E402
 import tools.capture  # noqa: E402
+import tools.download  # noqa: E402
 import tools.debug  # noqa: E402
 import tools.learning  # noqa: E402
 import tools.page  # noqa: E402
@@ -41,6 +42,7 @@ ARGS = {
     "browser_wait_for": {"tab_id": 1, "selector": "a"}, "browser_upload": {"tab_id": 1, "selector": "input", "paths": [__file__]},
     "browser_set_viewport": {"tab_id": 1, "width": 390, "height": 844}, "browser_sheets_write": {"tab_id": 1, "cells": {"B2": "hi"}},
     "browser_tab": {"name": "ex", "url": "https://example.com/"},
+    "browser_download": {"tab_id": 1, "url": "https://example.com/a.txt", "out_path": TMP},
 }
 current = [None]
 
@@ -50,7 +52,7 @@ def fake_send(action, payload, timeout=10, profile=None):
     return current[0]
 
 
-for mod in (tools.tabs, tools.profiles, tools.learning, tools.script, tools.page, tools.capture, tools.actions, tools.debug, tools.sheets):
+for mod in (tools.tabs, tools.profiles, tools.learning, tools.script, tools.page, tools.download, tools.capture, tools.actions, tools.debug, tools.sheets):
     mod.send_extension_command = fake_send  # type: ignore[attr-defined]
 tools.profiles.send_to_entry = lambda entry, action, payload, timeout=10: current[0]
 tools.profiles.get_active_profiles = lambda: [{"browser": "edge", "profile": "p", "last_seen": 0}]
