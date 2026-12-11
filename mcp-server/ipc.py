@@ -1,77 +1,107 @@
-"""Transport to the extension: per-profile Unix socket to the native host, file IPC as fallback."""
+"""Transport to the extension: per-profile Unix socket to the native host."""
 
 import json
 import os
 import socket
 import time
 import uuid
+from typing import Any
 
 # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
 BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
-FILE_POLL_S = 0.02
 TIMEOUT_ERROR = "timeout waiting for extension"
-# Actions that only read, so sending one again after a lost answer can't act twice
+# Actions that only read, so sending one again after a lost answer can't act twice (readConsole may start capture,
+# which is idempotent; readConsole with clear=true is not retried, see _after_timeout)
 READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStaleTabs", "readPage", "findInPage", "getPageText",
                      "screenshot", "readConsole", "getScriptInfo"}
 PING_TIMEOUT_S = 3
 RECOVER_WAIT_S = 30
+# A registry entry whose host saw no pong for this long is gone (hosts ping every 30s)
+STALE_ENTRY_S = 300
 
 
-def get_active_profiles() -> list:
-    """Read the registry of active browser+profile connections."""
-    if not os.path.exists(REGISTRY_FILE):
-        return []
+def get_active_profiles() -> list[dict]:
+    """Registry entries of the browser profiles whose host answered recently."""
     try:
-        with open(REGISTRY_FILE, 'r') as f:
+        with open(REGISTRY_FILE) as f:
             registry = json.load(f)
-        now = time.time()
-        return [v for v in registry.values() if now - v.get('last_seen', 0) < 300]
-    except Exception:
+    except (OSError, ValueError):
         return []
+    if not isinstance(registry, dict):
+        return []
+    now = time.time()
+    return [v for v in registry.values() if isinstance(v, dict) and now - v.get('last_seen', 0) < STALE_ENTRY_S]
 
 
-def resolve_profile(profile: str):
-    """Registry entry named `profile` (set in the popup, e.g. 'work'), else one whose 'browser-profile' key contains it, or None."""
+def profile_key(p: dict) -> str:
+    """Registry key of an entry, e.g. 'edge-54f24d93'."""
+    return f"{p.get('browser')}-{p.get('profile')}"
+
+
+def match_profiles(profile: str) -> list[dict]:
+    """Active entries `profile` names: popup name (e.g. 'work'), else the exact key, else every key containing it."""
+    needle = profile.strip().lower()
+    if not needle:
+        return []
     active = get_active_profiles()
-    for p in active:
-        if p.get('name') and p['name'] == profile.strip().lower():
-            return p
-    for p in active:
-        if profile in f"{p['browser']}-{p['profile']}":
-            return p
-    return None
+    named = [p for p in active if p.get('name') == needle]
+    if named:
+        return named
+    exact = [p for p in active if profile_key(p).lower() == needle]
+    return exact or [p for p in active if needle in profile_key(p).lower()]
+
+
+def resolve_profile(profile: str) -> dict | None:
+    """The one active entry `profile` names (see match_profiles), or None when none or several match."""
+    matches = match_profiles(profile)
+    return matches[0] if len(matches) == 1 else None
 
 
 def profile_label(p: dict) -> str:
     """'work (edge-54f24d93)' for a named profile, else 'edge-54f24d93'."""
-    key = f"{p['browser']}-{p['profile']}"
-    return f"{p['name']} ({key})" if p.get('name') else key
+    return f"{p['name']} ({profile_key(p)})" if p.get('name') else profile_key(p)
 
 
-def send_to_entry(entry: dict, action: str, payload: dict, timeout: int = 10) -> dict:
-    """Send to one registry entry: socket when the host offers one, else file IPC."""
+def host_down_error(entry: dict) -> dict:
+    """Error for a profile whose native host isn't listening: nothing can answer, so fail at once."""
+    return {"error": f"native host for profile {profile_label(entry)} isn't running (browser closed or extension reloading); "
+                     "retry in a few seconds", "retryable": True}
+
+
+def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = 10) -> Any:
+    """Send to one registry entry over its native host's Unix socket; transport failures come back as {error}."""
     sock = entry.get('sock')
-    if sock:
-        try:
-            return _send_to_socket(sock, action, payload, timeout)
-        except (FileNotFoundError, ConnectionRefusedError):
-            pass  # host predates sockets or just died: fall back
-    return _send_to_ipc(action, payload, entry['cmd_file'], entry['result_file'], timeout)
+    # No sock: an entry left by a host from before sockets (it still has the old cmd_file/result_file fields)
+    if not sock:
+        return host_down_error(entry)
+    try:
+        return _send_to_socket(sock, action, payload, timeout)
+    except (FileNotFoundError, ConnectionRefusedError):
+        # The host died or is restarting: no one listens on its socket
+        return host_down_error(entry)
+    except TimeoutError:
+        return {"error": TIMEOUT_ERROR}
+    except OSError as e:
+        # The host died mid-reply (reset, broken pipe), or the OS refused the socket path
+        return {"error": f"native host socket error: {e}"}
 
 
-def send_extension_command(action: str, payload: dict, timeout: int = 10, profile: str = None) -> dict:
+def send_extension_command(action: str, payload: dict, timeout: float = 10, profile: str | None = None) -> Any:
     """Send a command to the extension of `profile` and return its result."""
     active = [profile_label(p) for p in get_active_profiles()]
-    # No default: with several profiles a guess acts on the wrong browser, and the old default IPC files had no reader
+    # No default: with several profiles a guess acts on the wrong browser
     if not profile:
         return {"error": f"no profile given: pass profile (--profile=...), one of {active}"}
-    match = resolve_profile(profile)
-    if not match:
+    matches = match_profiles(profile)
+    if len(matches) > 1:
+        # Same rule as no profile: never guess which of several browsers to act on
+        return {"error": f"Profile '{profile}' matches several: {[profile_label(p) for p in matches]}; pass a full key or popup name"}
+    if not matches:
         return {"error": f"Profile '{profile}' not found. Active: {active}"}
-    result = send_to_entry(match, action, payload, timeout)
+    result = send_to_entry(matches[0], action, payload, timeout)
     if isinstance(result, dict) and result.get('error') == TIMEOUT_ERROR:
-        return _after_timeout(match, action, payload, timeout)
+        return _after_timeout(matches[0], action, payload, timeout)
     return result
 
 
@@ -80,9 +110,10 @@ def _alive(entry: dict) -> bool:
     return send_to_entry(entry, 'ping', {}, PING_TIMEOUT_S) == 'pong'
 
 
-def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> dict:
+def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> Any:
     """A command got no answer: say whether the extension itself is alive, and retry a read once it is back."""
-    safe = action in READ_ONLY_ACTIONS
+    # A lost readConsole clear=true may already have emptied the buffer: a retry would return nothing
+    safe = action in READ_ONLY_ACTIONS and not (isinstance(payload, dict) and payload.get('clear'))
     if _alive(entry):
         # The worker answers, so this command is stuck on its tab (busy page, frozen tab), not the extension
         advice = "retrying is safe" if safe else "check the page before retrying: the action may still have run"
@@ -90,9 +121,12 @@ def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> d
                          f"the tab is busy or the command is stuck on it; {advice}", "extension_alive": True, "retryable": safe}
     age = time.time() - entry.get('last_seen', 0)
     waited = time.time()
-    while time.time() - waited < RECOVER_WAIT_S and not _alive(entry):
+    back = False
+    while time.time() - waited < RECOVER_WAIT_S:
+        if _alive(entry):
+            back = True
+            break
         time.sleep(1)
-    back = time.time() - waited < RECOVER_WAIT_S
     if back and safe:
         result = send_to_entry(entry, action, payload, timeout)
         if not (isinstance(result, dict) and result.get('error') == TIMEOUT_ERROR):
@@ -104,44 +138,27 @@ def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> d
             "extension_alive": back, "retryable": safe}
 
 
-def _send_to_socket(path: str, action: str, payload: dict, timeout: int) -> dict:
-    """One request/response over the host's Unix socket (newline-delimited JSON)."""
+def _send_to_socket(path: str, action: str, payload: dict, timeout: float) -> Any:
+    """One request/response over the host's Unix socket (newline-delimited JSON); socket errors raise."""
+    # One request per connection, so the reply needs no matching against this id
     rid = uuid.uuid4().hex
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         s.connect(path)
         s.sendall(json.dumps({"id": rid, "action": action, "payload": payload}).encode('utf-8') + b'\n')
         buf = bytearray()
-        try:
-            while True:
-                chunk = s.recv(1 << 20)
-                if not chunk:
-                    return {"error": "native host closed the connection"}
-                buf.extend(chunk)
-                # Only the new chunk can hold the terminator; rescanning the whole buffer is quadratic on big screenshots
-                if b'\n' in chunk:
-                    break
-        except socket.timeout:
-            return {"error": TIMEOUT_ERROR}
-    resp = json.loads(bytes(buf).split(b'\n', 1)[0])
+        while True:
+            chunk = s.recv(1 << 20)
+            if not chunk:
+                return {"error": "native host closed the connection"}
+            buf.extend(chunk)
+            # Only the new chunk can hold the terminator; rescanning the whole buffer is quadratic on big screenshots
+            if b'\n' in chunk:
+                break
+    try:
+        resp = json.loads(bytes(buf).split(b'\n', 1)[0])
+    except ValueError as e:
+        return {"error": f"native host sent a bad reply: {e}"}
+    if not isinstance(resp, dict):
+        return {"error": f"native host sent a bad reply: {str(resp)[:200]}"}
     return resp.get('result')
-
-
-def _send_to_ipc(action: str, payload: dict, cmd_path: str, result_path: str, timeout: int) -> dict:
-    """Send command via specific IPC file pair."""
-    cmd = {"action": action, "payload": payload, "timestamp": time.time()}
-    with open(cmd_path, 'w') as f:
-        json.dump(cmd, f)
-    start = time.time()
-    while time.time() - start < timeout:
-        if os.path.exists(result_path):
-            try:
-                with open(result_path, 'r') as f:
-                    result = json.load(f)
-                if result.get('timestamp', 0) > cmd['timestamp']:
-                    os.remove(result_path)
-                    return result.get('data', result)
-            except Exception:
-                pass
-        time.sleep(FILE_POLL_S)
-    return {"error": TIMEOUT_ERROR}

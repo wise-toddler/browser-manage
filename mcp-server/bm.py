@@ -5,6 +5,8 @@ import sys
 import json
 import asyncio
 import time
+from urllib.parse import urlparse
+
 import server
 
 
@@ -12,6 +14,8 @@ PROFILES = {
     'work': 'edge-54f24d93',
     'personal': 'edge-59a2f80d',
 }
+# Decision-log features compared between closed and kept tabs in `bm insights`
+PROFILE_FEATURES = ['ageMinutes', 'idleMinutes', 'activationCount', 'totalFocusMs', 'sessionCount', 'avgGapMinutes']
 
 
 def resolve_profile(name=None):
@@ -22,8 +26,10 @@ def resolve_profile(name=None):
 
 
 async def call(tool, args=None):
-    """Call an MCP tool and return parsed JSON."""
+    """Call an MCP tool and return parsed JSON; exit with its message when the tool reports an error."""
     result = await server.call_tool(tool, args or {})
+    if result[0].text.startswith('Error'):
+        sys.exit(f'{tool}: {result[0].text}')
     data = json.loads(result[0].text)
     if isinstance(data, dict) and 'data' in data:
         return data['data']
@@ -51,7 +57,7 @@ def cmd_status(profile):
         pct = (readiness - 30) / 70 * 100
         print(f'\nPredictions: BLEND MODE ({pct:.0f}% data-driven)')
     else:
-        print(f'\nPredictions: PURE DATA MODE')
+        print('\nPredictions: PURE DATA MODE')
 
     if not kept:
         print('\nWARNING: 0 "kept" decisions — classifier needs both closed AND kept.')
@@ -100,8 +106,8 @@ def cmd_predictions(profile):
         if prob is None:
             continue
         conf = p.get('confidence', '?')
-        emoji = 'X' if prob > 0.7 else '~' if prob > 0.4 else '.'
-        print(f'{prob:>4.0%} {emoji} {conf:>10} {p.get("domain",""):<40} {p.get("title","")[:45]}')
+        marker = 'X' if prob > 0.7 else '~' if prob > 0.4 else '.'
+        print(f'{prob:>4.0%} {marker} {conf:>10} {p.get("domain",""):<40} {p.get("title","")[:45]}')
 
 
 def cmd_seed_kept(profile):
@@ -115,14 +121,7 @@ def cmd_seed_kept(profile):
             continue
         if 'chrome-extension://' in url or 'extension://' in url:
             continue
-        domain = ''
-        try:
-            from urllib.parse import urlparse
-            domain = urlparse(url).hostname or ''
-            domain = domain.replace('www.', '')
-        except Exception:
-            pass
-        kept_items.append({'tabId': t['id'], 'domain': domain})
+        kept_items.append({'tabId': t['id'], 'domain': _domain(url)})
 
     result = asyncio.run(call('browser_record_cleanup', {
         'profile': profile,
@@ -162,25 +161,11 @@ def cmd_insights(profile):
     closed = [d for d in log if d.get('outcome') == 'closed']
     kept = [d for d in log if d.get('outcome') == 'kept']
 
-    # Avg features of closed tabs
+    # Avg features of closed tabs, then of kept tabs
     if closed:
-        print('=== CLOSED TAB PROFILE ===')
-        features = ['ageMinutes', 'idleMinutes', 'activationCount', 'totalFocusMs', 'sessionCount', 'avgGapMinutes']
-        for feat in features:
-            vals = [d.get('features', {}).get(feat, 0) for d in closed]
-            avg = sum(vals) / len(vals)
-            mn, mx = min(vals), max(vals)
-            unit = 'ms' if 'Ms' in feat else 'm' if 'Minutes' in feat else ''
-            print(f'  {feat:<25} avg={avg:>10.1f}{unit}  min={mn:>10.1f}  max={mx:>10.1f}')
-
+        _print_profile('=== CLOSED TAB PROFILE ===', closed)
     if kept:
-        print('\n=== KEPT TAB PROFILE ===')
-        for feat in features:
-            vals = [d.get('features', {}).get(feat, 0) for d in kept]
-            avg = sum(vals) / len(vals)
-            mn, mx = min(vals), max(vals)
-            unit = 'ms' if 'Ms' in feat else 'm' if 'Minutes' in feat else ''
-            print(f'  {feat:<25} avg={avg:>10.1f}{unit}  min={mn:>10.1f}  max={mx:>10.1f}')
+        _print_profile('\n=== KEPT TAB PROFILE ===', kept)
 
     # Most disposable domains (high close rate + volume)
     print('\n=== DISPOSABLE DOMAINS (close-only, 3+ closes) ===')
@@ -200,16 +185,30 @@ def cmd_insights(profile):
     oneshots = [(d, s) for d, s in stats.items() if s.get('totalClosed', 0) == 1 and s.get('totalKept', 0) == 0 and s.get('avgActivations', 0) <= 1.5]
     if oneshots:
         print(f'\n=== ONE-SHOT DOMAINS ({len(oneshots)} domains, opened once then closed) ===')
-        for dom, s in oneshots[:10]:
+        for dom, _ in oneshots[:10]:
             print(f'  {dom}')
+
+
+def _domain(url):
+    """Host of a URL without a leading www."""
+    return (urlparse(url).hostname or '').removeprefix('www.')
+
+
+def _print_profile(title, decisions):
+    """Avg/min/max of each PROFILE_FEATURES value over some decisions."""
+    print(title)
+    for feat in PROFILE_FEATURES:
+        vals = [d.get('features', {}).get(feat, 0) for d in decisions]
+        avg = sum(vals) / len(vals)
+        mn, mx = min(vals), max(vals)
+        unit = 'ms' if 'Ms' in feat else 'm' if 'Minutes' in feat else ''
+        print(f'  {feat:<25} avg={avg:>10.1f}{unit}  min={mn:>10.1f}  max={mx:>10.1f}')
 
 
 def cmd_tabs(profile):
     """Show current tabs with tracking data."""
     tabs = asyncio.run(call('browser_get_tabs_ext', {'profile': profile}))
-    tracking = asyncio.run(call('browser_get_domain_stats', {'profile': profile}))
 
-    now = time.time() * 1000
     print(f'{"Group":<12} {"Temp":>6} {"Title":<40} {"Domain":<35}')
     print('-' * 97)
     for t in tabs:
@@ -217,12 +216,7 @@ def cmd_tabs(profile):
         group = f'grp-{gid}' if gid != -1 else 'ungrouped'
         url = t.get('url', '')
         title = t.get('title', '')[:38]
-        domain = ''
-        try:
-            from urllib.parse import urlparse
-            domain = (urlparse(url).hostname or '').replace('www.', '')[:33]
-        except Exception:
-            pass
+        domain = _domain(url)[:33]
         # Can't get per-tab tracking from this tool, just show domain
         print(f'{group:<12} {"":>6} {title:<40} {domain:<35}')
 

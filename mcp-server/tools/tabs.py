@@ -2,6 +2,7 @@
 
 import json
 
+from analysis import NEW_TAB_URLS
 from ipc import send_extension_command
 from tools import tool, schema, dispatch, text, as_json, ext_result, ext_error, TAB_IDS
 
@@ -52,7 +53,8 @@ async def get_tabs_ext(args):
     return as_json(result)
 
 
-@tool("browser_close_group", "Close every tab in the tab group(s) titled `name` (e.g. clean up the tabs an agent opened with browser_open_tabs group=...). Refuses a name that matches no group.", schema({
+@tool("browser_close_group", "Close every tab in the tab group(s) titled `name` "
+      "(e.g. clean up the tabs an agent opened with browser_open_tabs group=...). Refuses a name that matches no group.", schema({
     "name": {"type": "string", "description": "Exact group title"},
 }, ["name"]))
 async def close_group(args):
@@ -82,9 +84,8 @@ async def close_duplicates(args):
     for tab in tabs:
         url_to_tabs.setdefault(tab.get('url', ''), []).append(tab)
     to_close = []
-    new_tab_urls = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']
     for url, tab_list in url_to_tabs.items():
-        if any(url.startswith(nt) for nt in new_tab_urls):
+        if url.startswith(tuple(NEW_TAB_URLS)):
             to_close.extend([t['id'] for t in tab_list])
         elif len(tab_list) > 1:
             to_close.extend([t['id'] for t in tab_list[1:]])
@@ -122,14 +123,17 @@ async def get_stale_tabs(args):
 async def close_by_ids(args):
     tab_ids = args.get("tab_ids", [])
     if not tab_ids:
-        return [text("No tab IDs provided")]
+        return [text("Error: tab_ids is required (a non-empty list)")]
     result = send_extension_command("closeTabs", {"tabIds": tab_ids}, timeout=_close_timeout(len(tab_ids)), profile=args.get("profile"))
     if (err := ext_error(result)):
         return [text(err)]
     return [text(f"Closed {len(tab_ids)} tabs")]
 
 
-@tool("browser_open_tabs", "Open URLs as new background tabs (any URL the browser accepts, incl. edge://, chrome:// and extension pages; the browser lets no extension read or click its own pages). Optionally add them to a named group (reuses an existing group with that name). Returns the new tabs as JSON [{tab_id, url, group_id}] after the summary line.", schema({
+@tool("browser_open_tabs", "Open URLs as new background tabs (any URL the browser accepts, incl. edge://, "
+      "chrome:// and extension pages; the browser lets no extension read or click its own pages). "
+      "Optionally add them to a named group (reuses an existing group with that name). "
+      "Returns the new tabs as JSON [{tab_id, url, group_id}] after the summary line.", schema({
     "urls": {"type": "array", "description": "URLs to open", "items": {"type": "string"}},
     "group": {"type": "string", "description": "Optional group name to put the new tabs in"},
     "color": {"type": "string", "description": "Group color if a new group is created", "default": "blue"},
@@ -146,7 +150,8 @@ async def open_tabs(args):
     if (err := ext_error(result)):
         return [text(err)]
     msg = f"Opened {result.get('opened', 0)} tabs"
-    opened = result.get("tabs") or [{"tabId": i, "url": u} for i, u in zip(result.get("tabIds", []), urls)]
+    # Older extensions return only tabIds; strict=False because a URL the browser refused has no id
+    opened = result.get("tabs") or [{"tabId": i, "url": u} for i, u in zip(result.get("tabIds", []), urls, strict=False)]
     group_ids = {}
     group = args.get("group")
     if group and result.get("tabIds"):

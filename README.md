@@ -10,9 +10,9 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 │  LLM        │     │ (Python)    │     │ (Python)     │     │  Extension  │
 └─────────────┘     └─────────────┘     └──────────────┘     └─────────────┘
                           │                                         │
-                     File IPC (per-profile)                    Chrome APIs
+                 Unix socket (per-profile)                     Chrome APIs
                           ▼                                         ▼
-              /tmp/tab-manager-{browser}-{profile}-*.json    tabs, groups,
+              /tmp/tab-manager-{browser}-{profile}.sock      tabs, groups,
               /tmp/tab-manager-registry.json                 memory, debugger
 ```
 
@@ -94,10 +94,10 @@ Or manually in `~/.claude/settings.json`:
 
 ## Multi-Profile Support
 
-Each browser profile generates a unique ID (stored in `chrome.storage.local`) and registers itself in `/tmp/tab-manager-registry.json`. The native host creates per-profile IPC files:
+Each browser profile generates a unique ID (stored in `chrome.storage.local`) and registers itself in `/tmp/tab-manager-registry.json`. The native host listens on a per-profile socket:
 
 ```
-/tmp/tab-manager-edge-<profile-id>.sock      # one per browser profile (file IPC fallback: ...-cmd.json)
+/tmp/tab-manager-edge-<profile-id>.sock      # one per browser profile
 ```
 
 ## Memory Hog Detection
@@ -121,7 +121,7 @@ browser-manage/
 ├── native-host/host.py        # native messaging <-> Unix socket (/tmp/tab-manager-<profile>.sock)
 └── mcp-server/
     ├── server.py              # thin: lists/dispatches from the tool registry
-    ├── ipc.py                 # profile registry + socket transport (file IPC fallback)
+    ├── ipc.py                 # profile registry + socket transport
     ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions
     ├── analysis.py            # cleanup categories, PR status, dispose classifier
     └── tests/test_host_ipc.py

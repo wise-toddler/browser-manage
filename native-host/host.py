@@ -1,6 +1,9 @@
 #!/opt/homebrew/bin/python3.13
 """Native messaging host for Tab Manager extension."""
 
+# Annotations stay strings: this file must also run on the macOS system Python (3.9)
+from __future__ import annotations
+
 import json
 import struct
 import sys
@@ -9,29 +12,46 @@ import time
 import fcntl
 import socket
 import selectors
+import tempfile
 import traceback
 import atexit
+import contextlib
+from collections.abc import Callable
 
 # All paths live under one dir; TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
 BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
-# Default IPC files (backward compatible)
-DEFAULT_CMD_FILE = os.path.join(BASE_DIR, "tab-manager-cmd.json")
-DEFAULT_RESULT_FILE = os.path.join(BASE_DIR, "tab-manager-result.json")
 LOG_FILE = os.path.join(BASE_DIR, "tab-manager-host.log")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 PENDING_TTL_S = 120
+# Ping the extension this often; registry last_seen moves only on its pong
+HEARTBEAT_S = 30
+# A log past this size is moved to <log>.1 when a host starts (it gets a line per extension message)
+LOG_MAX_BYTES = 5 << 20
+# A socket request line can't grow past this without its newline (run_script code and upload payloads are far smaller)
+MAX_REQUEST_BYTES = 16 << 20
 
-def log(msg):
-    """Log message to file."""
-    with open(LOG_FILE, 'a') as f:
+
+def log(msg: str) -> None:
+    """Append one line to the log; a log that can't be written never takes the host down."""
+    with contextlib.suppress(OSError), open(LOG_FILE, 'a') as f:
         f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
 
-def set_nonblocking(fd):
+
+def tighten_log() -> None:
+    """Keep the log private (0600) and bounded (moved to <log>.1 once past LOG_MAX_BYTES)."""
+    with contextlib.suppress(OSError):
+        os.chmod(LOG_FILE, 0o600)
+        if os.path.getsize(LOG_FILE) > LOG_MAX_BYTES:
+            os.replace(LOG_FILE, LOG_FILE + '.1')
+
+
+def set_nonblocking(fd: int) -> None:
     """Set file descriptor to non-blocking mode."""
     flags = fcntl.fcntl(fd, fcntl.F_GETFL)
     fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
 
-def send_message(message):
+
+def send_message(message: dict) -> None:
     """Send a message to stdout (native messaging protocol); exit if the port is dead."""
     encoded = json.dumps(message).encode('utf-8')
     try:
@@ -42,51 +62,64 @@ def send_message(message):
         log("Extension port broken (EPIPE), exiting")
         sys.exit(0)
 
-def profile_name(name):
+
+def profile_name(name: object) -> str | None:
     """A profile name as the registry keeps it (lowercase letters, digits, - and _, max 24), or None."""
     clean = ''.join(c for c in str(name or '').strip().lower() if c.isalnum() or c in '-_')[:24]
     return clean or None
 
-def _edit_registry(fn):
+
+def _edit_registry(fn: Callable[[dict], None]) -> None:
     """Read-modify-write the registry under an exclusive lock (one host per profile runs concurrently)."""
     with open(REGISTRY_FILE + '.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         registry = {}
         try:
-            with open(REGISTRY_FILE, 'r') as f:
+            with open(REGISTRY_FILE) as f:
                 registry = json.load(f)
-        except Exception:
-            pass
+        except (FileNotFoundError, ValueError):
+            pass  # missing or corrupt: start over; every live host re-registers on its next pong
+        if not isinstance(registry, dict):
+            registry = {}
         fn(registry)
-        with open(REGISTRY_FILE, 'w') as f:
-            json.dump(registry, f)
+        # Write a temp file and rename it over the registry, so readers (ipc.py reads without the lock) never see half a file
+        fd, tmp = tempfile.mkstemp(dir=BASE_DIR, prefix='tab-manager-registry.', suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'w') as f:
+                json.dump(registry, f)
+            os.replace(tmp, REGISTRY_FILE)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp)
+
 
 class Host:
-    """One host process: extension stdin framing, MCP socket clients, file-IPC fallback and registry entry."""
+    """One host process: extension stdin framing, MCP socket clients and registry entry."""
 
-    def __init__(self):
-        """Start with default IPC paths and no listener until the extension identifies itself."""
-        # Dynamic per-profile IPC paths (set after identify message)
-        self.cmd_file = DEFAULT_CMD_FILE
-        self.result_file = DEFAULT_RESULT_FILE
-        self.sock_path = None
-        self.identity = None
+    def __init__(self) -> None:
+        """Start with no listener until the extension identifies itself."""
+        # Per-profile socket path (set after identify message), and its inode so exit removes only our own socket
+        self.sock_path: str | None = None
+        self.sock_ino: int | None = None
+        self.identity: dict | None = None
 
         self.sel = selectors.DefaultSelector()
-        self.listener = None
+        self.listener: socket.socket | None = None
         # Per socket client: bytes received but not yet a full newline-terminated request
-        self.clients = {}
+        self.clients: dict[socket.socket, bytearray] = {}
+        # Per socket client: response bytes its socket hasn't taken yet; they go out as it drains, never blocking the loop
+        self.outbox: dict[socket.socket, bytearray] = {}
         # Extension request id we assigned -> (client socket, the client's own id, sent_at)
-        self.pending = {}
+        self.pending: dict[str, tuple[socket.socket, object, float]] = {}
         self._next_id = 0
         # Name the user gave this profile in the popup ("work"); MCP callers can pass it as --profile
-        self.name = None
+        self.name: str | None = None
 
         # Bytes read from the extension but not yet a complete frame; large messages (screenshots)
         # arrive across many reads, and dropping a partial read would desync the whole stream
         self._inbuf = bytearray()
 
-    def read_stdin(self):
+    def read_stdin(self) -> None:
         """Pull whatever bytes stdin has into the frame buffer; exit on EOF."""
         try:
             chunk = os.read(sys.stdin.fileno(), 1 << 20)
@@ -98,132 +131,102 @@ class Host:
         except BlockingIOError:
             pass
 
-    def next_message(self):
+    def next_message(self) -> dict | None:
         """Pop the next complete message from the frame buffer, or None if one hasn't fully arrived yet."""
         if len(self._inbuf) < 4:
             return None
         length = struct.unpack('=I', self._inbuf[:4])[0]
         if len(self._inbuf) < 4 + length:
             return None
-        message = bytes(self._inbuf[4:4 + length])
+        raw = bytes(self._inbuf[4:4 + length])
         del self._inbuf[:4 + length]
+        # The head of the raw frame: no re-serializing a multi-MB screenshot reply just to log it
+        log(f"Received message: {raw[:100].decode('utf-8', 'replace')}")
         try:
-            return json.loads(message.decode('utf-8'))
-        except Exception:
+            message = json.loads(raw.decode('utf-8'))
+        except ValueError:
+            message = None
+        if not isinstance(message, dict):
             log("Dropped undecodable message")
             # Not None: the drain loop stops on None and would strand any frames queued behind this one
             return {}
+        return message
 
-    def read_message_nonblocking(self):
-        """Return the next complete message from stdin, or None if one hasn't fully arrived yet."""
-        self.read_stdin()
-        return self.next_message()
-
-    def write_result(self, result):
-        """Write result for MCP server to read."""
-        output = {'timestamp': time.time(), 'data': result}
-        with open(self.result_file, 'w') as f:
-            json.dump(output, f)
-
-    def set_ipc_paths(self, browser, profile):
-        """Set IPC file/socket paths based on browser and profile identity."""
-        safe_profile = ''.join(c if c.isalnum() else '-' for c in profile)[:32]
-        self.cmd_file = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}-cmd.json")
-        self.result_file = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}-result.json")
+    def set_ipc_paths(self, browser: object, profile: object) -> None:
+        """Set the socket path from the browser and profile identity, listen on it and register."""
+        # Both end up in a file name
+        browser = profile_name(browser) or 'unknown'
+        safe_profile = ''.join(c if c.isalnum() else '-' for c in str(profile))[:32]
+        path = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}.sock")
+        try:
+            self.open_listener(path)
+        except OSError as e:
+            # e.g. a path past the 104-byte AF_UNIX limit: nobody could reach this host, so don't register it
+            log(f"Can't listen on {path}: {e}")
+            return
         self.identity = {"browser": browser, "profile": safe_profile}
         log(f"Identity set: {browser}/{safe_profile}")
-        self.open_listener(os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}.sock"))
         self.update_registry(browser, safe_profile)
 
-    def open_listener(self, path):
+    def open_listener(self, path: str) -> None:
         """Listen for MCP server clients on a 0600 Unix socket (replaces any stale socket at that path)."""
         self.close_listener()
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(path)
-        except FileNotFoundError:
-            pass
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)
         try:
             s.bind(path)
+        except OSError:
+            s.close()
+            raise
         finally:
             os.umask(old)
         s.listen(32)
         s.setblocking(False)
         self.sel.register(s, selectors.EVENT_READ, 'listener')
-        self.listener, self.sock_path = s, path
+        self.listener, self.sock_path, self.sock_ino = s, path, os.stat(path).st_ino
         log(f"Listening on {path}")
 
-    def close_listener(self):
-        """Stop listening and remove our socket file."""
+    def close_listener(self) -> None:
+        """Stop listening and remove our socket file, unless a newer host has replaced it at the same path."""
         if self.listener:
-            try:
+            with contextlib.suppress(KeyError, ValueError):
                 self.sel.unregister(self.listener)
-            except Exception:
-                pass
             self.listener.close()
             self.listener = None
         if self.sock_path:
-            try:
-                os.unlink(self.sock_path)
-            except FileNotFoundError:
-                pass
-            self.sock_path = None
+            # Chrome starts the new host before the old one exits; the new one has rebound this path, so leave its socket
+            with contextlib.suppress(OSError):
+                if os.stat(self.sock_path).st_ino == self.sock_ino:
+                    os.unlink(self.sock_path)
+            self.sock_path = self.sock_ino = None
 
-    def update_registry(self, browser, profile):
+    def update_registry(self, browser: str, profile: str) -> None:
         """Register this profile in the shared registry."""
-        _edit_registry(lambda r: r.__setitem__(f"{browser}-{profile}", {
-            "browser": browser,
-            "profile": profile,
-            "name": self.name,
-            "cmd_file": self.cmd_file,
-            "result_file": self.result_file,
-            "sock": self.sock_path,
-            "pid": os.getpid(),
-            "last_seen": time.time()
-        }))
+        def put(r: dict) -> None:
+            r[f"{browser}-{profile}"] = {"browser": browser, "profile": profile, "name": self.name, "sock": self.sock_path,
+                                         "pid": os.getpid(), "last_seen": time.time()}
+        _edit_registry(put)
 
-    def remove_from_registry(self):
+    def remove_from_registry(self) -> None:
         """Remove this profile from the registry on exit."""
         if not self.identity:
             return
-        try:
-            # Only remove our own entry: a newer host for the same profile may already have replaced it
-            def drop(r):
-                key = f"{self.identity['browser']}-{self.identity['profile']}"
-                if r.get(key, {}).get('pid') == os.getpid():
-                    r.pop(key, None)
+        # Only remove our own entry: a newer host for the same profile may already have replaced it
+        def drop(r: dict) -> None:
+            key = f"{self.identity['browser']}-{self.identity['profile']}"
+            if r.get(key, {}).get('pid') == os.getpid():
+                r.pop(key, None)
+        with contextlib.suppress(OSError):
             _edit_registry(drop)
-        except Exception:
-            pass
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         """Exit hook: socket file and registry entry go away with the process."""
         self.close_listener()
         self.remove_from_registry()
 
-    def check_and_send_command(self):
-        """Check for pending command and send to extension (file-IPC fallback, kept for one release)."""
-        if not os.path.exists(self.cmd_file):
-            return False
-        try:
-            with open(self.cmd_file, 'r') as f:
-                cmd = json.load(f)
-            if time.time() - cmd.get('timestamp', 0) < 30:
-                os.remove(self.cmd_file)
-                send_message({
-                    'id': int(cmd.get('timestamp', 0) * 1000),
-                    'action': cmd.get('action'),
-                    'payload': cmd.get('payload', {})
-                })
-                return True
-            else:
-                os.remove(self.cmd_file)  # Remove stale command
-        except Exception:
-            pass
-        return False
-
-    def accept_client(self):
+    def accept_client(self) -> None:
         """Accept a waiting MCP server connection."""
         try:
             conn, _ = self.listener.accept()
@@ -233,18 +236,17 @@ class Host:
         self.sel.register(conn, selectors.EVENT_READ, 'client')
         self.clients[conn] = bytearray()
 
-    def drop_client(self, conn):
+    def drop_client(self, conn: socket.socket) -> None:
         """Forget a client and any responses still owed to it."""
-        try:
+        with contextlib.suppress(KeyError, ValueError):
             self.sel.unregister(conn)
-        except Exception:
-            pass
         conn.close()
         self.clients.pop(conn, None)
+        self.outbox.pop(conn, None)
         for rid in [rid for rid, (c, _, _) in self.pending.items() if c is conn]:
             self.pending.pop(rid, None)
 
-    def read_client(self, conn):
+    def read_client(self, conn: socket.socket) -> None:
         """Read newline-delimited requests {id, action, payload} and forward each to the extension."""
         try:
             chunk = conn.recv(1 << 16)
@@ -257,42 +259,67 @@ class Host:
             return
         buf = self.clients[conn]
         buf.extend(chunk)
-        while b'\n' in buf:
-            line, _, rest = bytes(buf).partition(b'\n')
-            buf[:] = rest
-            try:
-                req = json.loads(line)
-            except Exception:
-                self.reply(conn, None, {'error': 'bad request: not JSON'})
-                continue
-            # Our own ids: client ids could collide across clients, and file-IPC ids are numeric timestamps
-            self._next_id += 1
-            rid = f"s{os.getpid()}-{self._next_id}"
-            self.pending[rid] = (conn, req.get('id'), time.time())
-            send_message({'id': rid, 'action': req.get('action'), 'payload': req.get('payload', {})})
-
-    def reply(self, conn, client_id, result):
-        """Send one newline-terminated response; a client that can't take it is dropped."""
-        data = json.dumps({'id': client_id, 'result': result}).encode('utf-8') + b'\n'
-        try:
-            conn.setblocking(True)
-            conn.settimeout(10)
-            conn.sendall(data)
-            conn.setblocking(False)
-        except OSError:
+        # Only the new chunk can complete a line; a reply to a bad line may have dropped the client meanwhile
+        if b'\n' in chunk:
+            while conn in self.clients and (nl := buf.find(b'\n')) != -1:
+                line = bytes(buf[:nl])
+                del buf[:nl + 1]
+                self.forward_request(conn, line)
+        elif len(buf) > MAX_REQUEST_BYTES:
+            log(f"Dropped a client whose request passed {MAX_REQUEST_BYTES} bytes without a newline")
             self.drop_client(conn)
 
-    def handle_extension_message(self, message):
-        """Route one message from the extension: identify, pong, socket reply, or file-IPC result."""
-        log(f"Received message: {json.dumps(message)[:100]}")
+    def forward_request(self, conn: socket.socket, line: bytes) -> None:
+        """Send one request line to the extension under our own id, or answer a malformed one with an error."""
+        try:
+            req = json.loads(line)
+        except ValueError:
+            self.reply(conn, None, {'error': 'bad request: not JSON'})
+            return
+        if not isinstance(req, dict):
+            self.reply(conn, None, {'error': 'bad request: not a JSON object'})
+            return
+        # Our own ids: client ids could collide across clients
+        self._next_id += 1
+        rid = f"s{os.getpid()}-{self._next_id}"
+        self.pending[rid] = (conn, req.get('id'), time.time())
+        send_message({'id': rid, 'action': req.get('action'), 'payload': req.get('payload', {})})
+
+    def reply(self, conn: socket.socket, client_id: object, result: object) -> None:
+        """Queue one newline-terminated response and send as much as the client's socket takes right now."""
+        if conn not in self.clients:
+            return
+        self.outbox.setdefault(conn, bytearray()).extend(json.dumps({'id': client_id, 'result': result}).encode('utf-8') + b'\n')
+        self.flush_client(conn)
+
+    def flush_client(self, conn: socket.socket) -> None:
+        """Send queued response bytes without blocking; watch for room while some are left; drop a broken client."""
+        if conn not in self.clients:
+            return
+        out = self.outbox.get(conn, bytearray())
+        try:
+            while out:
+                sent = conn.send(out)
+                del out[:sent]
+        except BlockingIOError:
+            pass
+        except OSError:
+            self.drop_client(conn)
+            return
+        events = selectors.EVENT_READ | (selectors.EVENT_WRITE if out else 0)
+        if self.sel.get_key(conn).events != events:
+            self.sel.modify(conn, events, 'client')
+
+    def handle_extension_message(self, message: dict) -> None:
+        """Route one message from the extension: identify, rename, pong, or a reply to a socket client."""
         mid = message.get('id')
+        payload = message.get('payload') if isinstance(message.get('payload'), dict) else {}
         if message.get('action') == 'identify':
-            payload = message.get('payload', {})
             self.name = profile_name(payload.get('name'))
             self.set_ipc_paths(payload.get('browser', 'unknown'), payload.get('profile', 'default'))
         elif message.get('action') == 'rename':
             # The popup renamed this profile: only the registry entry changes, the socket stays up
-            self.name = profile_name(message.get('payload', {}).get('name'))
+            self.name = profile_name(payload.get('name'))
             if self.identity:
                 self.update_registry(self.identity['browser'], self.identity['profile'])
         elif mid == 'ping':
@@ -302,18 +329,18 @@ class Host:
         elif mid in self.pending:
             conn, client_id, _ = self.pending.pop(mid)
             self.reply(conn, client_id, message.get('result'))
-        elif 'result' in message:
-            self.write_result(message['result'])
-            log("Wrote result file")
+        else:
+            # A late answer: its client timed out and left, or the entry expired; nobody is waiting for it
+            log(f"Dropped reply for unknown id {mid!r}")
 
-    def expire_pending(self):
+    def expire_pending(self) -> None:
         """Drop bookkeeping for requests the extension never answered."""
         now = time.time()
         for rid in [rid for rid, (_, _, t) in self.pending.items() if now - t > PENDING_TTL_S]:
             self.pending.pop(rid, None)
 
-    def run(self):
-        """Event loop over stdin (extension) and the Unix socket (MCP server); file IPC polled every 20ms."""
+    def run(self) -> None:
+        """Event loop over stdin (extension) and the Unix socket (MCP server), waking at least once per heartbeat."""
         last_heartbeat = time.time()
         # Set stdin to non-blocking
         set_nonblocking(sys.stdin.buffer.fileno())
@@ -321,7 +348,7 @@ class Host:
         log("Set stdin to non-blocking")
 
         while True:
-            for key, _ in self.sel.select(timeout=0.02):
+            for key, events in self.sel.select(timeout=max(0.0, last_heartbeat + HEARTBEAT_S - time.time())):
                 if key.data == 'stdin':
                     self.read_stdin()
                     # Drain every complete frame: several replies can arrive in one read
@@ -330,21 +357,26 @@ class Host:
                 elif key.data == 'listener':
                     self.accept_client()
                 else:
-                    self.read_client(key.fileobj)
+                    # An earlier event in this batch may have dropped this client
+                    if events & selectors.EVENT_WRITE:
+                        self.flush_client(key.fileobj)
+                    if events & selectors.EVENT_READ and key.fileobj in self.clients:
+                        self.read_client(key.fileobj)
 
-            # Check for commands from MCP server (file-IPC fallback)
-            if self.check_and_send_command():
-                log("Sent command to extension")
-
-            # Ping extension every 30s; registry last_seen updates only on pong
+            # Ping extension every HEARTBEAT_S; registry last_seen updates only on pong
             now = time.time()
-            if self.identity and now - last_heartbeat > 30:
-                send_message({'id': 'ping', 'action': 'ping', 'payload': {}})
+            if now - last_heartbeat >= HEARTBEAT_S:
                 last_heartbeat = now
+                if self.identity:
+                    send_message({'id': 'ping', 'action': 'ping', 'payload': {}})
                 self.expire_pending()
 
-def main():
+
+def main() -> None:
     """Create the one Host, tie its cleanup to process exit, and run its event loop."""
+    # Files the host creates (log, registry, lock) are this user's only: they hold tab URLs and page data
+    os.umask(0o077)
+    tighten_log()
     log("=== Host started ===")
     host = Host()
     atexit.register(host.cleanup)
@@ -354,6 +386,7 @@ def main():
         log(f"CRASH: {e}")
         log(traceback.format_exc())
         raise
+
 
 if __name__ == '__main__':
     try:

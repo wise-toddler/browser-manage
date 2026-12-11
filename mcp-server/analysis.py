@@ -9,25 +9,17 @@ from urllib.parse import urlparse
 
 
 # --- Personalized cleanup patterns ---
-# Tabs matching these are always safe to suggest closing
-STALE_PATTERNS = [
-    'accounts.google.com',     # sign-in redirects
-    'edge://newtab', 'chrome://newtab', 'about:blank',  # new tabs
-    '/oauth/', '/signin/', '/callback',  # auth flows
-    'google.com/search', 'bing.com/search',  # search results
-]
-
 # One-time tabs: usually opened, used once, forgotten
 ONE_TIME_PATTERNS = [
     'slack.com/files',         # slack file downloads
     'mail.google.com',         # email opened in browser
 ]
 
-# Domains to never suggest closing
-KEEP_DOMAINS = [
-    'notion.so',               # docs/TRDs — ask first
-    'console.cloud.google.com',  # GCP — ask first
-]
+# Sign-in / auth pages, by URL only: a title like "Sign in fails on Safari" (an issue, a doc) doesn't make one
+SIGNIN_URL_PATTERNS = ['accounts.google.com', '/signin', '/oauth/']
+
+# New-tab pages, matched as URL prefixes; tools/tabs.py uses this list and the popup keeps the same one (extension/src/shared.js)
+NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']
 
 
 PR_STATE_TTL_S = 600
@@ -55,8 +47,8 @@ def check_pr_status(url: str) -> str:
             capture_output=True, text=True, timeout=10
         )
         state = result.stdout.strip().lower() or 'unknown'
-    except Exception:
-        return 'unknown'
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'  # gh missing, or it timed out
     if state != 'unknown':
         _pr_state_cache[slug] = (state, time.time())
     return state
@@ -224,10 +216,9 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
         # Ungrouped PR tabs are the ones the loop below checks; fetch them all up front
         prefetch_pr_statuses(t.get('url', '') for t in tabs if t.get('groupId', -1) == -1 and '/pull/' in t.get('url', ''))
 
-    seen_urls = {}
+    seen_urls = set()
     for t in tabs:
         url = t.get('url', '')
-        title = t.get('title', '')
         is_grouped = t.get('groupId', -1) != -1
 
         # Grouped tabs — skip
@@ -251,12 +242,12 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
             continue
 
         # Sign-in / auth pages
-        if 'accounts.google.com' in url or 'Sign In' in title or 'Sign in' in title or '/signin' in url or '/oauth/' in url:
+        if any(p in url for p in SIGNIN_URL_PATTERNS):
             categories['signin_pages'].append(t)
             continue
 
         # New tabs
-        if any(p in url for p in ['edge://newtab', 'chrome://newtab', 'about:blank']):
+        if url.startswith(tuple(NEW_TAB_URLS)):
             categories['new_tabs'].append(t)
             continue
 
@@ -270,12 +261,12 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
             categories['one_time'].append(t)
             continue
 
-        # Duplicate detection
-        clean_url = url.split('?')[0].split('#')[0]
-        if clean_url in seen_urls:
+        # Duplicates: the exact full URL, as browser_close_duplicates and the popup count them
+        # (GCP console tabs for ?project=a and ?project=b are different pages)
+        if url in seen_urls:
             categories['duplicates'].append(t)
             continue
-        seen_urls[clean_url] = t
+        seen_urls.add(url)
 
         categories['keep'].append(t)
 

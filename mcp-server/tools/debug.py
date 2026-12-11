@@ -1,12 +1,12 @@
 """Console + network capture for a tab (CDP Runtime/Log/Network over a pinned debugger session)."""
 
 import base64
+import binascii
 import json
-import os
 import time
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error
+from tools import tool, schema, text, ext_error, tab_id_error, out_path_error, write_out, TAB_ID
 
 INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
 
@@ -35,8 +35,12 @@ def _header(r, noun):
     return h + (f"\nNote: {r['note']}" if r.get("note") else "")
 
 
-@tool("browser_debug", f"Start, stop or check console + network capture on a tab. start pins a debugger session and records console logs, exceptions, browser log entries and network requests (last 500 each); reload=true reloads after enabling to capture from page load; duration_ms makes it one-shot (capture that long, then stop so the infobar goes away; reads still work). {INFOBAR} Tabs where another extension has a frame refuse the debugger.", schema({
-    "tab_id": {"type": "integer"},
+@tool("browser_debug", "Start, stop or check console + network capture on a tab. "
+      "start pins a debugger session and records console logs, exceptions, "
+      "browser log entries and network requests (last 500 each); reload=true reloads after enabling to capture from "
+      "page load; duration_ms makes it one-shot (capture that long, then stop so the infobar goes away; "
+      f"reads still work). {INFOBAR} Tabs where another extension has a frame refuse the debugger.", schema({
+    **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "status"], "default": "status"},
     "reload": {"type": "boolean", "description": "start only: reload the tab after enabling capture", "default": False},
     "duration_ms": {"type": "integer", "description": "start only: stop automatically after this long (max 60000)"},
@@ -51,8 +55,10 @@ async def browser_debug(args):
     return [text(ext_error(result, dict) or json.dumps(result))]
 
 
-@tool("browser_read_console", f"Read a tab's console: console.* calls, uncaught exceptions and browser log entries (failed loads, violations). Starts capture if it isn't on (that first read only has messages logged so far). {INFOBAR}", schema({
-    "tab_id": {"type": "integer"},
+@tool("browser_read_console", "Read a tab's console: console.* calls, uncaught exceptions and browser log entries "
+      "(failed loads, violations). Starts capture if it isn't on (that first read only has messages logged so far). "
+      f"{INFOBAR}", schema({
+    **TAB_ID,
     "pattern": {"type": "string", "description": "Regex (case-insensitive) matched against message text and source URL; plain substring if not a valid regex"},
     "only_errors": {"type": "boolean", "default": False},
     "page_only": {"type": "boolean", "description": "Hide other extensions' messages, DevTools hook banners and browser intervention/tracking-prevention notices", "default": True},
@@ -76,8 +82,12 @@ async def browser_read_console(args):
     return [text("\n".join(lines))]
 
 
-@tool("browser_read_network", f"Read a tab's network requests (method, status, type, size, duration, failure). Pass request_id to get that response body (text decoded, capped 20KB; with out_path the whole body is written to that file, binary bodies as bytes). Starts capture if it isn't on; requests made before that aren't recorded (use browser_debug start with reload=true). {INFOBAR}", schema({
-    "tab_id": {"type": "integer"},
+@tool("browser_read_network", "Read a tab's network requests (method, status, type, size, duration, failure). "
+      "Pass request_id to get that response body (text decoded, capped 20KB; "
+      "with out_path the whole body is written to that file, binary bodies as bytes). "
+      "Starts capture if it isn't on; requests made before that aren't recorded (use browser_debug start with "
+      f"reload=true). {INFOBAR}", schema({
+    **TAB_ID,
     "url_pattern": {"type": "string", "description": "Substring the request URL must contain"},
     "only_failed": {"type": "boolean", "description": "Only network errors and HTTP status >= 400", "default": False},
     "limit": {"type": "integer", "description": "Most recent N matches", "default": 100},
@@ -92,16 +102,21 @@ async def browser_read_network(args):
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
                "limit": args.get("limit", 100), "clear": args.get("clear", False), "requestId": args.get("request_id")}
     out_path = args.get("out_path") if args.get("request_id") else None
-    if out_path and not (os.path.isabs(out_path) and os.path.isdir(os.path.dirname(out_path))):
-        return [text(f"Error: out_path must be an absolute path in an existing directory: {out_path}")]
+    if out_path and (err := out_path_error(out_path)):
+        return [text(err)]
     r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=60 if out_path else 30, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return [text(err)]
     if out_path:
-        body = r.get("body", "")
-        data = base64.b64decode(body) if r.get("base64") else body.encode("utf-8")
-        with open(out_path, "wb") as f:
-            f.write(data)
+        body = r.get("body") or ""
+        if not isinstance(body, str):
+            return [text(f"Error: unexpected response body: {body!r:.200}")]
+        try:
+            data = base64.b64decode(body, validate=True) if r.get("base64") else body.encode("utf-8")
+        except (binascii.Error, ValueError) as e:
+            return [text(f"Error: response body is not valid base64: {e}")]
+        if (err := write_out(out_path, data)):
+            return [text(err)]
         return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 64 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):
         head = f"{r.get('status')} {r.get('mime')} {r.get('url')} ({r.get('length')} chars{', truncated to 20000' if r.get('truncated') else ''}{', base64' if r.get('base64') else ''})"

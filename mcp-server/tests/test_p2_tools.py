@@ -2,10 +2,13 @@
 
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import os
+import re
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -40,6 +43,8 @@ NETWORK = {"total": 2, "matched": 1, "dropped": 0, "note": "Capture started just
 def fake_send(action, payload, timeout=10, profile=None):
     """Stand-in for the extension."""
     CALLS.append((action, payload, profile))
+    if payload.get("tabId") == 99:
+        raise RuntimeError("extension exploded")
     if action == "screenshot":
         if payload["tabId"] == 404:
             return {"error": "No tab with id: 404"}
@@ -62,9 +67,20 @@ def fake_send(action, payload, timeout=10, profile=None):
 for mod in (capture, actions, debug):
     mod.send_extension_command = fake_send
 
-run = lambda name, args: asyncio.run(dispatch(name, args))
-texts = lambda out: [c.text for c in out if getattr(c, "type", "") == "text"]
-images = lambda out: [c for c in out if getattr(c, "type", "") == "image"]
+
+def run(name, args):
+    """Run one tool; its content list."""
+    return asyncio.run(dispatch(name, args))
+
+
+def texts(out):
+    """The text parts of a content list."""
+    return [c.text for c in out if getattr(c, "type", "") == "text"]
+
+
+def images(out):
+    """The image parts of a content list."""
+    return [c for c in out if getattr(c, "type", "") == "image"]
 
 
 def test_batch():
@@ -88,9 +104,20 @@ def test_batch():
     assert "[1] browser_batch FAILED" in t and "Error: browser_batch cannot be nested" in t
     assert "[2] nope FAILED" in t and "[3] browser_screenshot" in t and len(images(out)) == 1, t
 
+    # Steps get the schema check a direct call gets, and a step that raises fails alone instead of losing the batch
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        out = run("browser_batch", {"stop_on_error": False, "actions": [
+            {"tool": "browser_screenshot", "args": {"tab_id": "1"}}, {"tool": "browser_read_console", "args": {"tab_id": 99}},
+            {"tool": "browser_screenshot", "args": {"tab_id": 1}}]})
+    assert "RuntimeError: extension exploded" in err.getvalue()  # the traceback is logged to stderr
+    t = texts(out)
+    assert "[0] browser_screenshot FAILED" in t and "Error: input validation error: '1' is not of type 'integer'" in t, t
+    assert "[1] browser_read_console FAILED" in t and "Error: RuntimeError: extension exploded" in t, t
+    assert "[2] browser_screenshot" in t and len(images(out)) == 1, t
+
     assert texts(run("browser_batch", {"actions": []}))[0].startswith("Error")
     assert texts(run("browser_batch", {"actions": [{"tool": "browser_screenshot", "args": {"tab_id": 1}}] * 51}))[0].startswith("Error: at most 50")
-    print("PASS batch: order, profile injection, stop/continue on error, nesting + unknown refused, limits")
+    print("PASS batch: order, profile injection, stop/continue on error, nesting + unknown refused, step schema check, step exceptions, limits")
 
 
 def test_record():
@@ -112,7 +139,7 @@ def test_record():
     run("browser_screenshot", {"tab_id": 7, "profile": "edge-aaa"})
     assert len(rec["frames"]) == 3  # stopped: no new frames
 
-    path = "/tmp/tab-manager-p2-test.gif"
+    path = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "rec.gif")
     out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path}))[0]
     assert out.startswith(f"Saved {path}: 3 frames"), out
     gif = Image.open(path)
@@ -130,7 +157,18 @@ def test_record():
     assert not os.path.exists(frames_dir) and len(record.RECORDINGS[7]["frames"]) == 1
     os.remove(path)
     record._discard(7)
-    print(f"PASS record: frames from start/action screenshots only (right tab+profile, not after stop), labels, GIF 3 frames 960px, red click ring at (120,60), durations 800/800/2000")
+    print("PASS record: frames from start/action screenshots only (right tab+profile, not after stop), labels, GIF 3 frames 960px, red click ring at (120,60), durations 800/800/2000")
+
+
+def test_shot_paths():
+    shots = [texts(run("browser_screenshot", {"tab_id": 3}))[0] for _ in range(2)]
+    paths = [re.match(r"Saved (\S+) ", t)[1] for t in shots]
+    assert paths[0] != paths[1], paths  # same tab, same second: still two files
+    for p in paths:
+        assert os.path.dirname(p) == capture.SHOT_DIR and os.path.basename(p).startswith("tab-manager-shot-3-"), p
+        assert os.stat(p).st_mode & 0o777 == 0o600 and os.path.getsize(p) > 0, p
+        os.remove(p)
+    print("PASS default screenshot paths: unguessable, unique per shot, 0600")
 
 
 def test_debug_output():
@@ -150,4 +188,5 @@ def test_debug_output():
 
 test_batch()
 test_record()
+test_shot_paths()
 test_debug_output()

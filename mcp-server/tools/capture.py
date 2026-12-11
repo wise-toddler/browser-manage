@@ -1,24 +1,30 @@
 """Tab screenshots (background tabs too) returned as images plus a saved file; viewport emulation."""
 
 import base64
+import contextlib
 import json
 import os
+import sys
 import time
+import traceback
 
 from mcp.types import ImageContent
 
-from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error
-from tools.page import REF_PROP
+from ipc import BASE_DIR, send_extension_command
+from tools import tool, schema, text, ext_error, tab_id_error, write_out, new_tmp_file, TAB_ID, REF_PROP
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here
 FRAME_LISTENERS = []
 # Full-page tiles per call: 10 × 8000px covers 80k CSS px; anything taller is a feed, not a page
 MAX_TILES = 10
+# Default-path screenshots: <SHOT_DIR>/<SHOT_PREFIX><tab>-<ts>-<random>.<ext>, pruned after SHOT_TTL_S
+SHOT_DIR = BASE_DIR
+SHOT_PREFIX = "tab-manager-shot-"
+SHOT_TTL_S = 24 * 3600
 
 
-def _capture(tab_id: int, profile: str, payload: dict) -> dict:
+def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
     """One screenshot call to the extension; returns its result dict (error included)."""
     result = send_extension_command("screenshot", {"tabId": tab_id, **payload}, timeout=30, profile=profile)
     if not isinstance(result, dict):
@@ -26,11 +32,6 @@ def _capture(tab_id: int, profile: str, payload: dict) -> dict:
     if "error" not in result and not result.get("data"):
         return {"error": "no image data"}
     return result
-
-
-SHOT_DIR = "/tmp"
-SHOT_PREFIX = "tab-manager-shot-"
-SHOT_TTL_S = 24 * 3600
 
 
 def _prune_shots():
@@ -46,11 +47,10 @@ def _prune_shots():
                 pass
 
 
-def _save(result: dict, path: str) -> int:
-    """Write the image; return its size in KB."""
-    with open(path, "wb") as f:
-        f.write(base64.b64decode(result["data"]))
-    return os.path.getsize(path) // 1024
+def _save(result: dict, path: str) -> tuple[int, str | None]:
+    """Write the image; (its size in KB, 'Error: ...' text or None)."""
+    data = base64.b64decode(result["data"])
+    return len(data) // 1024, write_out(path, data)
 
 
 def _describe(result: dict) -> str:
@@ -64,13 +64,11 @@ def _describe(result: dict) -> str:
     return ", ".join(parts)
 
 
-def screenshot(tab_id: int, profile: str, full_page: bool = False, fmt: str = "jpeg", path: str = None, label: str = "screenshot",
-               at: dict = None, selector: str = None, ref=None, clip: dict = None, tile: bool = False) -> list:
+def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: str = "jpeg", path: str | None = None,
+               label: str = "screenshot", at: dict | None = None, selector: str | None = None, ref: str | int | None = None,
+               clip: dict | None = None, tile: bool = False) -> list:
     """Capture a tab via the extension; return ImageContent(s) + saved path(s), or an error TextContent."""
     ext = "jpg" if fmt == "jpeg" else "png"
-    if not path:
-        _prune_shots()
-        path = f"{SHOT_DIR}/{SHOT_PREFIX}{tab_id}-{int(time.time())}.{ext}"
     payload = {"fullPage": full_page, "format": fmt}
     if not full_page:
         payload.update({k: v for k, v in (("selector", selector), ("ref", ref), ("clip", clip)) if v is not None})
@@ -78,28 +76,46 @@ def screenshot(tab_id: int, profile: str, full_page: bool = False, fmt: str = "j
     if "error" in result:
         return [text(f"Screenshot error: {result['error']}")]
     for listener in FRAME_LISTENERS:
-        listener(tab_id, profile, result, label, at)
+        try:
+            listener(tab_id, profile, result, label, at)
+        except Exception:
+            # A failing recorder must not cost the caller the screenshot it already has
+            traceback.print_exc(file=sys.stderr)
+    default_path = not path
+    if default_path:
+        _prune_shots()
+        # A random part: names in a shared /tmp can't be guessed (and planted), and two shots in one second don't collide
+        path = new_tmp_file(f"{SHOT_PREFIX}{tab_id}-{int(time.time())}-", f".{ext}")
 
     if not (full_page and tile and result.get("truncated")):
-        kb = _save(result, path)
+        kb, err = _save(result, path)
+        image = ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}")
+        if err:
+            return [image, text(err)]
         note = ""
         if result.get("truncated"):
             note = (f", truncated to {result['tileHeight']}px of {result['pageHeight']}: pass tile=true for all of it "
                     f"or clip/selector for one part")
-        return [ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}"),
-                text(f"Saved {path} ({kb} KB, {_describe(result)}{note})")]
+        return [image, text(f"Saved {path} ({kb} KB, {_describe(result)}{note})")]
 
     # Tiled full page: one extension call per tile so each gets its own render + timeout
     stem, suffix = os.path.splitext(path)
+    if default_path:
+        # Tiles go to <stem>_<n>; the empty placeholder that reserved the name isn't one of them
+        with contextlib.suppress(OSError):
+            os.remove(path)
     out, lines, n = [], [], 0
     page_height = result["pageHeight"]
     while True:
         n += 1
         tile_path = f"{stem}_{n}{suffix or '.' + ext}"
-        kb = _save(result, tile_path)
+        kb, err = _save(result, tile_path)
         y0 = result["tileY"]
         out.append(ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}"))
-        lines.append(f"tile {n}: y {y0}-{y0 + result['tileHeight']} → {tile_path} ({kb} KB)")
+        saved = err or f"{tile_path} ({kb} KB)"
+        lines.append(f"tile {n}: y {y0}-{y0 + result['tileHeight']} → {saved}")
+        if err:
+            break
         next_y = y0 + result["tileHeight"]
         if next_y >= page_height:
             break
@@ -116,7 +132,7 @@ def screenshot(tab_id: int, profile: str, full_page: bool = False, fmt: str = "j
 @tool("browser_screenshot", "Screenshot a tab (works on background tabs, no need to activate). Returns the image plus a saved file path. "
       "Crop to an element (selector or ref) or a clip box; full_page captures up to 8000px, tile=true returns the whole page as "
       "several images (saved as <path>_1, _2…). Honors browser_set_viewport.", schema({
-    "tab_id": {"type": "integer", "description": "Chrome tab ID"},
+    **TAB_ID,
     "full_page": {"type": "boolean", "description": "Capture the whole scrollable page instead of the viewport", "default": False},
     "tile": {"type": "boolean", "description": "With full_page: pages taller than 8000px come back as multiple images", "default": False},
     "selector": {"type": "string", "description": "Crop to this element (scrolled into view inside scroll containers, scroll restored after)"},
@@ -125,7 +141,7 @@ def screenshot(tab_id: int, profile: str, full_page: bool = False, fmt: str = "j
              "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}},
              "required": ["width", "height"]},
     "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg"},
-    "path": {"type": "string", "description": "Where to save; default /tmp/tab-manager-shot-<tab_id>-<ts>.<ext>"},
+    "path": {"type": "string", "description": "Where to save; default /tmp/tab-manager-shot-<tab_id>-<ts>-<random>.<ext>"},
 }, ["tab_id"]))
 async def browser_screenshot(args):
     tab_id = args.get("tab_id")
@@ -141,7 +157,7 @@ async def browser_screenshot(args):
 @tool("browser_set_viewport", "Emulate a viewport/device on a tab (works on background tabs, no focus change): width × height CSS px, "
       "dpr, mobile (touch + mobile layout). Screenshots, actions and read_page then see that viewport. The override holds a "
       "debugger session, so the debugging infobar stays visible until reset=true. No width/height and no reset = report the current state.", schema({
-    "tab_id": {"type": "integer"},
+    **TAB_ID,
     "width": {"type": "integer", "description": "CSS px, e.g. 390 / 768 / 1440"},
     "height": {"type": "integer", "description": "CSS px, e.g. 844 / 1024 / 900"},
     "dpr": {"type": "number", "description": "devicePixelRatio, default 1", "default": 1},

@@ -1,12 +1,18 @@
 """Tool registry: each module registers its tools with @tool; server.py lists and dispatches from REGISTRY."""
 
 import json
+import os
+import stat
+import tempfile
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Awaitable, Callable
+from typing import Any
 
 from mcp.types import Tool, TextContent
 
-# Optional profile param added to extension-based tools
+from ipc import BASE_DIR
+
+# profile param of extension-backed tools: not in `required`, but ipc refuses a call without it
 PROFILE_PROP = {
     "profile": {
         "type": "string",
@@ -15,27 +21,33 @@ PROFILE_PROP = {
 }
 # List-of-tab-IDs schema shared by tab tools
 TAB_IDS = {"type": "array", "items": {"type": "integer"}}
+# Schema entries shared by in-tab tools: spread with **TAB_ID / **REF_PROP
+TAB_ID = {"tab_id": {"type": "integer", "description": "Chrome tab ID"}}
+REF_PROP = {"ref": {"type": ["string", "integer"], "description": "Element ref from browser_read_page / browser_find (e.g. 12 or 'ref_12')"}}
+
+# A tool handler: args -> content list
+Handler = Callable[[dict], Awaitable[list]]
 
 
 @dataclass
 class Entry:
     tool: Tool
-    handler: Callable[[dict], Awaitable[list]]
+    handler: Handler
 
 
 # Insertion order = order tools are listed to clients
 REGISTRY: dict[str, Entry] = {}
 
 
-def tool(name: str, description: str, input_schema: dict):
+def tool(name: str, description: str, input_schema: dict) -> Callable[[Handler], Handler]:
     """Register an async handler(args) -> list[content] under `name`."""
-    def register(fn):
+    def register(fn: Handler) -> Handler:
         REGISTRY[name] = Entry(Tool(name=name, description=description, input_schema=input_schema), fn)
         return fn
     return register
 
 
-def schema(properties: dict = None, required: list = None, profile: bool = True) -> dict:
+def schema(properties: dict | None = None, required: list | None = None, profile: bool = True) -> dict:
     """JSON schema for a tool's input; extension-backed tools also take `profile`."""
     s = {"type": "object", "properties": {**(properties or {}), **(PROFILE_PROP if profile else {})}}
     if required:
@@ -47,7 +59,7 @@ async def dispatch(name: str, arguments: dict) -> list:
     """Run a registered tool (also used by tools that compose others)."""
     entry = REGISTRY.get(name)
     if not entry:
-        return [text(f"Unknown tool: {name}")]
+        return [text(f"Error: unknown tool: {name}")]
     return await entry.handler(arguments or {})
 
 
@@ -56,12 +68,12 @@ def text(s: str) -> TextContent:
     return TextContent(type="text", text=s)
 
 
-def as_json(obj, indent=2) -> list:
+def as_json(obj: Any, indent: int | None = 2) -> list:
     """Content list holding obj as JSON."""
     return [text(json.dumps(obj, indent=indent))]
 
 
-def ext_error(result, expect: type = object) -> str | None:
+def ext_error(result: Any, expect: type | tuple[type, ...] = object) -> str | None:
     """'Error: ...' text when an extension call returned {error} or not an `expect` instance, else None."""
     if isinstance(result, dict) and "error" in result:
         return f"Error: {result['error']}"
@@ -75,13 +87,46 @@ def tab_id_error(args: dict) -> str | None:
     return None if isinstance(args.get("tab_id"), int) else "Error: tab_id (integer) is required"
 
 
-def ext_result(result) -> list:
+def out_path_error(path: str) -> str | None:
+    """'Error: ...' text when an out_path isn't an absolute path in an existing directory, else None."""
+    if os.path.isabs(path) and os.path.isdir(os.path.dirname(path)):
+        return None
+    return f"Error: out_path must be an absolute path in an existing directory: {path}"
+
+
+def write_out(path: str, data: bytes) -> str | None:
+    """Write data to path (new files 0600), never through a symlink or into a special or hard-linked file; 'Error: ...' text or None."""
+    # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them
+    if os.path.islink(path):
+        return f"Error: refusing to write {path}: it is a symlink"
+    try:
+        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                return f"Error: refusing to write {path}: not a regular file, or it has other hard links"
+            f.truncate()
+            f.write(data)
+    except OSError as e:
+        return f"Error: could not write {path}: {e.strerror or e}"
+    return None
+
+
+def new_tmp_file(prefix: str, suffix: str) -> str:
+    """A new empty 0600 file in BASE_DIR named prefix<random>suffix: unguessable, so nothing can be planted there first."""
+    fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=BASE_DIR)
+    os.close(fd)
+    return path
+
+
+def ext_result(result: Any) -> list:
     """Return extension result as JSON, or its error text."""
     err = ext_error(result)
     return [text(err)] if err else as_json(result)
 
 
-def unwrap(value, kind):
+def unwrap(value: Any, kind: type) -> Any:
     """Extension learning endpoints answer {data: ...}; return the inner value, or an empty `kind` on error."""
     if isinstance(value, dict) and 'data' in value:
         value = value['data']

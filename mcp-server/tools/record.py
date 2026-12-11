@@ -1,18 +1,20 @@
-"""Record a tab as a storyboard GIF: while recording, every screenshot of that tab becomes a frame.
+"""Record a tab as a storyboard GIF: while recording, every screenshot of that tab becomes a frame."""
 
-Frames come from screenshots (explicit ones and the auto-screenshot after browser_action), not a
-continuous screencast: hidden tabs never produce frames, and focus-stealing to get them is off-limits.
-"""
+# Frames come from screenshots (explicit ones and the auto-screenshot after browser_action), not a
+# continuous screencast: hidden tabs never produce frames, and focus-stealing to get them is off-limits.
 
 import base64
+import io
 import os
 import shutil
+import sys
 import tempfile
 import time
 
 from PIL import Image, ImageDraw, ImageFont
 
-from tools import tool, schema, text, tab_id_error
+from ipc import BASE_DIR
+from tools import tool, schema, text, tab_id_error, write_out, new_tmp_file, TAB_ID
 from tools import capture
 
 MAX_FRAMES = 300
@@ -39,8 +41,9 @@ def on_capture(tab_id, profile, result, label, at):
         return
     ext = "png" if result.get("format") == "png" else "jpg"
     path = os.path.join(rec["dir"], f"{len(rec['frames']):04d}.{ext}")
-    with open(path, "wb") as f:
-        f.write(base64.b64decode(result["data"]))
+    if (err := write_out(path, base64.b64decode(result["data"]))):
+        print(f"browser_record: frame dropped: {err}", file=sys.stderr)
+        return
     rec["frames"].append({"file": path, "label": label or "screenshot", "at": at, "dpr": result.get("dpr"), "full": bool(result.get("fullPage"))})
 
 
@@ -67,8 +70,8 @@ def _render(frame, width, height, index, total, font):
     return canvas.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
 
 
-def export_gif(rec: dict, path: str, fps: float = None) -> dict:
-    """Write the recording's frames as an animated GIF; returns path, frames, size and duration."""
+def export_gif(rec: dict, path: str, fps: float | None = None) -> dict:
+    """Write the recording's frames as an animated GIF; returns path, frames, size and duration (or {error})."""
     frames = rec["frames"]
     first = Image.open(frames[0]["file"])
     width = min(MAX_WIDTH, first.width)
@@ -77,8 +80,12 @@ def export_gif(rec: dict, path: str, fps: float = None) -> dict:
     images = [_render(f, width, height, i, len(frames), font) for i, f in enumerate(frames)]
     per = round(1000 / fps) if fps else FRAME_MS
     durations = [per] * (len(images) - 1) + [LAST_FRAME_MS]
-    images[0].save(path, save_all=True, append_images=images[1:], duration=durations, loop=0, optimize=True)
-    return {"path": path, "frames": len(images), "kb": os.path.getsize(path) // 1024, "seconds": sum(durations) / 1000}
+    buf = io.BytesIO()
+    images[0].save(buf, format="GIF", save_all=True, append_images=images[1:], duration=durations, loop=0, optimize=True)
+    data = buf.getvalue()
+    if (err := write_out(path, data)):
+        return {"error": err}
+    return {"path": path, "frames": len(images), "kb": len(data) // 1024, "seconds": sum(durations) / 1000}
 
 
 def _discard(tab_id):
@@ -88,10 +95,14 @@ def _discard(tab_id):
         shutil.rmtree(rec["dir"], ignore_errors=True)
 
 
-@tool("browser_record", "Record what happens in a tab as a GIF storyboard. start grabs a first frame; after that every screenshot of the tab (including the automatic one after each browser_action) becomes a labelled frame, with a red circle where clicks landed. stop pauses, export writes the GIF (≤960px wide, ~0.8s per frame), status reports frame count. No video: frames only appear when screenshots are taken.", schema({
-    "tab_id": {"type": "integer"},
+@tool("browser_record", "Record what happens in a tab as a GIF storyboard. start grabs a first frame; "
+      "after that every screenshot of the tab (including the automatic one after each browser_action) "
+      "becomes a labelled frame, with a red circle where clicks landed. stop pauses, "
+      "export writes the GIF (≤960px wide, ~0.8s per frame), status reports frame count. No video: "
+      "frames only appear when screenshots are taken.", schema({
+    **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "export", "status"]},
-    "path": {"type": "string", "description": "export: output .gif path; default /tmp/tab-manager-rec-<tab_id>-<ts>.gif"},
+    "path": {"type": "string", "description": "export: output .gif path; default /tmp/tab-manager-rec-<tab_id>-<ts>-<random>.gif"},
     "fps": {"type": "number", "description": "export: frames per second (default 1.25, i.e. 0.8s per frame)"},
 }, ["tab_id", "action"]))
 async def browser_record(args):
@@ -101,7 +112,7 @@ async def browser_record(args):
     if action == "start":
         _discard(tab_id)
         RECORDINGS[tab_id] = {"profile": profile, "active": True, "started": time.time(), "frames": [], "capped": False,
-                              "dir": tempfile.mkdtemp(prefix=f"tab-manager-rec-{tab_id}-", dir="/tmp")}
+                              "dir": tempfile.mkdtemp(prefix=f"tab-manager-rec-{tab_id}-", dir=BASE_DIR)}
         shot = capture.screenshot(tab_id, profile, label="start")
         return [text(f"Recording tab {tab_id}: {len(RECORDINGS[tab_id]['frames'])} frame(s); every screenshot of it now adds a frame")] + shot
     rec = RECORDINGS.get(tab_id)
@@ -116,7 +127,9 @@ async def browser_record(args):
     if action == "export":
         if not rec["frames"]:
             return [text("Error: no frames recorded yet")]
-        path = args.get("path") or f"/tmp/tab-manager-rec-{tab_id}-{int(time.time())}.gif"
+        path = args.get("path") or new_tmp_file(f"tab-manager-rec-{tab_id}-{int(time.time())}-", ".gif")
         r = export_gif(rec, path, args.get("fps"))
+        if "error" in r:
+            return [text(r["error"])]
         return [text(f"Saved {r['path']}: {r['frames']} frames, {r['kb']} KB, {r['seconds']:.1f}s")]
     return [text(f"Error: unknown action {action!r}")]

@@ -7,7 +7,7 @@ import json
 import re
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error
+from tools import tool, schema, text, ext_error, tab_id_error, TAB_ID
 
 CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
@@ -24,6 +24,16 @@ const btn = n => d.querySelector('button[name=' + n + ']');
 const b = (accept && btn('ok')) || btn('cancel') || btn('ok') || d.querySelector('.modal-dialog-title-close');
 if (b) for (const t of ['mousedown', 'mouseup', 'click']) b.dispatchEvent(new MouseEvent(t, { bubbles: true, view: window }));
 return { text, warning, accepted: !!accept };"""
+# Put a value into the open cell editor as one paste: any characters (an em dash has no key; keystroke typing
+# fell back to insertText, which doesn't open Sheets' editor) and line breaks inside the cell. Returns what
+# the editor then holds, so it can be checked before Enter commits it
+PASTE_JS = """const ed = document.querySelector('#waffle-rich-text-editor');
+ed.focus();
+document.execCommand('selectAll');
+const dt = new DataTransfer();
+dt.setData('text/plain', %s);
+ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+return ed.innerText;"""
 
 
 def _act(tab_id: int, profile: str, **p):
@@ -36,18 +46,6 @@ def _dialog(tab_id: int, profile: str, accept_warning: bool):
     """A Sheets dialog that came up (closed or accepted here), as {text, warning, accepted}, else None."""
     r = send_extension_command("runScript", {"tabId": tab_id, "code": DIALOG_JS % ("true" if accept_warning else "false")}, timeout=30, profile=profile)
     return r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else None
-
-
-# Put a value into the open cell editor as one paste: any characters (an em dash has no key; keystroke typing
-# fell back to insertText, which doesn't open Sheets' editor) and line breaks inside the cell. Returns what
-# the editor then holds, so it can be checked before Enter commits it
-PASTE_JS = """const ed = document.querySelector('#waffle-rich-text-editor');
-ed.focus();
-document.execCommand('selectAll');
-const dt = new DataTransfer();
-dt.setData('text/plain', %s);
-ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-return ed.innerText;"""
 
 
 def _js(tab_id: int, profile: str, code: str):
@@ -128,10 +126,20 @@ def _landed(expected: str, got: str) -> bool:
         return False
 
 
-@tool("browser_sheets_write", "Write values into Google Sheets cells of the sheet open in a tab (a background tab works; no focus change), then read every cell back via gviz and report per cell whether it landed. Cells that didn't land are retried once. ok is true only when every read-back matches. Values starting with = are formulas (landed = a non-error result); start a value with ' to store it as literal text. A Sheets dialog (protected range, rejected input) is reported per cell as `dialog` and closed; warning-only protection is accepted only with accept_protection_warning=true.", schema({
-    "tab_id": {"type": "integer"},
-    "cells": {"type": "object", "description": "Cell ref -> value on the sheet tab currently shown, e.g. {\"F25\": \"Asked infra\", \"H25\": \"done\"}; any text: line breaks stay inside the cell", "additionalProperties": {"type": "string"}},
-    "accept_protection_warning": {"type": "boolean", "description": "Click OK on Sheets' 'edit anyway?' warning for a warning-only protected range (the owner set it on purpose; only when the user asked)", "default": False},
+@tool("browser_sheets_write", "Write values into Google Sheets cells of the sheet open in a tab "
+      "(a background tab works; no focus change), then read every cell back via gviz and report per cell whether it landed. "
+      "Cells that didn't land are retried once. ok is true only when every read-back matches. "
+      "Values starting with = are formulas (landed = a non-error result); "
+      "start a value with ' to store it as literal text. A Sheets dialog (protected range, rejected input) "
+      "is reported per cell as `dialog` and closed; warning-only protection is accepted only with "
+      "accept_protection_warning=true.", schema({
+    **TAB_ID,
+    "cells": {"type": "object", "additionalProperties": {"type": "string"},
+              "description": "Cell ref -> value on the sheet tab currently shown, e.g. {\"F25\": \"Asked infra\", \"H25\": \"done\"}; "
+                             "any text: line breaks stay inside the cell"},
+    "accept_protection_warning": {"type": "boolean", "default": False,
+                                  "description": "Click OK on Sheets' 'edit anyway?' warning for a warning-only protected range "
+                                                 "(the owner set it on purpose; only when the user asked)"},
 }, ["tab_id", "cells"]))
 async def browser_sheets_write(args):
     if (err := tab_id_error(args)):

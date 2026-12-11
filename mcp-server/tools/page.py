@@ -6,16 +6,18 @@ import mimetypes
 import os
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error
+from tools import tool, schema, text, ext_error, tab_id_error, TAB_ID, REF_PROP
 
 # Native messaging caps host→extension messages at 1MB and base64 adds a third, so the
 # in-page upload fallback (debugger blocked) only gets file bytes up to this much in total
 UPLOAD_FALLBACK_MAX = 700 * 1024
-REF_PROP = {"ref": {"type": ["string", "integer"], "description": "Element ref from browser_read_page / browser_find (e.g. 12 or 'ref_12')"}}
 
 
-@tool("browser_read_page", "Accessibility-style tree of a tab: one line per element, `role \"name\" [ref=N]` plus value/checked/href. Use refs with browser_action(ref=...), browser_upload and browser_wait_for. filter=interactive (default) lists only things you can act on; all adds headings, landmarks and text. Works on background tabs; no focus change.", schema({
-    "tab_id": {"type": "integer"},
+@tool("browser_read_page", "Accessibility-style tree of a tab: one line per element, "
+      "`role \"name\" [ref=N]` plus value/checked/href. Use refs with browser_action(ref=...), "
+      "browser_upload and browser_wait_for. filter=interactive (default) lists only things you can act on; "
+      "all adds headings, landmarks and text. Works on background tabs; no focus change.", schema({
+    **TAB_ID,
     "filter": {"type": "string", "enum": ["interactive", "all"], "default": "interactive"},
     "max_chars": {"type": "integer", "default": 30000, "description": "Truncate the tree at a line boundary past this size"},
     "ref": {**REF_PROP["ref"], "description": "Only read this element's subtree"},
@@ -35,8 +37,9 @@ async def browser_read_page(args):
     return [text(f"{head}\n{body}{tail}")]
 
 
-@tool("browser_find", "Find elements by words (\"login button\", \"search box\", \"email\"): matches role, name, value and placeholder, returns up to 20 lines with refs. No LLM involved; works on background tabs.", schema({
-    "tab_id": {"type": "integer"},
+@tool("browser_find", "Find elements by words (\"login button\", \"search box\", \"email\"): matches role, name, "
+      "value and placeholder, returns up to 20 lines with refs. No LLM involved; works on background tabs.", schema({
+    **TAB_ID,
     "query": {"type": "string"},
 }, ["tab_id", "query"]))
 async def browser_find(args):
@@ -55,7 +58,7 @@ async def browser_find(args):
 
 
 @tool("browser_get_page_text", "Readable text of a tab: the article/main content when there is one, else the whole body. Works on background tabs.", schema({
-    "tab_id": {"type": "integer"},
+    **TAB_ID,
     "max_chars": {"type": "integer", "default": 50000},
 }, ["tab_id"]))
 async def browser_get_page_text(args):
@@ -68,8 +71,10 @@ async def browser_get_page_text(args):
     return [text(f"url: {r.get('url')}\ntitle: {r.get('title')}\nsource: <{r.get('source')}>\n\n{r.get('text')}{tail}")]
 
 
-@tool("browser_wait_for", "Wait until a tab satisfies a condition instead of sleeping: an element (selector or ref) or text appears — or disappears with gone=true — and/or the URL contains a string. All given conditions must hold. Polls every 200ms; works on background tabs.", schema({
-    "tab_id": {"type": "integer"},
+@tool("browser_wait_for", "Wait until a tab satisfies a condition instead of sleeping: an element (selector or ref) "
+      "or text appears — or disappears with gone=true — and/or the URL contains a string. "
+      "All given conditions must hold. Polls every 200ms; works on background tabs.", schema({
+    **TAB_ID,
     "selector": {"type": "string"},
     **REF_PROP,
     "text": {"type": "string", "description": "Text that must appear in the page's visible text"},
@@ -111,8 +116,10 @@ def _upload_files(paths: list):
     return resolved, files
 
 
-@tool("browser_upload", "Put local files into a page's <input type=file> (like the user picking them; fires input/change). Target it by ref from browser_read_page/browser_find, or a CSS selector. Don't click file inputs: that opens a native picker you can't see.", schema({
-    "tab_id": {"type": "integer"},
+@tool("browser_upload", "Put local files into a page's <input type=file> (like the user picking them; "
+      "fires input/change). Target it by ref from browser_read_page/browser_find, or a CSS selector. "
+      "Don't click file inputs: that opens a native picker you can't see.", schema({
+    **TAB_ID,
     "paths": {"type": "array", "items": {"type": "string"}, "description": "Local file paths (~ allowed)"},
     **REF_PROP,
     "selector": {"type": "string"},

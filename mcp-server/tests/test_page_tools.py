@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import server  # noqa: E402,F401  (registers every tool)
 import tools.page as page  # noqa: E402
-from tools import REGISTRY, dispatch, ext_error, ext_result, tab_id_error  # noqa: E402
+from tools import REGISTRY, dispatch, ext_error, ext_result, tab_id_error, write_out  # noqa: E402
 from tools.sheets import _landed, _first_cell  # noqa: E402
 
 sent = []
@@ -30,7 +30,18 @@ def fake_send(action, payload, timeout=10, profile=None):
 
 
 page.send_extension_command = fake_send
-run = lambda name, args: "\n".join(c.text for c in asyncio.run(dispatch(name, args)))
+
+
+def run(name, args):
+    """Run one tool; its text parts joined by newlines."""
+    return "\n".join(c.text for c in asyncio.run(dispatch(name, args)))
+
+
+def read(path):
+    """File bytes."""
+    with open(path, "rb") as f:
+        return f.read()
+
 
 # Schemas
 for name, required in {"browser_read_page": ["tab_id"], "browser_find": ["tab_id", "query"], "browser_get_page_text": ["tab_id"],
@@ -108,10 +119,110 @@ with tempfile.TemporaryDirectory() as d:
         script.send_extension_command = lambda a, p, timeout=10, profile=None, key=key: (sent.append((a, p, timeout)), answers[key])[1]
         out = os.path.join(d, key)
         r = json.loads(run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": out, "out_encoding": "base64" if key == "b" else "text"}))
-        assert r["path"] == out and r["bytes"] == len(want) and open(out, "rb").read() == want, (key, r)
+        assert r["path"] == out and r["bytes"] == len(want) and read(out) == want, (key, r)
         assert sent[-1][1]["full"] is True and sent[-1][2] > 40, sent[-1]
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": "relative.txt"}).startswith("Error: out_path must be an absolute path")
 print("PASS run_script out_path")
+
+# write_out (run_script/read_network/screenshot/record): new files 0600; never through a symlink, into a FIFO or a hard-linked file
+with tempfile.TemporaryDirectory() as d:
+    new = os.path.join(d, "new.bin")
+    assert write_out(new, b"abc") is None and read(new) == b"abc" and os.stat(new).st_mode & 0o777 == 0o600
+    os.chmod(new, 0o644)
+    assert write_out(new, b"x") is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # overwrite keeps the mode
+    victim, link, hard, fifo = (os.path.join(d, n) for n in ("victim", "link", "hard", "fifo"))
+    with open(victim, "wb") as f:
+        f.write(b"keep")
+    os.symlink(victim, link)
+    os.link(victim, hard)
+    os.mkfifo(fifo)
+    assert write_out(link, b"evil").startswith("Error: refusing to write") and read(victim) == b"keep"
+    assert write_out(hard, b"evil").startswith("Error: refusing to write") and read(victim) == b"keep"
+    assert write_out(fifo, b"x").startswith("Error:")  # and doesn't hang waiting for a reader
+    assert write_out(os.path.join(d, "missing", "f"), b"x").startswith("Error: could not write")
+    script.send_extension_command = lambda a, p, timeout=10, profile=None: {"result": "page data", "type": "string"}
+    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith("Error: refusing to write")
+    assert read(victim) == b"keep"
+print("PASS write_out: 0600, overwrite, symlink/hard link/FIFO refused, errors as text")
+
+# Profiles: popup name (any case), exact key or a unique part of it; an ambiguous one is refused, never guessed; stale entries ignored
+import socket  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+
+def key_of(p):
+    """Registry key of a resolved entry, or None."""
+    return p and ipc.profile_key(p)
+
+
+with tempfile.TemporaryDirectory() as d:
+    registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
+    now = time.time()
+    with open(ipc.REGISTRY_FILE, "w") as f:
+        json.dump({"edge-54f24d93": {"browser": "edge", "profile": "54f24d93", "name": "work", "sock": os.path.join(d, "w.sock"), "last_seen": now},
+                   "edge-59a2f80d": {"browser": "edge", "profile": "59a2f80d", "name": None, "sock": os.path.join(d, "p.sock"), "last_seen": now},
+                   "chrome-0ld": {"browser": "chrome", "profile": "0ld", "name": "stale", "sock": "/nope", "last_seen": now - 400}}, f)
+    assert key_of(ipc.resolve_profile("work")) == key_of(ipc.resolve_profile(" WORK ")) == key_of(ipc.resolve_profile("edge-54f24d93")) == "edge-54f24d93"
+    assert key_of(ipc.resolve_profile("59a2")) == "edge-59a2f80d" and ipc.resolve_profile("stale") is None and ipc.resolve_profile("edge") is None
+    for amb in ("edge", "e", "5"):
+        r = ipc.send_extension_command("getTabs", {}, profile=amb)
+        assert "matches several" in r["error"] and "work (edge-54f24d93)" in r["error"] and "edge-59a2f80d" in r["error"], (amb, r)
+    assert "not found" in ipc.send_extension_command("getTabs", {}, profile="chrome")["error"]
+    # Transport: a socket file nobody listens on is a host that isn't running; a host hanging up mid-request is an error, not an exception
+    dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    dead.bind(os.path.join(d, "w.sock"))
+    dead.close()
+    t0 = time.time()
+    r = ipc.send_extension_command("getTabs", {}, profile="work")
+    assert "native host for profile work (edge-54f24d93) isn't running" in r["error"] and r["retryable"] and time.time() - t0 < 1, r
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(os.path.join(d, "p.sock"))
+    srv.listen(1)
+
+    def hang_up():
+        """Read one request, then close without answering."""
+        conn = srv.accept()[0]
+        conn.recv(1 << 16)
+        conn.close()
+    threading.Thread(target=hang_up, daemon=True).start()
+    assert ipc.send_extension_command("getTabs", {}, profile="59a2") == {"error": "native host closed the connection"}
+    srv.close()
+    ipc.REGISTRY_FILE = registry_file
+print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
+
+# Tool calls run off the event loop: two slow calls overlap, and the loop keeps ticking while they block on IPC
+import tools.tabs as tabs  # noqa: E402
+
+
+def slow_send(action, payload, timeout=10, profile=None):
+    """An extension call that blocks like a busy tab."""
+    time.sleep(0.5)
+    return {"ok": action}
+
+
+async def overlapped():
+    """Two concurrent call_tool()s plus a ticker; (elapsed s, ticks, results)."""
+    ticks = 0
+
+    async def tick():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.05)
+            ticks += 1
+    ticker = asyncio.create_task(tick())
+    t0 = time.time()
+    out = await asyncio.gather(server.call_tool("browser_get_tab_activity", {"profile": "p"}),
+                               server.call_tool("browser_get_stale_tabs", {"profile": "p"}))
+    ticker.cancel()
+    return time.time() - t0, ticks, out
+
+
+tabs.send_extension_command = slow_send
+elapsed, ticks, out = asyncio.run(overlapped())
+assert elapsed < 0.9 and ticks >= 5, (elapsed, ticks)
+assert [json.loads(o[0].text) for o in out] == [{"ok": "getTabActivity"}, {"ok": "getStaleTabs"}], out
+print(f"PASS two slow tool calls overlap ({elapsed:.2f}s for 2 x 0.5s) and the loop stays live ({ticks} ticks)")
 
 # A lost answer: a ping tells a stuck command (extension alive) from a silent extension; reads are retried once it's back
 replies = []
@@ -122,6 +233,9 @@ r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "action", {}, 18)
 assert r["extension_alive"] and not r["retryable"] and "may still have run" in r["error"], r
 replies[:] = [{"error": ipc.TIMEOUT_ERROR}, "pong", [{"id": 1}]]
 assert ipc._after_timeout({"pid": 1, "last_seen": 0}, "getTabs", {}, 10) == [{"id": 1}]
+replies[:] = ["pong"]
+r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "readConsole", {"tabId": 1, "clear": True}, 30)
+assert not r["retryable"] and "may still have run" in r["error"], r  # a read that clears isn't repeated
 replies[:] = [{"error": ipc.TIMEOUT_ERROR}] * 10
 r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "runScript", {}, 18)
 assert not r["extension_alive"] and not r["retryable"] and "still silent" in r["error"], r
