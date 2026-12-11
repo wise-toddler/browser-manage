@@ -401,8 +401,22 @@ async function navigateTab(tabId, p) {
   return afterNavigation(tabId, p);
 }
 
+// chrome.tabs.goBack/goForward act like the browser's back button, which skips entries the user never interacted
+// with (Chrome's history intervention): on a tab only an agent has driven, they say "Cannot find a next page in
+// history" although the page has history. The page's own history.go doesn't skip them
 async function goHistory(tabId, p) {
-  await (p.action === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
+  const step = p.action === 'back' ? -1 : 1;
+  try {
+    await (step < 0 ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
+  } catch (e) {
+    if (!/cannot find a (next|previous) page in history/i.test(e?.message || '')) throw e;
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: n => ((n < 0 ? navigation.canGoBack : navigation.canGoForward) ? (history.go(n), true) : false),
+      args: [step],
+    }).catch(() => [null]);
+    if (!r?.result) throw e; // really nothing to go to (or a page that can't be scripted)
+  }
   return afterNavigation(tabId, p);
 }
 

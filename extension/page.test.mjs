@@ -167,7 +167,8 @@ try {
           .then(x => (lastTab = { url: x.url, title: x.title, status: x.rs === 'complete' ? 'complete' : 'loading' }), () => ({ ...lastTab, status: 'loading' }))) }),
       // Like chrome.tabs.update: the navigation starts, the call doesn't wait for it
       update: async (_id, props) => { if (props.url) { navLoading = true; send('Page.navigate', { url: props.url }).catch(() => {}); } return {}; },
-      goBack: async () => { await evaluate('history.back(), 1'); },
+      // Edge's answer on a tab nobody clicked in (history intervention): back then goes through the page's history.go
+      goBack: async () => { throw new Error('Cannot find a next page in history.'); },
       onCreated: noop(), onUpdated: noop(),
     },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
