@@ -103,7 +103,7 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
     default_path = not path
     if not path:
         _prune_shots()
-        # A random part: names in a shared /tmp can't be guessed (and planted), and two shots in one second don't collide
+        # A random part: two shots in one second don't collide, and names can't be guessed
         try:
             path = new_tmp_file(f"{SHOT_PREFIX}{tab_id}-{int(time.time())}-", f".{ext}")
         except OSError as e:
@@ -171,7 +171,8 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
              "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}},
              "required": ["width", "height"]},
     "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg"},
-    "path": {"type": "string", "description": "Where to save; default /tmp/tab-manager-shot-<tab_id>-<ts>-<random>.<ext>"},
+    "path": {"type": "string", "description": "Where to save; default tab-manager-shot-<tab_id>-<ts>-<random>.<ext> in the private "
+                                              "runtime dir (~/Library/Application Support/tab-manager on macOS), pruned after a day"},
 }, ["tab_id"]))
 async def browser_screenshot(args: dict) -> list:
     if (err := tab_id_error(args)):

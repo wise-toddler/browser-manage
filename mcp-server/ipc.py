@@ -3,12 +3,37 @@
 import json
 import os
 import socket
+import stat
+import sys
 import time
 import uuid
 from typing import Any
 
-# TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
-BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
+# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_host_frames checks they match
+def runtime_dir() -> str:
+    """The private per-user dir for the registry, its lock, sockets, host log and default output files."""
+    # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
+    if os.environ.get("TAB_MANAGER_DIR"):
+        return os.environ["TAB_MANAGER_DIR"]
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/tab-manager")
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        return os.path.join(os.environ["XDG_RUNTIME_DIR"], "tab-manager")
+    return os.path.expanduser("~/.local/state/tab-manager")
+
+
+def private_dir(path: str) -> str:
+    """`path`, created 0700 if missing; PermissionError unless it is a real directory owned by this user (then made 0700)."""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise PermissionError(f"{path} is not a directory owned by this user; refusing to use it")
+    if st.st_mode & 0o077:
+        os.chmod(path, 0o700)
+    return path
+
+
+BASE_DIR = runtime_dir()
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 TIMEOUT_ERROR = "timeout waiting for extension"
 # Actions that only read, so sending one again after a lost answer can't act twice (readConsole may start capture,
@@ -52,6 +77,9 @@ def get_active_profiles() -> list[dict]:
     """Registry entries of the browser profiles whose host answered recently."""
     try:
         with open(REGISTRY_FILE) as f:
+            # Only a registry this user wrote: another user's could point clients at their socket
+            if os.fstat(f.fileno()).st_uid != os.getuid():
+                return []
             registry = json.load(f)
     except (OSError, ValueError):
         return []
@@ -105,6 +133,9 @@ def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFA
     if not sock:
         return host_down_error(entry)
     try:
+        # The request carries page scripts and the reply page data: only to a socket this user's host made
+        if os.stat(sock).st_uid != os.getuid():
+            return {"error": f"refusing to connect to {sock}: it belongs to another user", "retryable": False}
         return _send_to_socket(sock, action, payload, timeout)
     except (FileNotFoundError, ConnectionRefusedError):
         # The host died or is restarting: no one listens on its socket

@@ -12,8 +12,8 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
                           │                                         │
                  Unix socket (per-profile)                     Chrome APIs
                           ▼                                         ▼
-              /tmp/tab-manager-{browser}-{profile}.sock      tabs, groups,
-              /tmp/tab-manager-registry.json                 memory, debugger
+              <run dir>/tab-manager-{browser}-{profile}.sock tabs, groups,
+              <run dir>/tab-manager-registry.json            memory, debugger
 ```
 
 ## Available MCP Tools
@@ -102,11 +102,17 @@ Or manually in `~/.claude/settings.json`:
 
 ## Multi-Profile Support
 
-Each browser profile generates a unique ID (stored in `chrome.storage.local`) and registers itself in `/tmp/tab-manager-registry.json`. The native host listens on a per-profile socket:
+Each browser profile generates a unique ID (stored in `chrome.storage.local`) and registers itself in the registry. The native host listens on a per-profile socket. All of it lives in one private (0700, ownership-checked) per-user run dir:
 
 ```
-/tmp/tab-manager-edge-<profile-id>.sock      # one per browser profile
+~/Library/Application Support/tab-manager/   # macOS; elsewhere $XDG_RUNTIME_DIR/tab-manager or ~/.local/state/tab-manager
+├── tab-manager-registry.json                # profiles with a live host (+ .lock)
+├── tab-manager-edge-<profile-id>.sock       # one per browser profile
+├── tab-manager-host.log                     # host log (+ .1 once it passes 5MB)
+└── tab-manager-shot-*.jpg, tab-manager-rec-* # default screenshot / recording files, pruned after a day
 ```
+
+A socket path that would pass the 104-byte AF_UNIX limit (a long home dir) goes to `/tmp/tab-manager-<uid>/` instead (also 0700 and ownership-checked); the registry records where. `TAB_MANAGER_DIR` overrides the run dir (the tests use it).
 
 ## Memory Hog Detection
 
@@ -126,11 +132,11 @@ browser-manage/
 │   ├── src/{actions,capture,script,tabs,tracking,util}.js
 │   ├── preview.html/js        # popup
 │   └── *.test.js / *.test.mjs # node tests, no deps
-├── native-host/host.py        # native messaging <-> Unix socket (/tmp/tab-manager-<profile>.sock)
+├── native-host/host.py        # native messaging <-> Unix socket (<run dir>/tab-manager-<browser>-<profile>.sock)
 └── mcp-server/
     ├── server.py              # thin: lists/dispatches from the tool registry
     ├── ipc.py                 # profile registry + socket transport
-    ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions
+    ├── tools/                 # @tool modules: tabs, profiles, learning, script, page, capture, actions, debug, batch, record, sheets
     ├── analysis.py            # cleanup categories, PR status, dispose classifier
     └── tests/test_host_ipc.py
 ```
@@ -138,11 +144,11 @@ browser-manage/
 ## Debug
 
 ```bash
-# Check native host logs
-tail -f /tmp/tab-manager-host.log
+# Check native host logs (macOS run dir; see Multi-Profile Support for other systems)
+tail -f ~/Library/Application\ Support/tab-manager/tab-manager-host.log
 
 # Check active profiles
-cat /tmp/tab-manager-registry.json | python3 -m json.tool
+python3 -m json.tool ~/Library/Application\ Support/tab-manager/tab-manager-registry.json
 
 # Test a specific profile (tool output is already JSON: pipe it straight to jq / python3 -m json.tool;
 # mcp-call's -o flag is only for --servers / --tools / --search)

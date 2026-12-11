@@ -30,7 +30,7 @@ from tools.capture import screenshot
       "while click/scroll fall back to synthetic DOM events and return a `warning` "
       "(editors ignore them; read the result back); "
       "click real=true sends real mouse input there anyway, for controls that ignore synthetic clicks. "
-      "Returns a screenshot after the action (saved to /tmp, pruned after a day) unless screenshot=false.", schema({
+      "Returns a screenshot after the action (saved in the private runtime dir, pruned after a day) unless screenshot=false.", schema({
     **TAB_ID,
     "action": {"type": "string", "enum": ["click", "type", "key", "scroll", "navigate", "back", "forward", "reload", "dialog", "paint", "visible", "activate"]},
     "x": {"type": "number"}, "y": {"type": "number"},

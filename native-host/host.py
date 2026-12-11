@@ -12,6 +12,7 @@ import time
 import fcntl
 import socket
 import selectors
+import stat
 import tempfile
 import traceback
 import atexit
@@ -19,8 +20,32 @@ import contextlib
 from collections.abc import Callable
 from typing import cast
 
-# All paths live under one dir; TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
-BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
+# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_host_frames checks they match
+def runtime_dir() -> str:
+    """The private per-user dir for the registry, its lock, sockets, host log and default output files."""
+    # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
+    if os.environ.get("TAB_MANAGER_DIR"):
+        return os.environ["TAB_MANAGER_DIR"]
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/tab-manager")
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        return os.path.join(os.environ["XDG_RUNTIME_DIR"], "tab-manager")
+    return os.path.expanduser("~/.local/state/tab-manager")
+
+
+def private_dir(path: str) -> str:
+    """`path`, created 0700 if missing; PermissionError unless it is a real directory owned by this user (then made 0700)."""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise PermissionError(f"{path} is not a directory owned by this user; refusing to use it")
+    if st.st_mode & 0o077:
+        os.chmod(path, 0o700)
+    return path
+
+
+# All paths live under one private dir (sockets too, unless their path would be too long)
+BASE_DIR = runtime_dir()
 LOG_FILE = os.path.join(BASE_DIR, "tab-manager-host.log")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 # Longer than any client waits for an answer (mcp-server ipc.MAX_TIMEOUT_S), so a slow answer still finds its client
@@ -35,6 +60,9 @@ MAX_TO_EXTENSION_BYTES = 1 << 20
 MAX_FROM_EXTENSION_BYTES = 64 << 20
 # A socket request line can't grow past this without its newline (anything over MAX_TO_EXTENSION_BYTES is refused anyway)
 MAX_REQUEST_BYTES = 2 << 20
+# AF_UNIX socket paths must stay under this many bytes (macOS; Linux allows 108); longer ones go to a short private dir
+SOCK_PATH_MAX = 104
+SOCK_FALLBACK_ROOT = "/tmp"
 
 
 def log(msg: str) -> None:
@@ -170,11 +198,15 @@ class Host:
         # Both end up in a file name
         browser = profile_name(browser) or 'unknown'
         safe_profile = ''.join(c if c.isalnum() else '-' for c in str(profile))[:32]
-        path = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}.sock")
+        name = f"tab-manager-{browser}-{safe_profile}.sock"
+        path = os.path.join(BASE_DIR, name)
         try:
+            if len(path.encode()) >= SOCK_PATH_MAX:
+                # A long home dir: the socket goes to a short private dir; the registry records where
+                path = os.path.join(private_dir(os.path.join(SOCK_FALLBACK_ROOT, f"tab-manager-{os.getuid()}")), name)
             self.open_listener(path)
         except OSError as e:
-            # e.g. a path past the 104-byte AF_UNIX limit: nobody could reach this host, so don't register it
+            # e.g. the fallback dir belongs to someone else: nobody could reach this host, so don't register it
             log(f"Can't listen on {path}: {e}")
             return
         self.identity = {"browser": browser, "profile": safe_profile}
@@ -422,6 +454,12 @@ def main() -> None:
     """Create the one Host, tie its cleanup to process exit, and run its event loop."""
     # Files the host creates (log, registry, lock) are this user's only: they hold tab URLs and page data
     os.umask(0o077)
+    try:
+        private_dir(BASE_DIR)
+    except OSError as e:
+        # Nowhere private to log: stderr reaches the browser's own log (when it runs with --enable-logging)
+        print(f"tab-manager host: can't use {BASE_DIR}: {e}", file=sys.stderr)
+        sys.exit(1)
     tighten_log()
     log("=== Host started ===")
     host = Host()

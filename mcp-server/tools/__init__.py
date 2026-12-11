@@ -10,7 +10,7 @@ from typing import Any
 
 from mcp.types import Tool, TextContent
 
-from ipc import BASE_DIR
+from ipc import BASE_DIR, private_dir
 
 # profile param of extension-backed tools: not in `required`, but ipc refuses a call without it
 PROFILE_PROP = {
@@ -138,8 +138,8 @@ def write_out(path: str, data: bytes) -> str | None:
 
 
 def new_tmp_file(prefix: str, suffix: str) -> str:
-    """A new empty 0600 file in BASE_DIR named prefix<random>suffix: unguessable, so nothing can be planted there first."""
-    fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=BASE_DIR)
+    """A new empty 0600 file named prefix<random>suffix in the private runtime dir (created if missing)."""
+    fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=private_dir(BASE_DIR))
     os.close(fd)
     return path
 

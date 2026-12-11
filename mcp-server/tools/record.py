@@ -15,7 +15,7 @@ import time
 
 from PIL import Image, ImageDraw, ImageFont
 
-from ipc import BASE_DIR, profile_key, resolve_profile
+from ipc import BASE_DIR, private_dir, profile_key, resolve_profile
 from tools import tool, schema, text, fail, tab_id_error, write_out, new_tmp_file, TAB_ID
 from tools import capture
 
@@ -121,7 +121,8 @@ def _discard_all() -> None:
       "frames only appear when screenshots are taken.", schema({
     **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "export", "status"]},
-    "path": {"type": "string", "description": "export: output .gif path; default /tmp/tab-manager-rec-<tab_id>-<ts>-<random>.gif"},
+    "path": {"type": "string", "description": "export: output .gif path; default tab-manager-rec-<tab_id>-<ts>-<random>.gif in the "
+                                              "private runtime dir (~/Library/Application Support/tab-manager on macOS)"},
     "fps": {"type": "number", "description": "export: frames per second (default 1.25, i.e. 0.8s per frame)"},
 }, ["tab_id", "action"]))
 async def browser_record(args: dict) -> list:
@@ -132,7 +133,7 @@ async def browser_record(args: dict) -> list:
     if action == "start":
         _discard(key)
         try:
-            frames_dir = tempfile.mkdtemp(prefix=f"tab-manager-rec-{tab_id}-", dir=BASE_DIR)
+            frames_dir = tempfile.mkdtemp(prefix=f"tab-manager-rec-{tab_id}-", dir=private_dir(BASE_DIR))
         except OSError as e:
             return fail(f"Error: couldn't create a folder for the frames in {BASE_DIR}: {e.strerror or e}")
         with _LOCK:

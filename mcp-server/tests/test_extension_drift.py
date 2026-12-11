@@ -1,5 +1,6 @@
-"""Numbers and names the server mirrors from the extension still match it (its JS read as text, never run). Run: cd mcp-server && uv run python3 tests/test_extension_drift.py"""
+"""What the server mirrors from the extension (its JS read as text, never run) and from host.py still matches. Run: cd mcp-server && uv run python3 tests/test_extension_drift.py"""
 
+import inspect
 import os
 import re
 import sys
@@ -131,7 +132,35 @@ def check_action_names() -> None:
     print(f"PASS action names: READ_ONLY_ACTIONS and IN_PAGE_ACTIONS are main.js actions, and all {len(actions)} actions are classified")
 
 
+def check_runtime_dir() -> None:
+    """The host and the server compute the same private dir, from one duplicated helper."""
+    for fn in ("runtime_dir", "private_dir"):
+        assert inspect.getsource(getattr(host, fn)) == inspect.getsource(getattr(ipc, fn)), f"{fn} differs between host.py and ipc.py"
+    env, platform = dict(os.environ), sys.platform
+    home = os.path.expanduser("~")
+    try:
+        os.environ.pop("XDG_RUNTIME_DIR", None)
+        assert host.runtime_dir() == ipc.runtime_dir() == os.environ["TAB_MANAGER_DIR"]
+        del os.environ["TAB_MANAGER_DIR"]
+        cases = [("darwin", None, os.path.join(home, "Library", "Application Support", "tab-manager")),
+                 ("linux", "/run/user/1000", "/run/user/1000/tab-manager"),
+                 ("linux", None, os.path.join(home, ".local", "state", "tab-manager"))]
+        for plat, xdg, want in cases:
+            sys.platform = plat
+            if xdg:
+                os.environ["XDG_RUNTIME_DIR"] = xdg
+            else:
+                os.environ.pop("XDG_RUNTIME_DIR", None)
+            assert host.runtime_dir() == ipc.runtime_dir() == want, (plat, xdg, host.runtime_dir(), ipc.runtime_dir())
+    finally:
+        sys.platform = platform
+        os.environ.clear()
+        os.environ.update(env)
+    print("PASS runtime dir: host.py and ipc.py share one helper (TAB_MANAGER_DIR, macOS Application Support, XDG, ~/.local/state)")
+
+
 if __name__ == "__main__":
+    check_runtime_dir()
     check_action_names()
     check_timeouts()
     check_defaults()

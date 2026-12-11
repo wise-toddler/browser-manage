@@ -55,7 +55,7 @@ browser-manage/
 │   ├── src/{actions,capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
 │   └── *.test.js / *.test.mjs # node tests, no deps
-├── native-host/host.py        # native messaging <-> Unix socket (/tmp/tab-manager-<profile>.sock)
+├── native-host/host.py        # native messaging <-> Unix socket (~/Library/Application Support/tab-manager/tab-manager-<browser>-<profile>.sock)
 └── mcp-server/
     ├── server.py              # thin: lists/dispatches from the tool registry
     ├── ipc.py                 # profile registry + socket transport

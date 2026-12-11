@@ -248,8 +248,19 @@ with tempfile.TemporaryDirectory() as d:
         json.dump({"edge-a": {"browser": "edge", "profile": "a", "last_seen": "yesterday"},
                    "edge-b": {"browser": "edge", "profile": "b", "last_seen": time.time()}}, f)
     assert [ipc.profile_key(p) for p in ipc.get_active_profiles()] == ["edge-b"]
+    # Another user's registry, or socket, is never trusted
+    getuid = os.getuid
+    os.getuid = lambda: getuid() + 1
+    try:
+        assert ipc.get_active_profiles() == []
+        sock = os.path.join(d, "s.sock")
+        socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).bind(sock)
+        r = ipc.send_to_entry({"sock": sock, "browser": "edge", "profile": "b"}, "getTabs", {})
+        assert r == {"error": f"refusing to connect to {sock}: it belongs to another user", "retryable": False}, r
+    finally:
+        os.getuid = getuid
     ipc.REGISTRY_FILE = registry_file
-print("PASS registry entry with a non-numeric last_seen is skipped")
+print("PASS registry entry with a non-numeric last_seen is skipped; another user's registry or socket is refused")
 
 # Tool calls run off the event loop: two slow calls overlap, and the loop keeps ticking while they block on IPC
 import tools.tabs as tabs  # noqa: E402

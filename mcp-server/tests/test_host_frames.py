@@ -3,11 +3,12 @@
 import errno
 import json
 import os
+import socket
 import struct
 import sys
 import tempfile
 
-# Must be set before host import: it reads it once, so the log lands here and never in the live /tmp
+# Must be set before host import: it reads it once, so the log lands here and never in the live run dir
 os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-frames-")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "native-host"))
 
@@ -63,5 +64,55 @@ def main():
     print("PASS a failing accept (EMFILE) and registry write are logged, not raised")
 
 
+def check_private_dirs():
+    """private_dir's checks, and the short socket fallback (host only: this file also runs on Python 3.9)."""
+    root = tempfile.mkdtemp(prefix="tm-private-")
+    new = host.private_dir(os.path.join(root, "a", "b"))
+    assert os.stat(new).st_mode & 0o777 == 0o700, oct(os.stat(new).st_mode)
+    loose = os.path.join(root, "loose")
+    os.mkdir(loose, 0o755)
+    os.chmod(loose, 0o755)
+    assert host.private_dir(loose) == loose and os.stat(loose).st_mode & 0o777 == 0o700  # ours: tightened
+    os.symlink(loose, os.path.join(root, "link"))
+    try:
+        host.private_dir(os.path.join(root, "link"))
+        raise AssertionError("a symlink must be refused")
+    except PermissionError:
+        pass
+    getuid = os.getuid
+    os.getuid = lambda: getuid() + 1  # another user's dir
+    try:
+        host.private_dir(loose)
+        raise AssertionError("another user's dir must be refused")
+    except PermissionError:
+        pass
+    finally:
+        os.getuid = getuid
+    print("PASS private dir: created 0700, ours tightened to 0700, a symlink or another user's dir refused")
+
+    # A runtime dir deep enough that its socket path passes the AF_UNIX limit: the socket goes to the short fallback
+    saved = host.BASE_DIR, host.REGISTRY_FILE, host.SOCK_FALLBACK_ROOT
+    deep = os.path.join(host.BASE_DIR, "d" * max(1, host.SOCK_PATH_MAX - len(host.BASE_DIR)))
+    os.makedirs(deep)
+    host.BASE_DIR, host.REGISTRY_FILE = deep, os.path.join(deep, "tab-manager-registry.json")
+    host.SOCK_FALLBACK_ROOT = tempfile.mkdtemp(prefix="s", dir="/tmp")
+    h = host.Host()
+    try:
+        h.set_ipc_paths("edge", "x")
+        fallback = os.path.join(host.SOCK_FALLBACK_ROOT, f"tab-manager-{os.getuid()}")
+        assert h.sock_path == os.path.join(fallback, "tab-manager-edge-x.sock") and os.stat(fallback).st_mode & 0o777 == 0o700, h.sock_path
+        with open(host.REGISTRY_FILE) as f:
+            assert json.load(f)["edge-x"]["sock"] == h.sock_path
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.connect(h.sock_path)
+    finally:
+        h.cleanup()
+        os.rmdir(fallback)
+        os.rmdir(host.SOCK_FALLBACK_ROOT)
+        host.BASE_DIR, host.REGISTRY_FILE, host.SOCK_FALLBACK_ROOT = saved
+    print("PASS a socket path past 104 bytes moves to the private short fallback dir, and the registry records it")
+
+
 if __name__ == "__main__":
     main()
+    check_private_dirs()

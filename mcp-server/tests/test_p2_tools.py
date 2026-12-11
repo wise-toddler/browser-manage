@@ -215,7 +215,10 @@ def test_shot_errors():
     t = texts(run("browser_screenshot", {"tab_id": 405}))
     assert t == ["Screenshot error: the extension sent image data that isn't valid base64"], t
     saved = tools.BASE_DIR, capture.SHOT_DIR
-    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "gone")
+    # A dir that can't be created: its parent is a file
+    blocker = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "file")
+    open(blocker, "w").close()
+    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(blocker, "gone")
     out = run("browser_screenshot", {"tab_id": 3})
     tools.BASE_DIR, capture.SHOT_DIR = saved
     assert len(images(out)) == 1 and texts(out)[0].startswith("Error: couldn't create a file for the screenshot in"), texts(out)
