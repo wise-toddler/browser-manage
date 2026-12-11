@@ -1,8 +1,9 @@
 // Run: node extension/cdp.test.mjs
 // Debugger session manager: shared attach, no detach under a concurrent caller, keep=false, timeout drop, error passthrough.
 // Then the pin owners on top of it (debug capture, viewport, visible mode, paint): pins stay balanced under
-// concurrent calls and failures, and our own detach leaves no stale dialog behind. Last, a browser with no
-// chrome.debugger at all falls back or says unsupported.
+// concurrent calls and failures, an unpin only ends its own owner's pin, a timed-out run_script is stopped, and our
+// own detach leaves no stale dialog behind. Last, a browser with no chrome.debugger at all falls back or says
+// unsupported, and a worker start detaches attachments left from before.
 import assert from 'node:assert';
 import { execFileSync } from 'node:child_process';
 
@@ -154,6 +155,27 @@ assert.ok(!methods(36).includes('Page.stopScreencast'), 'visible mode screencast
 assert.ok(isVisibleMode(36));
 await setVisible(36, { ms: 0 });
 
+// Owned pins: an unpin only ends its own owner's pin. Viewport and capture on one tab: resetting the viewport keeps
+// the capture's session; an owner that holds no pin (or whose pin went with an earlier, detached session) unpinning
+// is a no-op instead of dropping the other owner's pin
+const { pin, unpin } = await import('./src/cdp.js');
+await debugCapture(37, { mode: 'start' });
+assert.ok((await setViewport(37, { width: 400, height: 400 })).ok);
+await setViewport(37, { reset: true });
+unpin(37, 'visible');
+assert.strictEqual(count('detach', 37), 0, 'capture still pinned');
+await debugCapture(37, { mode: 'stop' });
+assert.strictEqual(count('detach', 37), 1);
+await pin(38, 'visible');
+onDetach({ tabId: 38 }); // the user cancelled the infobar: that session and its pin are gone
+await debugCapture(38, { mode: 'start' }); // a new session, pinned by the capture
+unpin(38, 'visible'); // late unpin from the old owner
+assert.strictEqual(count('detach', 38), 0, 'the stale unpin left the capture pin alone');
+assert.strictEqual((await debugCapture(38, { mode: 'status' })).capturing, true);
+await debugCapture(38, { mode: 'stop' });
+assert.strictEqual(count('detach', 38), 1);
+await assert.rejects(pin(39), /pin needs an owner/);
+
 // A timed-out run_script that is still running is stopped (Runtime.terminateExecution), then its objects freed, also
 // on a pinned session (which a timeout doesn't detach); one that only awaits is not terminated, since that would
 // end the page's next unrelated task instead
@@ -221,5 +243,45 @@ assert.deepStrictEqual(nd.script, { result: 2, type: 'number', mode: 'page-eval'
 assert.ok(nd.shot.unsupported && /This browser has no debugger/.test(nd.shot.error), JSON.stringify(nd.shot));
 assert.ok(nd.scripted.includes('domAction') && nd.scripted.includes('pageEval'));
 
-console.log('cdp session manager + pin owners + no-debugger fallbacks OK');
+// Worker start: every attached tab is detached before the first call attaches (Chrome may have kept attachments
+// of ours across a worker restart, which nothing owns now), after the registered cleanups (visible mode's spoof)
+// ran in its page. Own process, importing main.js like the extension does, so every module registers first
+const RECONCILE = `
+  const listener = () => ({ addListener() {} });
+  const log = [];
+  globalThis.chrome = {
+    runtime: { id: 'self', connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },
+    storage: { local: { get: async () => ({}), set: async () => {} } },
+    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), query: async () => [],
+      get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}) },
+    windows: { get: async id => ({ id, focused: true, state: 'normal' }), getAll: async () => [] },
+    tabGroups: { query: async () => [] },
+    alarms: { create() {}, onAlarm: listener() },
+    debugger: {
+      onEvent: listener(), onDetach: listener(),
+      // 70: ours from before the restart; 71: not attached; 72: held by DevTools (refuses us); no tabId: a worker target
+      getTargets: () => new Promise(r => setTimeout(() => r([{ type: 'page', tabId: 70, attached: true }, { type: 'page', tabId: 71, attached: false },
+        { type: 'page', tabId: 72, attached: true }, { type: 'background_page', extensionId: 'other', attached: true }]), 50)),
+      attach: async ({ tabId }) => { log.push(['attach', tabId]); },
+      detach: async ({ tabId }) => { log.push(['detach', tabId]); if (tabId !== 70) throw new Error('Debugger is not attached to the tab with id: ' + tabId); },
+      sendCommand: async ({ tabId }, method, params) => {
+        log.push([method, tabId, params?.expression?.includes('__bmVisible') ? 'unspoof' : '']);
+        if (tabId === 72) throw new Error('Debugger is not attached to the tab with id: 72');
+        return {};
+      },
+    },
+  };
+  const { dispatch } = await import(${JSON.stringify(new URL('./src/main.js', import.meta.url).href)});
+  await dispatch('action', { tabId: 70, action: 'paint', method: 'pump', ms: 100 });
+  console.log(JSON.stringify(log));
+  process.exit(0);
+`;
+const rl = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', RECONCILE], { encoding: 'utf8' }).trim().split('\n').pop());
+const at = (...e) => rl.findIndex(x => JSON.stringify(x.slice(0, e.length)) === JSON.stringify(e));
+assert.deepStrictEqual(rl.filter(([w]) => w === 'detach').map(([, t]) => t).sort(), [70, 72], JSON.stringify(rl));
+assert.ok(at('Runtime.evaluate', 70, 'unspoof') >= 0 && at('Runtime.evaluate', 70, 'unspoof') < at('detach', 70), JSON.stringify(rl));
+assert.ok(at('detach', 70) < at('attach', 70), `the first call waited for the reconcile: ${JSON.stringify(rl)}`);
+assert.ok(!rl.some(([, t]) => t === 71), JSON.stringify(rl));
+
+console.log('cdp session manager + owned pins + startup reconcile + run_script stop + no-debugger fallbacks OK');
 process.exit(0); // idle-detach timers would otherwise keep node alive for 30s

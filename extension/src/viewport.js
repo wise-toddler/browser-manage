@@ -34,7 +34,7 @@ async function applyViewport(tabId, p) {
         return measure(cmd);
       });
       overrides.delete(tabId);
-      unpin(tabId);
+      unpin(tabId, 'viewport');
       return { ok: true, viewport: null, measured };
     }
     if (p.width == null && p.height == null) {
@@ -44,7 +44,7 @@ async function applyViewport(tabId, p) {
     if (!(width >= 100 && width <= 5000 && height >= 100 && height <= 5000)) return { error: 'width and height must be 100..5000 CSS px' };
     if (!(dpr >= 0.5 && dpr <= 4)) return { error: 'dpr must be 0.5..4' };
     const v = { width, height, dpr, mobile: !!p.mobile };
-    if (!current) await pin(tabId);
+    if (!current) await pin(tabId, 'viewport');
     try {
       const measured = await withDebugger(tabId, async cmd => {
         await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: v.mobile, screenWidth: width, screenHeight: height });
@@ -54,7 +54,7 @@ async function applyViewport(tabId, p) {
       overrides.set(tabId, v);
       return { ok: true, viewport: v, measured, note: 'Override stays (debugging infobar visible) until browser_set_viewport reset=true' };
     } catch (e) {
-      if (!current) unpin(tabId);
+      if (!current) unpin(tabId, 'viewport');
       throw e;
     }
   } catch (e) {

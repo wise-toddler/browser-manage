@@ -163,7 +163,7 @@ async function start(tabId, reload, durationMs) {
 async function begin(tabId, reload) {
   if (captures.get(tabId)?.active) return { ...status(tabId), already: true };
   try {
-    await pin(tabId);
+    await pin(tabId, 'capture');
   } catch (e) {
     return refusal(e);
   }
@@ -180,7 +180,7 @@ async function begin(tabId, reload) {
   } catch (e) {
     // The stopped capture this one replaced stays readable
     if (prev) captures.set(tabId, prev); else captures.delete(tabId);
-    unpin(tabId);
+    unpin(tabId, 'capture');
     return refusal(e);
   }
   return null;
@@ -196,7 +196,7 @@ async function end(tabId) {
   // Best effort: the session may be gone already, the unpin below usually ends it, and an inactive capture ignores
   // whatever events still arrive
   try { await withDebugger(tabId, async cmd => { await cmd('Network.disable'); await cmd('Log.disable'); }); } catch {}
-  unpin(tabId);
+  unpin(tabId, 'capture');
   return { capturing: false, stopped: true, console: cap.console.length, network: cap.network.size };
 }
 
