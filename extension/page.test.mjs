@@ -66,6 +66,8 @@ const cleanup = () => {
   try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
 };
 process.on('exit', cleanup);
+// Killed by a timeout (scripts/test.sh sends SIGTERM): still take Chrome and its temp profile down
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
 
 try {
   let target;
