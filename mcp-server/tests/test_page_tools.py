@@ -30,7 +30,18 @@ def fake_send(action, payload, timeout=10, profile=None):
 
 
 page.send_extension_command = fake_send
-run = lambda name, args: "\n".join(c.text for c in asyncio.run(dispatch(name, args)))
+
+
+def run(name, args):
+    """Run one tool; its text parts joined by newlines."""
+    return "\n".join(c.text for c in asyncio.run(dispatch(name, args)))
+
+
+def read(path):
+    """File bytes."""
+    with open(path, "rb") as f:
+        return f.read()
+
 
 # Schemas
 for name, required in {"browser_read_page": ["tab_id"], "browser_find": ["tab_id", "query"], "browser_get_page_text": ["tab_id"],
@@ -108,17 +119,10 @@ with tempfile.TemporaryDirectory() as d:
         script.send_extension_command = lambda a, p, timeout=10, profile=None, key=key: (sent.append((a, p, timeout)), answers[key])[1]
         out = os.path.join(d, key)
         r = json.loads(run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": out, "out_encoding": "base64" if key == "b" else "text"}))
-        assert r["path"] == out and r["bytes"] == len(want) and open(out, "rb").read() == want, (key, r)
+        assert r["path"] == out and r["bytes"] == len(want) and read(out) == want, (key, r)
         assert sent[-1][1]["full"] is True and sent[-1][2] > 40, sent[-1]
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": "relative.txt"}).startswith("Error: out_path must be an absolute path")
 print("PASS run_script out_path")
-
-
-def read(path):
-    """File bytes."""
-    with open(path, "rb") as f:
-        return f.read()
-
 
 # write_out (run_script/read_network/screenshot/record): new files 0600; never through a symlink, into a FIFO or a hard-linked file
 with tempfile.TemporaryDirectory() as d:

@@ -67,9 +67,20 @@ def fake_send(action, payload, timeout=10, profile=None):
 for mod in (capture, actions, debug):
     mod.send_extension_command = fake_send
 
-run = lambda name, args: asyncio.run(dispatch(name, args))
-texts = lambda out: [c.text for c in out if getattr(c, "type", "") == "text"]
-images = lambda out: [c for c in out if getattr(c, "type", "") == "image"]
+
+def run(name, args):
+    """Run one tool; its content list."""
+    return asyncio.run(dispatch(name, args))
+
+
+def texts(out):
+    """The text parts of a content list."""
+    return [c.text for c in out if getattr(c, "type", "") == "text"]
+
+
+def images(out):
+    """The image parts of a content list."""
+    return [c for c in out if getattr(c, "type", "") == "image"]
 
 
 def test_batch():
@@ -146,7 +157,7 @@ def test_record():
     assert not os.path.exists(frames_dir) and len(record.RECORDINGS[7]["frames"]) == 1
     os.remove(path)
     record._discard(7)
-    print(f"PASS record: frames from start/action screenshots only (right tab+profile, not after stop), labels, GIF 3 frames 960px, red click ring at (120,60), durations 800/800/2000")
+    print("PASS record: frames from start/action screenshots only (right tab+profile, not after stop), labels, GIF 3 frames 960px, red click ring at (120,60), durations 800/800/2000")
 
 
 def test_shot_paths():
