@@ -126,10 +126,10 @@ def path_policy_error(path: str) -> str | None:
 
 def out_path_error(path: str, overwrite: bool = False) -> str | None:
     """'Error: ...' text when an output path isn't allowed (see write_out), else None."""
+    if os.path.isabs(path) and (why := path_policy_error(path)):
+        return f"Error: refusing to write {path}: {why}"
     if not (os.path.isabs(path) and os.path.isdir(os.path.dirname(path))):
         return f"Error: out_path must be an absolute path in an existing directory: {path}"
-    if (why := path_policy_error(path)):
-        return f"Error: refusing to write {path}: {why}"
     if os.path.lexists(path) and not overwrite:
         return f"Error: {path} already exists; pass overwrite=true to replace it"
     return None

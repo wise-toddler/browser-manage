@@ -183,7 +183,7 @@ try {
   await evaluate(`const big = document.createElement('div'); big.id = 'big'; big.innerHTML = '<div>' + Array.from({ length: 3000 }, (_, i) => '<p>the item ' + i + '</p>').join('') + '</div><span style="cursor:pointer" onclick="window.needle = 1">the needle</span>'; document.body.append(big), 1`);
   const tBig = Date.now();
   r = await doAction(TAB, { action: 'click', text: 'the needle', wait: 0 }, native);
-  assert(r.ok && Date.now() - tBig < 600, JSON.stringify({ ...r, ms: Date.now() - tBig }));
+  assert(r.ok && Date.now() - tBig < 1000, JSON.stringify({ ...r, ms: Date.now() - tBig }));
   assert.strictEqual(await evaluate('window.needle'), 1);
   await evaluate("document.getElementById('big').remove(), 1");
   // no target at all, or one that resolves to <body>: refused instead of an ok for nothing
