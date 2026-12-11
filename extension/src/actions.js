@@ -2,7 +2,7 @@
 import { withDebugger, inPage, getDialog, evalValue, SCREENCAST_TINY, ackFrame } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, describePoint } from './page.js';
 import { sleep, isForeignFrameError, focusBlocked, isTimeout, TimeoutError, waitForComplete } from './util.js';
-import { refSelector } from './read.js';
+import { refSelector, notFound } from './read.js';
 import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
 
@@ -39,8 +39,6 @@ const NO_INPUT_WARNING = 'no input event reached the page while typing: the text
 // DOM-fallback results say so: untrusted events fill plain forms but editors ignore them, so ok alone isn't proof
 const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs and canvas apps '
   + 'ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden tabs too)';
-
-const notFound = p => (p.ref != null ? `ref ${p.ref} not found (page changed? read the page again)` : `selector not found: ${p.selector}`);
 
 // A hidden tab renders no frames, so requestAnimationFrame never runs and apps that apply input on the next
 // frame (Google Sheets) never do. An offscreen capture makes the renderer produce a few frames

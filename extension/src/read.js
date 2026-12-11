@@ -3,10 +3,12 @@
 // tabs, on tabs where another extension's frame blocks the debugger, and never flashes the infobar.
 import { withDebugger, inPage } from './cdp.js';
 import { snapshotPage, pageText, waitProbe, uploadTarget, describeUploadTarget, setInputFiles } from './page.js';
-import { withTimeout, sleep, isForeignFrameError, CDP_TIMEOUT_MS } from './util.js';
+import { sleep, isForeignFrameError, CDP_TIMEOUT_MS } from './util.js';
 
 const WAIT_POLL_MS = 200;
 const WAIT_MAX_MS = 60000;
+// The isolated runner's empty answer: the page couldn't be scripted
+const NOT_SCRIPTABLE = 'page returned nothing (not scriptable: browser/extension page?)';
 
 // read_page refs are data-bm-ref attributes; accept "ref_12", "12" or 12
 export function refSelector(ref) {
@@ -14,36 +16,37 @@ export function refSelector(ref) {
   return n ? `[data-bm-ref="${n}"]` : null;
 }
 
-async function isolated(tabId, func, args) {
-  const [r] = await withTimeout(
-    chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', func, args }), CDP_TIMEOUT_MS, 'executeScript');
-  return r?.result;
-}
+// The selector a call targets: its ref's, else its own selector (null for a ref without digits)
+export const targetSelector = p => (p.ref != null ? refSelector(p.ref) : p.selector);
+// What the agent hears when that target isn't on the page
+export const notFound = p => (p.ref != null ? `ref ${p.ref} not found (page changed? read the page again)` : `selector not found: ${p.selector}`);
+
+const isolated = (tabId, func, args) => inPage(tabId, func, args, CDP_TIMEOUT_MS, 'ISOLATED');
 
 export async function readPage(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const filter = p.filter === 'all' ? 'all' : 'interactive';
   const r = await isolated(tabId, snapshotPage, [{ mode: 'tree', filter, maxChars: p.maxChars || 30000, ref: p.ref ?? null }]);
-  return r ?? { error: 'page returned nothing (not scriptable: browser/extension page?)' };
+  return r ?? { error: NOT_SCRIPTABLE };
 }
 
 export async function findInPage(tabId, query) {
   if (typeof tabId !== 'number' || !query) return { error: 'tabId (number) and query required' };
   const r = await isolated(tabId, snapshotPage, [{ mode: 'find', query }]);
-  return r ?? { error: 'page returned nothing (not scriptable: browser/extension page?)' };
+  return r ?? { error: NOT_SCRIPTABLE };
 }
 
 export async function getPageText(tabId, maxChars = 50000) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const r = await isolated(tabId, pageText, [maxChars]);
-  return r ?? { error: 'page returned nothing (not scriptable: browser/extension page?)' };
+  return r ?? { error: NOT_SCRIPTABLE };
 }
 
 // Polls from here rather than in-page: hidden tabs throttle page timers (down to once a minute),
 // and a navigation mid-wait would kill an in-page loop
 export async function waitFor(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const selector = p.ref != null ? refSelector(p.ref) : p.selector;
+  const selector = targetSelector(p);
   const { text, urlContains } = p;
   if (!selector && !text && !urlContains) return { error: 'wait_for needs selector, ref, text or url_contains' };
   const gone = !!p.gone;
@@ -73,7 +76,7 @@ export async function waitFor(tabId, p = {}) {
 // Fallback when another extension's frame blocks the debugger: p.files = [{name, type, b64}] sent by the server
 export async function uploadFiles(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const selector = p.ref != null ? refSelector(p.ref) : p.selector;
+  const selector = targetSelector(p);
   if (!selector) return { error: 'upload needs ref or selector of the file input' };
   if (!Array.isArray(p.paths) || !p.paths.length) return { error: 'paths required' };
   try {

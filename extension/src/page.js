@@ -222,6 +222,41 @@ export function restoreScroll() {
   delete window.__bmScroll;
 }
 
+// Self-contained (serialized into the page): the crop box in viewport CSS px plus the scroll offsets to turn it
+// into page coordinates. With scroll=true an element hidden by a scrolling ancestor (app-shell containers) is
+// scrolled into view first; window-level offscreen positions don't need it, captureBeyondViewport reaches them
+export function cropBox(sel, clip, scroll) {
+  let r;
+  if (sel) {
+    const deepQuery = (s, root = document) => {
+      const hit = root.querySelector(s);
+      if (hit) return hit;
+      for (const x of root.querySelectorAll('*')) if (x.shadowRoot) { const h = deepQuery(s, x.shadowRoot); if (h) return h; }
+      return null;
+    };
+    const e = deepQuery(sel);
+    if (!e) return { error: 'not found' };
+    const clipped = () => {
+      const b = e.getBoundingClientRect();
+      for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (!/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) continue;
+        const pb = p.getBoundingClientRect();
+        if (b.top < pb.top || b.bottom > pb.bottom || b.left < pb.left || b.right > pb.right) return true;
+      }
+      return false;
+    };
+    if (scroll && clipped()) e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const b = e.getBoundingClientRect();
+    r = { x: b.x, y: b.y, width: b.width, height: b.height };
+  } else {
+    r = { x: +clip.x || 0, y: +clip.y || 0, width: +clip.width, height: +clip.height };
+  }
+  if (!(r.width > 0 && r.height > 0)) return { error: 'empty box' };
+  const inView = r.x >= 0 && r.y >= 0 && r.x + r.width <= innerWidth && r.y + r.height <= innerHeight;
+  return { ...r, sx: scrollX, sy: scrollY, inView };
+}
+
 // runScript fallback body: indirect eval in the page's main world (subject to the page's own CSP).
 // Top-level await/return are SyntaxErrors for eval: retry as an awaited expression, then as an async
 // function body (there the value comes from `return`, since eval can't report a body's last expression)

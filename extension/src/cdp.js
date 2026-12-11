@@ -147,8 +147,8 @@ export function unpin(tabId) {
   release(s, { keep: false });
 }
 
-// Run a function in the page's main world without the debugger
-export async function inPage(tabId, func, args, ms = CDP_TIMEOUT_MS) {
-  const [r] = await withTimeout(chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func, args }), ms, 'executeScript');
+// Run a function in the page without the debugger: its main world, or world='ISOLATED' (the extension's own)
+export async function inPage(tabId, func, args, ms = CDP_TIMEOUT_MS, world = 'MAIN') {
+  const [r] = await withTimeout(chrome.scripting.executeScript({ target: { tabId }, world, func, args }), ms, 'executeScript');
   return r?.result;
 }
