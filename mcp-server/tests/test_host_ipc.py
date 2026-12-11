@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import random
+import socket
 import statistics
 import struct
 import subprocess
@@ -88,6 +89,9 @@ class FakeExtension:
         # Out-of-order replies prove routing is by id, not arrival order
         if msg.get("action") == "echo":
             time.sleep(random.uniform(0, 0.05))
+        # Answers after its client gave up
+        if msg.get("action") == "slow":
+            time.sleep(1)
         self.send({"id": msg["id"], "result": fake_result(msg.get("action"), msg.get("payload"))})
 
 
@@ -104,12 +108,78 @@ def entry():
     return ipc.resolve_profile(PROFILE)
 
 
+def raw_lines(payload, n):
+    """Send raw bytes to the host socket and read n reply lines."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5)
+        s.connect(entry()["sock"])
+        s.sendall(payload)
+        buf = b""
+        while buf.count(b"\n") < n:
+            chunk = s.recv(1 << 16)
+            assert chunk, f"host closed the socket after {buf!r}"
+            buf += chunk
+    return [json.loads(line) for line in buf.splitlines()[:n]]
+
+
+def host_log():
+    with open(os.path.join(TMP, "tab-manager-host.log")) as f:
+        return f.read()
+
+
+def check_bad_requests(ext):
+    """B2: requests that parse but aren't objects get an error line; the host stays up for the next request."""
+    got = raw_lines(b'[1, 2]\nnull\n5\n"x"\n{oops\n{"id": "ok", "action": "echo", "payload": {"a": 1}}\n', 6)
+    assert got[:4] == [{"id": None, "result": {"error": "bad request: not a JSON object"}}] * 4, got
+    assert got[4] == {"id": None, "result": {"error": "bad request: not JSON"}} and got[5] == {"id": "ok", "result": {"a": 1}}, got
+    ext.send([1, 2])  # a non-object message from the extension is skipped too
+    assert ipc.send_extension_command("echo", {"alive": 1}, profile=PROFILE) == {"alive": 1}
+    print("PASS non-object requests/messages get an error, host keeps serving")
+
+
+def check_late_reply():
+    """B1: a reply that comes after its client timed out is logged and dropped, never handed to anyone else."""
+    assert ipc.send_to_entry(entry(), "slow", {"late": 1}, timeout=0.3) == {"error": ipc.TIMEOUT_ERROR}
+    assert wait_for(lambda: "Dropped reply for unknown id" in host_log()), "late reply not dropped"
+    assert ipc.send_extension_command("echo", {"after": 1}, profile=PROFILE) == {"after": 1}
+    assert not [f for f in os.listdir(TMP) if f.endswith("-result.json")], os.listdir(TMP)
+    print("PASS late reply after a timeout is dropped; the next request gets its own answer")
+
+
+def check_stalled_client(sock):
+    """S7: a client that never reads its 3MB reply doesn't hold up anyone else."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stalled:
+        stalled.connect(sock)
+        stalled.sendall(b'{"id": 1, "action": "big", "payload": {}}\n')
+        time.sleep(0.3)
+        t0 = time.time()
+        assert ipc.send_extension_command("echo", {"n": "next"}, profile=PROFILE) == {"n": "next"}
+        assert time.time() - t0 < 1, time.time() - t0
+    print("PASS a stalled client doesn't block other clients")
+
+
+def check_host_restart(ext, sock):
+    """B3: Chrome starts a new host for the profile before the old one exits; the old one's exit keeps the new socket."""
+    ext2 = FakeExtension()
+    assert wait_for(lambda: (entry() or {}).get("pid") == ext2.proc.pid), entry()
+    ext.proc.stdin.close()
+    assert ext.proc.wait(timeout=5) == 0, ext.proc.returncode
+    assert os.path.exists(sock), "old host removed the new host's socket"
+    assert entry()["pid"] == ext2.proc.pid, entry()
+    assert ipc.send_extension_command("echo", {"n": "new host"}, profile=PROFILE) == {"n": "new host"}
+    print("PASS old host exit leaves the new host's socket and registry entry")
+    return ext2
+
+
 def main():
     ext = FakeExtension()
     assert wait_for(lambda: entry() and entry().get("sock") and os.path.exists(entry()["sock"])), "host never registered a socket"
     sock = entry()["sock"]
     assert oct(os.stat(sock).st_mode & 0o777) == "0o600", oct(os.stat(sock).st_mode & 0o777)
     print("PASS socket registered with 0600:", sock)
+    for f in (ipc.REGISTRY_FILE, os.path.join(TMP, "tab-manager-host.log")):
+        assert os.stat(f).st_mode & 0o777 == 0o600, (f, oct(os.stat(f).st_mode & 0o777))
+    print("PASS registry and log are 0600 (host umask 077)")
 
     r = ipc.send_extension_command("echo", {"hello": "world"}, profile=PROFILE)
     assert r == {"hello": "world"}, r
@@ -192,8 +262,13 @@ def main():
     tools.record._discard(1)
     print(f"PASS all {len(names)} tools dispatch through the registry")
 
-    ext.proc.stdin.close()
-    assert ext.proc.wait(timeout=5) == 0, ext.proc.returncode
+    check_bad_requests(ext)
+    check_late_reply()
+    check_stalled_client(sock)
+    ext2 = check_host_restart(ext, sock)
+
+    ext2.proc.stdin.close()
+    assert ext2.proc.wait(timeout=5) == 0, ext2.proc.returncode
     assert not os.path.exists(sock), "socket left behind"
     assert entry() is None, "registry entry left behind"
     print("PASS EOF exits host, removes socket and registry entry")
