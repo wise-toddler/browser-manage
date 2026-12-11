@@ -26,7 +26,7 @@ def fake_send(action, payload, timeout=10, profile=None):
         "readPage": {"url": "https://x.test/", "title": "X", "scroll": {"y": 0, "height": 900, "viewport": 900}, "nodes": 2,
                      "chars": 40, "truncated": False, "tree": 'button "Go" [ref=1]\nlink "Home" [ref=2] href="/"'},
         "findInPage": {"url": "https://x.test/", "matches": 1, "lines": ['button "Go" [ref=1]']},
-        "getPageText": {"url": "https://x.test/", "title": "X", "source": "main", "chars": 5, "truncated": False, "text": "hello"},
+        "getPageText": {"url": "https://x.test/", "title": "X", "source": "main", "chars": 5, "offset": 0, "returned": 5, "more": 0, "text": "hello"},
         "waitFor": {"ok": True, "matched": "selector #a", "elapsedMs": 12},
         "uploadFiles": {"ok": True, "uploaded": 1, "mode": "debugger"},
     }[action]
@@ -67,13 +67,65 @@ assert run("browser_read_page", {"tab_id": "5"}).startswith("Error: tab_id")
 assert run("browser_find", {"tab_id": 5}).startswith("Error: query")
 print("PASS read_page/find/page_text")
 
-# wait_for: needs a condition; IPC timeout outlives the wait
+# get_page_text: header with the part shown, the text, and where the rest starts; scope and paging go to the extension
+answer = {"url": "https://bank.test/statements", "title": "Statements", "source": "div#results (selector)", "chars": 23412,
+          "offset": 0, "returned": 8000, "more": 15412, "text": "t" * 8000}
+page.send_extension_command = lambda a, p, timeout=10, profile=None: (sent.append((a, p, timeout)), answer)[1]
+out = run("browser_get_page_text", {"tab_id": 5, "selector": "#results"})
+assert out == ("url: https://bank.test/statements\ntitle: Statements\nsource: <div#results> (selector) · chars 0-8000 of 23412\n\n"
+               + "t" * 8000 + "\n\n[15412 more chars: offset=8000]"), out[:200] + out[-80:]
+assert sent[-1][1] == {"tabId": 5, "selector": "#results", "ref": None, "offset": 0, "maxChars": 8000, "timeoutMs": 15000}, sent[-1][1]
+assert sent[-1][2] == 25, sent[-1][2]  # DEFAULT_TIMEOUT_S + timeout_ms
+answer.update(source="main (textContent)", offset=16000, returned=7412, more=0, text="end")
+out = run("browser_get_page_text", {"tab_id": 5, "offset": 16000, "max_chars": 50, "timeout_ms": 999999})
+assert out.splitlines()[2] == "source: <main> (textContent) · chars 16000-23412 of 23412" and out.endswith("\n\nend"), out
+assert sent[-1][1]["maxChars"] == 100 and sent[-1][1]["timeoutMs"] == 60000 and sent[-1][1]["offset"] == 16000, sent[-1][1]
+answer.update(source="article", offset=30000, returned=0, text="")
+out = run("browser_get_page_text", {"tab_id": 5, "offset": 30000})
+assert out.endswith("\n\n[offset 30000 is past the end: 23412 chars]") and "source: <article> · chars 30000-30000" in out, out
+answer.clear()
+answer.update(error="selector not found: #nope (the page has 23412 chars without a selector)")
+assert run("browser_get_page_text", {"tab_id": 5, "selector": "#nope"}).startswith("Error: selector not found: #nope")
+assert run("browser_get_page_text", {"tab_id": 5, "selector": "#a", "ref": 3}).startswith("Error: give selector or ref")
+page.send_extension_command = fake_send
+print("PASS get_page_text: header + part + offset of the rest, textContent source, clamps, past-end note, errors")
+
+# wait_for: needs a condition; IPC timeout outlives each slice
 assert run("browser_wait_for", {"tab_id": 5}).startswith("Error: give at least one")
 out = run("browser_wait_for", {"tab_id": 5, "selector": "#a", "timeout_ms": 90000})
 action, payload, timeout = sent[-1]
-assert payload["timeoutMs"] == 60000 and timeout > 60, (payload, timeout)
+assert payload["timeoutMs"] == 50000 and payload["paint"] is True and timeout > 50, (payload, timeout)
 assert json.loads(out)["ok"]
-print("PASS wait_for")
+run("browser_wait_for", {"tab_id": 5, "text": "x", "paint": False})
+assert sent[-1][1]["paint"] is False and sent[-1][1]["timeoutMs"] == 10000, sent[-1][1]
+
+# A long wait: slices of at most 50s that together cover the whole budget, then one timeout error over the total
+slices = []
+
+
+def slow_page(action, payload, timeout=10, profile=None):
+    """waitFor that never matches: each slice times out like the extension does."""
+    slices.append((payload["timeoutMs"], timeout))
+    return {"error": f"timed out after {payload['timeoutMs']}ms waiting for text \"Done\"", "last": {"text": False}, "elapsedMs": payload["timeoutMs"]}
+
+
+page.send_extension_command = slow_page
+out = asyncio.run(dispatch("browser_wait_for", {"tab_id": 5, "text": "Done", "timeout_ms": 120000}))
+assert [s for s, _ in slices] == [50000, 50000, 20000] and all(t <= 60 for _, t in slices), slices
+assert isinstance(out, Failed) and out[0].text == 'Error: timed out after 120000ms waiting for text "Done"', out[0].text
+assert json.loads(out[1].text) == {"last": {"text": False}, "elapsedMs": 120000}, out[1].text
+slices.clear()
+asyncio.run(dispatch("browser_wait_for", {"tab_id": 5, "text": "Done", "timeout_ms": 10 ** 7}))
+assert sum(s for s, _ in slices) == page.WAIT_TOTAL_MAX_MS == 600000 and len(slices) == 12, slices
+# Matched in the second slice: elapsedMs counts the first one too
+answers = iter([{"error": "timed out after 50000ms waiting for x", "last": {}, "elapsedMs": 50000}, {"ok": True, "matched": "x", "elapsedMs": 700}])
+page.send_extension_command = lambda a, p, timeout=10, profile=None: next(answers)
+assert json.loads(run("browser_wait_for", {"tab_id": 5, "text": "x", "timeout_ms": 200000})) == {"ok": True, "matched": "x", "elapsedMs": 50700}
+# Any other error ends the wait at once
+answers = iter([{"error": "No tab with id: 5"}])
+assert run("browser_wait_for", {"tab_id": 5, "text": "x", "timeout_ms": 200000}) == "Error: No tab with id: 5"
+page.send_extension_command = fake_send
+print("PASS wait_for: paint flag, 50s slices covering up to 600s, one timeout error over the total, elapsed across slices")
 
 # upload: absolute existing files only; base64 for the fallback only under 700KB total
 with tempfile.TemporaryDirectory() as d:

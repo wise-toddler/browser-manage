@@ -4,8 +4,9 @@ import base64
 import json
 import mimetypes
 import os
+import re
 
-from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
+from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S, send_extension_command
 from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, path_policy_error, TAB_ID, REF_PROP
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
@@ -17,6 +18,19 @@ READ_PAGE_MAX_CHARS = 30000
 PAGE_TEXT_MAX_CHARS = 8000
 WAIT_TIMEOUT_MS = 10000
 WAIT_MAX_MS = 60000
+# Page text: max_chars range, and the in-page script's time limit (default and range)
+PAGE_TEXT_CHARS_RANGE = (100, 100000)
+PAGE_TEXT_TIMEOUT_MS = 15000
+TIMEOUT_RANGE_MS = (1000, 60000)
+# wait_for may wait this long in all; Python sends it as fresh waitFor calls of at most WAIT_SLICE_MS (each within WAIT_MAX_MS),
+# so no single IPC wait outgrows the host's request bookkeeping
+WAIT_TOTAL_MAX_MS = 600000
+WAIT_SLICE_MS = 50000
+
+
+def _clamp(value: object, default: int, lo: int, hi: int) -> int:
+    """An int argument within [lo, hi]; default when it is missing."""
+    return min(max(int(value) if isinstance(value, (int, float)) else default, lo), hi)
 
 
 @tool("browser_read_page", "Accessibility-style tree of a tab: one line per element, "
@@ -64,41 +78,92 @@ async def browser_find(args: dict) -> list:
     return [text(f"{len(lines)} matches{more} on {r.get('url')}\n" + "\n".join(lines))]
 
 
-@tool("browser_get_page_text", "Readable text of a tab: the article/main content when there is one, else the whole body. Works on background tabs.", schema({
+@tool("browser_get_page_text", f"Readable text of a tab: the article/main content (else the body), or the element selector/ref names; "
+      f"{PAGE_TEXT_MAX_CHARS} chars at a time, and the last line says the offset for the rest. Works on background tabs.", schema({
     **TAB_ID,
-    "max_chars": {"type": "integer", "default": PAGE_TEXT_MAX_CHARS},
+    "selector": {"type": "string", "description": "Only this element's text (open shadow roots included)"},
+    "ref": {**REF_PROP["ref"], "description": "Only this element's text (ref from browser_read_page / browser_find)"},
+    "offset": {"type": "integer", "default": 0, "description": "First char to return (the previous call's last line says it)"},
+    "max_chars": {"type": "integer", "default": PAGE_TEXT_MAX_CHARS, "description": "%d-%d" % PAGE_TEXT_CHARS_RANGE},
+    "timeout_ms": {"type": "integer", "default": PAGE_TEXT_TIMEOUT_MS, "description": "%d-%d" % TIMEOUT_RANGE_MS},
 }, ["tab_id"]))
 async def browser_get_page_text(args: dict) -> list:
     if (err := tab_id_error(args)):
         return fail(err)
-    r = send_extension_command("getPageText", {"tabId": args["tab_id"], "maxChars": args.get("max_chars", PAGE_TEXT_MAX_CHARS)}, profile=args.get("profile"))
+    if args.get("selector") and args.get("ref") is not None:
+        return fail("Error: give selector or ref, not both")
+    offset = _clamp(args.get("offset"), 0, 0, 1 << 31)
+    max_chars = _clamp(args.get("max_chars"), PAGE_TEXT_MAX_CHARS, *PAGE_TEXT_CHARS_RANGE)
+    timeout_ms = _clamp(args.get("timeout_ms"), PAGE_TEXT_TIMEOUT_MS, *TIMEOUT_RANGE_MS)
+    payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "offset": offset,
+               "maxChars": max_chars, "timeoutMs": timeout_ms}
+    r = send_extension_command("getPageText", payload, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
-    tail = f"\n[truncated at {args.get('max_chars', PAGE_TEXT_MAX_CHARS)} of {r.get('chars')} chars]" if r.get("truncated") else ""
-    return [text(f"url: {r.get('url')}\ntitle: {r.get('title')}\nsource: <{r.get('source')}>\n\n{r.get('text')}{tail}")]
+    return [text(_page_text(r, offset))]
 
 
-@tool("browser_wait_for", "Wait until a tab satisfies a condition instead of sleeping: an element (selector or ref) "
-      "or text appears — or disappears with gone=true — and/or the URL contains a string. "
-      "All given conditions must hold. Polls every 200ms; works on background tabs.", schema({
+def _page_text(r: dict, offset: int) -> str:
+    """The page text answer as header lines, the text, and a last line saying where the rest starts (or that offset is past the end)."""
+    def num(key: str) -> int | None:
+        """An int field of the answer, else None."""
+        v = r.get(key)
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+    body = r["text"] if isinstance(r.get("text"), str) else ""
+    total = num("chars")
+    start = num("offset")
+    start = offset if start is None else start
+    returned = num("returned")
+    returned = len(body) if returned is None else returned
+    # 'div#results (selector)' -> '<div#results> (selector)'; 'main' -> '<main>'
+    name, _, how = str(r.get("source") or "").partition(" (")
+    head = (f"url: {r.get('url')}\ntitle: {r.get('title')}\nsource: <{name.strip('<>')}>{f' ({how}' if how else ''}"
+            f" · chars {start}-{start + returned} of {total if total is not None else '?'}")
+    if total is not None and start > 0 and start >= total and not body:
+        return f"{head}\n\n[offset {start} is past the end: {total} chars]"
+    more = num("more")
+    if more is None:
+        # more=true, or an older extension's truncated=true: what's left after this part
+        more = total - start - returned if (r.get("more") is True or r.get("truncated")) and total is not None else 0
+    tail = f"\n\n[{more} more chars: offset={start + returned}]" if more > 0 else ""
+    return f"{head}\n\n{body}{tail}"
+
+
+@tool("browser_wait_for", "Use instead of sleep. Wait until a tab satisfies a condition: an element (selector or ref) "
+      "or text appears — or disappears with gone=true — and/or the URL contains a string. All given conditions must hold. "
+      f"Polls every 200ms; works on background tabs (hidden ones get frames unless paint=false). Up to {WAIT_TOTAL_MAX_MS // 1000}s; "
+      "waits over 100s need a longer shell/tool timeout.", schema({
     **TAB_ID,
     "selector": {"type": "string"},
     **REF_PROP,
     "text": {"type": "string", "description": "Text that must appear in the page's visible text"},
     "url_contains": {"type": "string"},
     "gone": {"type": "boolean", "default": False, "description": "Wait for the selector/ref/text to disappear instead"},
-    "timeout_ms": {"type": "integer", "default": WAIT_TIMEOUT_MS, "description": f"Max {WAIT_MAX_MS}"},
+    "timeout_ms": {"type": "integer", "default": WAIT_TIMEOUT_MS, "description": f"Max {WAIT_TOTAL_MAX_MS}"},
+    "paint": {"type": "boolean", "default": True, "description": "Give a hidden tab frames while waiting, so lazy content renders"},
 }, ["tab_id"]))
 async def browser_wait_for(args: dict) -> list:
     if (err := tab_id_error(args)):
         return fail(err)
     if not any(args.get(k) is not None for k in ("selector", "ref", "text", "url_contains")):
         return fail("Error: give at least one of selector, ref, text, url_contains")
-    timeout_ms = max(0, min(int(args.get("timeout_ms", WAIT_TIMEOUT_MS)), WAIT_MAX_MS))
+    timeout_ms = _clamp(args.get("timeout_ms"), WAIT_TIMEOUT_MS, 0, WAIT_TOTAL_MAX_MS)
     payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "text": args.get("text"),
-               "urlContains": args.get("url_contains"), "gone": bool(args.get("gone")), "timeoutMs": timeout_ms}
-    # The extension's last probe can start just before its deadline and take CDP_S
-    r = send_extension_command("waitFor", payload, timeout=timeout_ms / 1000 + CDP_S + 2, profile=args.get("profile"))
+               "urlContains": args.get("url_contains"), "gone": bool(args.get("gone")), "paint": args.get("paint", True) is not False}
+    waited = 0
+    while True:
+        slice_ms = min(timeout_ms - waited, WAIT_SLICE_MS)
+        # The extension's last probe can start just before its deadline and take CDP_S
+        r = send_extension_command("waitFor", {**payload, "timeoutMs": slice_ms}, timeout=slice_ms / 1000 + CDP_S + 2, profile=args.get("profile"))
+        timed_out = isinstance(r, dict) and "error" in r and ("last" in r or str(r["error"]).startswith("timed out"))
+        if not timed_out or waited + slice_ms >= timeout_ms:
+            break
+        waited += slice_ms
+    if isinstance(r, dict) and waited:
+        # Times over the whole wait, not the last slice
+        r = {**r, "elapsedMs": waited + (r["elapsedMs"] if isinstance(r.get("elapsedMs"), (int, float)) else 0)}
+        if timed_out:
+            r["error"] = re.sub(r"^timed out after \d+ms", f"timed out after {timeout_ms}ms", str(r["error"]))
     if (err := ext_error(r, dict)):
         return fail(err, r)
     return [text(json.dumps(r))]
