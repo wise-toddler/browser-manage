@@ -1,6 +1,6 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
 import {
-  withDebugger, inPage, getDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
+  withDebugger, inPage, getDialog, clearDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
   isDebuggerUnavailable, isDebuggerMissing, unavailableReason, noDebuggerResult,
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
@@ -273,7 +273,7 @@ async function reloadTab(tabId, p) {
     const r = await withDebugger(tabId, async cmd => {
       const open = getDialog(tabId);
       if (open && open.type !== 'beforeunload') return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
-      if (open) { await cmd('Page.handleJavaScriptDialog', { accept: true }); accepted = true; return {}; }
+      if (open && await answerDialog(tabId, cmd, { accept: true })) { accepted = true; return {}; }
       await cmd('Page.enable');
       await cmd('Page.reload', { ignoreCache: !!p.hard });
       return {};
@@ -329,12 +329,27 @@ async function paintFor(tabId, p) {
   });
 }
 
+// Answer the tab's open dialog: false when Chrome says none is showing (its close event was missed). The stale
+// record is dropped then, or every later call on the tab would keep failing with "showing a dialog"
+async function answerDialog(tabId, cmd, params) {
+  try {
+    await cmd('Page.handleJavaScriptDialog', params);
+    return true;
+  } catch (e) {
+    if (!/no dialog is showing/i.test(e?.message || '')) throw e;
+    clearDialog(tabId);
+    return false;
+  }
+}
+
 // Close the JS dialog open in the tab (accept=false cancels; text answers a prompt)
 async function handleDialog(tabId, p) {
   return withDebugger(tabId, async cmd => {
     const d = getDialog(tabId);
     if (!d) return { error: 'no dialog is open in this tab (or it opened before browser-manage attached to it)' };
-    await cmd('Page.handleJavaScriptDialog', { accept: p.accept !== false, ...(p.text != null ? { promptText: String(p.text) } : {}) });
+    if (!(await answerDialog(tabId, cmd, { accept: p.accept !== false, ...(p.text != null ? { promptText: String(p.text) } : {}) }))) {
+      return { ok: true, dialog: d, alreadyClosed: true, note: 'the dialog had already closed; the tab is usable again' };
+    }
     return { ok: true, dialog: d, accepted: p.accept !== false };
   }, { allowDialog: true });
 }

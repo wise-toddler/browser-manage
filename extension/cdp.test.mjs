@@ -15,6 +15,7 @@ let attachError = null;
 const slowAttach = new Map(); // tabId -> ms before its attach resolves
 const notOurs = new Set(); // tabs where commands fail as if another debugger held them
 const failing = new Set(); // CDP methods that fail
+const failMessage = new Map(); // method -> the error text it fails with (default "<method> failed")
 const sent = []; // [tabId, method, params]
 const evalHooks = new Map(); // tabId -> params => the page's answer to a Runtime.evaluate (a promise), or undefined for the default
 const listener = () => ({ addListener() {} });
@@ -30,7 +31,7 @@ globalThis.chrome = {
       sent.push([tabId, method, params]);
       if (method === 'Hang') return new Promise(() => {});
       if (notOurs.has(tabId)) return Promise.reject(new Error(`Debugger is not attached to the tab with id: ${tabId}.`));
-      if (failing.has(method)) return Promise.reject(new Error(`${method} failed`));
+      if (failing.has(method)) return Promise.reject(new Error(failMessage.get(method) || `${method} failed`));
       const hooked = method === 'Runtime.evaluate' && evalHooks.get(tabId)?.(params);
       if (hooked) return hooked;
       if (method === 'Runtime.evaluate') return Promise.resolve({ result: { value: params?.expression?.includes('__bmVisible.off') ? 'off' : 'on' } });
@@ -154,6 +155,16 @@ assert.deepStrictEqual([painted.ok, painted.method], [true, 'visible-mode'], JSO
 assert.ok(!methods(36).includes('Page.stopScreencast'), 'visible mode screencast not stopped');
 assert.ok(isVisibleMode(36));
 await setVisible(36, { ms: 0 });
+
+// A dialog whose close event was missed: answering it hears "No dialog is showing" and forgets it, so the tab is
+// usable again instead of failing every call with "showing a dialog" until the session detaches
+emit(23, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'leave?' });
+await assert.rejects(withDebugger(23, cmd => cmd('A')), /confirm dialog/);
+failing.add('Page.handleJavaScriptDialog'); failMessage.set('Page.handleJavaScriptDialog', 'No dialog is showing');
+const answered = await doAction(23, { action: 'dialog', accept: true }, { source: 'native' });
+failing.delete('Page.handleJavaScriptDialog');
+assert.deepStrictEqual([answered.ok, answered.alreadyClosed, answered.dialog?.type], [true, true, 'confirm'], JSON.stringify(answered));
+assert.deepStrictEqual(await withDebugger(23, cmd => cmd('B')), { method: 'B' });
 
 // Owned pins: an unpin only ends its own owner's pin. Viewport and capture on one tab: resetting the viewport keeps
 // the capture's session; an owner that holds no pin (or whose pin went with an earlier, detached session) unpinning

@@ -47,6 +47,8 @@ const sessions = new Map(); // tabId -> session
 // every command would just time out; with the Page domain on from attach, its opening is reported and known
 const dialogs = new Map(); // tabId -> { type, message, url }
 export const getDialog = tabId => dialogs.get(tabId) || null;
+// Forget a tab's dialog that Chrome says is no longer showing (its close event was missed, e.g. a navigation tore it down)
+export const clearDialog = tabId => { dialogs.delete(tabId); };
 const dialogError = d => `the page is showing a ${d.type} dialog ("${(d.message || '').slice(0, 120)}"), which blocks it; close it with browser_action action=dialog accept=true|false`;
 
 onDebuggerEvent(({ tabId }, method, params) => {
