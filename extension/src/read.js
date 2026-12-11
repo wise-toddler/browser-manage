@@ -3,6 +3,7 @@
 // tabs, on tabs where another extension's frame blocks the debugger, and never flashes the infobar.
 import { withDebugger, inPage, isDebuggerUnavailable, unavailableReason } from './cdp.js';
 import { snapshotPage, pageText, waitProbe, uploadTarget, describeUploadTarget, setInputFiles } from './page.js';
+import { needsFrames, pumpOnce } from './observe.js';
 import { sleep, clampNumber, isTimeout, CDP_TIMEOUT_MS } from './util.js';
 
 const WAIT_POLL_MS = 200;
@@ -61,7 +62,9 @@ export async function getPageText(tabId, p = {}) {
 }
 
 // Polls from here rather than in-page: hidden tabs throttle page timers (down to once a minute),
-// and a navigation mid-wait would kill an in-page loop
+// and a navigation mid-wait would kill an in-page loop. A hidden tab gets one pumped frame per poll (p.paint, default
+// on; painted says whether any was made): content that renders on the next frame or when seen (lazy lists) never
+// appears in a tab without frames
 export async function waitFor(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const selector = targetSelector(p);
@@ -72,7 +75,8 @@ export async function waitFor(tabId, p = {}) {
   const timeout = clampNumber(p.timeoutMs, 0, WAIT_MAX_MS, 10000);
   const want = [selector && `selector ${selector}`, text && `text "${text}"`, urlContains && `url containing "${urlContains}"`].filter(Boolean).join(' and ');
   const t0 = Date.now();
-  let last = {};
+  const pump = p.paint !== false && await needsFrames(tabId).catch(() => false);
+  let last = {}, painted = false, pumpFailures = 0;
   for (;;) {
     try {
       const url = (await chrome.tabs.get(tabId)).url || '';
@@ -81,12 +85,16 @@ export async function waitFor(tabId, p = {}) {
       last = { ...(probe || {}), ...(urlContains ? { url: url.includes(urlContains) } : {}) };
       // url is never inverted by `gone`: it's a "navigated there" condition
       const ok = (!selector || last.selector === !gone) && (!text || last.text === !gone) && (!urlContains || last.url);
-      if (ok) return { ok: true, matched: `${gone ? 'gone: ' : ''}${want}`, elapsedMs: Date.now() - t0, url };
+      if (ok) return { ok: true, matched: `${gone ? 'gone: ' : ''}${want}`, elapsedMs: Date.now() - t0, url, painted };
     } catch (e) {
       if (/No tab with id/.test(e.message)) return { error: e.message };
       // page mid-navigation (frame gone / not yet scriptable): keep polling
     }
-    if (Date.now() - t0 >= timeout) return { error: `timed out after ${timeout}ms waiting for ${gone ? 'gone: ' : ''}${want}`, last, elapsedMs: Date.now() - t0 };
+    if (Date.now() - t0 >= timeout) return { error: `timed out after ${timeout}ms waiting for ${gone ? 'gone: ' : ''}${want}`, last, elapsedMs: Date.now() - t0, painted };
+    // Three pumps in a row that failed (the debugger is refused here): stop asking
+    if (pump && pumpFailures < 3) {
+      if (await pumpOnce(tabId)) { painted = true; pumpFailures = 0; } else pumpFailures++;
+    }
     await sleep(WAIT_POLL_MS);
   }
 }

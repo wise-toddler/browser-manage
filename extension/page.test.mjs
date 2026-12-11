@@ -443,6 +443,19 @@ try {
   assert.match(r.error, /^click done, but it opened a alert dialog \("Are you sure\?"\) that blocks the page/, JSON.stringify(r));
   assert.deepStrictEqual(r.changed.js_dialog, { type: 'alert', message: 'Are you sure?' });
   assert((await doAction(TAB, { action: 'dialog', accept: true }, native)).ok);
+  // wait_for on a hidden tab pumps a frame per poll; on the visible one it doesn't
+  r = await waitFor(TAB, { text: 'Not there', timeoutMs: 500 });
+  assert.deepStrictEqual([/timed out/.test(r.error), r.painted], [true, false], JSON.stringify(r));
+  globalThis.chrome.tabs.get = async id => ({ ...(await getTab(id)), active: false });
+  try {
+    r = await waitFor(TAB, { text: 'Not there', timeoutMs: 500 });
+    assert.deepStrictEqual([/timed out/.test(r.error), r.painted], [true, true], JSON.stringify(r));
+    r = await waitFor(TAB, { text: 'Not there', timeoutMs: 500, paint: false });
+    assert.strictEqual(r.painted, false);
+  } finally {
+    globalThis.chrome.tabs.get = getTab;
+  }
+
   // upload: the same report and expect_*; the old keys stay
   const { uploadReported } = await import('./src/actions.js');
   r = await uploadReported(TAB, { selector: '#up', paths: [f1], expectText: 'Uploaded 1' });
@@ -450,7 +463,7 @@ try {
   assert.match(r.changed.target, /^value 0→\d+ chars$/);
   assert(!('action' in r) && !('tab_id' in r), JSON.stringify(r));
 
-  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr, navigation waits + report, action reports + expect + js dialog, upload report)');
+  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr, navigation waits + report, action reports + expect + js dialog, wait_for paint, upload report)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;

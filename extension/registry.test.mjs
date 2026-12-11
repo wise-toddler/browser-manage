@@ -46,14 +46,14 @@ globalThis.chrome = {
     },
     get: async id => {
       if (id === 404 || (id === 405 && closed405)) throw new Error(`No tab with id: ${id}.`);
-      return { id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
+      return { id, windowId: 1, active: id === 9, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
       // 8: a page that never finishes loading
       status: id === 7 && !reloaded.has(7) ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded: false };
     },
     reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
   },
   windows: {
-    get: async id => ({ id }),
+    get: async id => ({ id, focused: true }),
     getAll: async () => [{ id: 2, type: 'normal' }, { id: 1, focused: true, type: 'normal' }],
     update: async (id, props) => { calls.push(['windows.update', id, props]); },
   },
@@ -181,6 +181,15 @@ assert.strictEqual(created.size, 1, 'the action stopped listening (only tracking
 // An action that closed its own tab still worked: ok with tabClosed, and the report says so (not "No tab with id")
 u = await dispatch('action', { tabId: 405, action: 'navigate', url: 'https://example.com/bye', timeoutMs: 1000 }, native);
 assert.deepStrictEqual([u.ok, u.tabClosed, u.url, u.changed?.unknown, u.gone], [true, true, null, 'the tab closed during the action', undefined], JSON.stringify(u));
+
+// wait_for pumps a frame per poll into a hidden tab (paint, default on); never into the active tab of the focused
+// window, nor with paint=false. Here the debugger refuses, so nothing gets painted, and pumping stops after 3 failures
+for (const [tabId, extra, attaches] of [[5, {}, n => n >= 1 && n <= 3], [5, { paint: false }, n => n === 0], [9, {}, n => n === 0]]) {
+  attaching.tabs.length = 0;
+  u = await dispatch('waitFor', { tabId, urlContains: 'never', timeoutMs: 1000, ...extra });
+  assert.ok(/timed out after 1000ms/.test(u.error) && u.painted === false, JSON.stringify(u));
+  assert.ok(attaches(attaching.tabs.length), `tab ${tabId} ${JSON.stringify(extra)}: ${attaching.tabs.length} attaches`);
+}
 
 // A tab that no longer exists: Chrome's bare "No tab with id" becomes what happened and how to find the tab again,
 // whether the handler threw it or caught it and answered { error }
