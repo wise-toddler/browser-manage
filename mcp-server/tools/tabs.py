@@ -25,10 +25,10 @@ def _close_timeout(n: int) -> float:
     return min(DEFAULT_TIMEOUT_S + 0.5 * n, 120)
 
 
-@tool("browser_create_group", "Create a tab group with specified tabs via extension.", schema({
-    "name": {"type": "string", "description": "Name for the tab group"},
-    "color": {"type": "string", "description": "Color: grey, blue, red, yellow, green, pink, purple, cyan, orange", "default": GROUP_COLOR},
-    "tab_ids": {**TAB_IDS, "description": "Chrome tab IDs to group"},
+@tool("browser_create_group", "Group tabs under a title (joins an existing group with that title).", schema({
+    "name": {"type": "string"},
+    "color": {"type": "string", "description": "e.g. blue, red, green", "default": GROUP_COLOR},
+    "tab_ids": TAB_IDS,
 }, ["name", "tab_ids"]))
 async def create_group(args: dict) -> list:
     profile, group_name, tab_ids = args.get("profile"), args.get("name"), args.get("tab_ids", [])
@@ -50,12 +50,12 @@ async def create_group(args: dict) -> list:
     return [text(f"Created group '{group_name}' with {len(tab_ids)} tabs")]
 
 
-@tool("browser_get_tabs_ext", "List tabs with their ids (tab_id; id is an alias until v3.3) and handle names. "
-      "Filters: group title, url_contains, title_contains; fields= picks keys.", schema({
-    "group": {"type": "string", "description": "Only tabs in groups with this exact title"},
-    "url_contains": {"type": "string", "description": "Only tabs whose URL contains this substring"},
-    "title_contains": {"type": "string", "description": "Only tabs whose title contains this (any case)"},
-    "fields": {"type": ["string", "array"], "items": {"type": "string"}, "description": f"Keys per tab, e.g. tab_id,url,title; of {','.join(TAB_FIELDS)}"},
+@tool("browser_get_tabs_ext", "List tabs (tab_id, title, url, group, handle...; id = tab_id until v3.3). "
+      "Filters: group (exact title), url_contains, title_contains.", schema({
+    "group": {"type": "string"},
+    "url_contains": {"type": "string"},
+    "title_contains": {"type": "string"},
+    "fields": {"type": ["string", "array"], "items": {"type": "string"}, "description": "Keys to keep, e.g. tab_id,url,title"},
 }))
 async def get_tabs_ext(args: dict) -> list:
     fields = args.get("fields")
@@ -79,9 +79,9 @@ async def get_tabs_ext(args: dict) -> list:
     return as_json(rows)
 
 
-@tool("browser_close_group", "Close every tab in the tab group(s) titled `name` "
-      "(e.g. clean up the tabs an agent opened with browser_open_tabs group=...). Refuses a name that matches no group.", schema({
-    "name": {"type": "string", "description": "Exact group title"},
+@tool("browser_close_group", "Close every tab in the group(s) titled name (e.g. tabs opened with open_tabs group=...); "
+      "refuses a name no group has.", schema({
+    "name": {"type": "string"},
 }, ["name"]))
 async def close_group(args: dict) -> list:
     profile, name = args.get("profile"), args.get("name")
@@ -101,7 +101,7 @@ async def close_group(args: dict) -> list:
     return [text(f"Closed {len(ids)} tabs in group {name!r}")]
 
 
-@tool("browser_close_duplicates", "Find and close all duplicate tabs (same URL). Keeps one per URL.", schema())
+@tool("browser_close_duplicates", "Find and close all duplicate tabs (same URL). Keeps one per URL.", schema(), hidden=True)
 async def close_duplicates(args: dict) -> list:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
@@ -116,7 +116,7 @@ async def close_duplicates(args: dict) -> list:
     return [text(f"Closed {len(to_close)} duplicate tabs")]
 
 
-@tool("browser_get_memory", "Get memory usage per tab with memory hog detection. Returns tabs sorted by memory.", schema())
+@tool("browser_get_memory", "Get memory usage per tab with memory hog detection. Returns tabs sorted by memory.", schema(), hidden=True)
 async def get_memory(args: dict) -> list:
     result = send_extension_command("getTabsWithMemory", {}, profile=args.get("profile"))
     # A partial answer (some tabs measured, then an error) is still worth returning
@@ -125,20 +125,20 @@ async def get_memory(args: dict) -> list:
     return as_json(result)
 
 
-@tool("browser_get_tab_activity", "Get tab activity data: open duration, last visited, idle time for each tab.", schema())
+@tool("browser_get_tab_activity", "Get tab activity data: open duration, last visited, idle time for each tab.", schema(), hidden=True)
 async def get_tab_activity(args: dict) -> list:
     return ext_result(send_extension_command("getTabActivity", {}, profile=args.get("profile")))
 
 
 @tool("browser_get_stale_tabs", "Find tabs not visited in X hours. Default threshold is 2 hours.", schema({
     "threshold_hours": {"type": "number", "description": "Hours of inactivity to consider stale", "default": STALE_HOURS},
-}))
+}), hidden=True)
 async def get_stale_tabs(args: dict) -> list:
     return ext_result(send_extension_command("getStaleTabs", {"thresholdHours": args.get("threshold_hours", STALE_HOURS)}, profile=args.get("profile")))
 
 
 @tool("browser_close_by_ids", "Close tabs by id or handle name. Ids already gone are reported, not an error.", schema({
-    "tab_ids": {**TAB_IDS, "description": "Tab ids to close (a list, one id, or \"1,2,3\")"},
+    "tab_ids": TAB_IDS,
 }, ["tab_ids"]))
 async def close_by_ids(args: dict) -> list:
     tab_ids = args.get("tab_ids", [])
@@ -155,18 +155,15 @@ async def close_by_ids(args: dict) -> list:
     return [text(f"Closed {closed} tabs" + (f"; {len(gone)} {'was' if len(gone) == 1 else 'were'} already closed: {gone}" if gone else ""))]
 
 
-@tool("browser_open_tabs", "Open URLs as new background tabs (any URL the browser accepts, incl. edge://, "
-      "chrome:// and extension pages; the browser lets no extension read or click its own pages). "
-      "Optionally add them to a named group (reuses an existing group with that name). Waits for them to load "
-      "(wait_until=none returns at once). Returns the new tabs as JSON [{tab_id, url, group_id, ready, title}] after the summary line; "
-      "refused URLs follow as {failed: [...]}.", schema({
-    "urls": {"type": "array", "description": "URLs to open", "items": {"type": "string"}},
-    "group": {"type": "string", "description": "Optional group name to put the new tabs in"},
-    "color": {"type": "string", "description": "Group color if a new group is created", "default": GROUP_COLOR},
-    "wait_until": {"type": "string", "enum": ["load", "none"], "default": "load", "description": "load: wait for all tabs to load (in parallel)"},
-    "timeout_ms": {"type": "integer", "default": OPEN_TIMEOUT_MS, "description": f"Total load wait, max {OPEN_TIMEOUT_MAX_MS}"},
-    "active": {"type": "boolean", "description": "Focus the first opened tab (also needs allow_focus)", "default": False},
-    "allow_focus": {"type": "boolean", "description": "Permit stealing the user's window focus; refused by the extension otherwise", "default": False},
+@tool("browser_open_tabs", "Open URLs as background tabs (optionally in a group, reused by title) and wait for them to "
+      "load (wait_until=none: don't). Returns a summary, JSON [{tab_id, url, group_id, ready, title}], then {failed} for refused URLs.", schema({
+    "urls": {"type": "array", "items": {"type": "string"}},
+    "group": {"type": "string"},
+    "color": {"type": "string", "description": "For a new group", "default": GROUP_COLOR},
+    "wait_until": {"type": "string", "enum": ["load", "none"], "default": "load"},
+    "timeout_ms": {"type": "integer", "default": OPEN_TIMEOUT_MS, "description": "Total load wait"},
+    "active": {"type": "boolean", "description": "Focus the first tab (needs allow_focus)", "default": False},
+    "allow_focus": {"type": "boolean", "default": False},
 }, ["urls"]))
 async def open_tabs(args: dict) -> list:
     profile, urls = args.get("profile"), args.get("urls", [])
@@ -198,20 +195,20 @@ async def open_tabs(args: dict) -> list:
     return [text(msg), text(json.dumps(tabs))] + ([text(json.dumps({"failed": failed}))] if failed else [])
 
 
-@tool("browser_tab", "Named tab handle: returns the tab a name points to (the tab bound to it, else an open tab matching url/match, "
-      "also after a browser restart renumbered the tabs), else opens url in the background. Then pass the name as tab_id to any "
-      "tool (--tab_id=stmt). list=true lists the handles, forget=true deletes one (the tab stays open). Never takes focus.", schema({
-    "name": {"type": "string", "description": "A letter, then letters, digits, _ . - (at most 40; case-folded). Required unless list"},
-    "url": {"type": "string", "description": "Opened when no tab matches; also the default match"},
-    "match": {"type": "string", "description": "URL substring (any case, * is a glob); default: url's host+path"},
-    "group": {"type": "string", "description": "A new tab joins this group (by title); matching prefers tabs in it"},
-    "color": {"type": "string", "default": GROUP_COLOR, "description": "Color of a new group"},
-    "tab_id": {"type": "integer", "description": "Name this tab instead of searching"},
-    "open": {"type": "boolean", "default": True, "description": "false: fail rather than open a tab"},
-    "wait_until": {"type": "string", "enum": ["load", "none"], "default": "load", "description": "For a newly opened tab: load, settle and paint"},
-    "timeout_ms": {"type": "integer", "default": HANDLE_TIMEOUT_MS, "description": f"Max {HANDLE_TIMEOUT_MAX_MS}"},
-    "forget": {"type": "boolean", "default": False, "description": "Delete the handle"},
-    "list": {"type": "boolean", "default": False, "description": "List this profile's handles"},
+@tool("browser_tab", "Named tab handle (find or open): the tab bound to name, else an open tab matching url/match "
+      "(also after a restart renumbered tabs), else url opened in the background. Then use the name as tab_id anywhere. "
+      "list=true lists handles, forget=true deletes one. Never takes focus.", schema({
+    "name": {"type": "string", "description": "Letter, then a-z 0-9 _ . - (max 40)"},
+    "url": {"type": "string", "description": "Opened if nothing matches"},
+    "match": {"type": "string", "description": "URL part (* glob); default: url's host+path"},
+    "group": {"type": "string", "description": "A new tab joins it; preferred when matching"},
+    "color": {"type": "string", "default": GROUP_COLOR},
+    "tab_id": {"type": "integer", "description": "Name this tab"},
+    "open": {"type": "boolean", "default": True},
+    "wait_until": {"type": "string", "enum": ["load", "none"], "default": "load"},
+    "timeout_ms": {"type": "integer", "default": HANDLE_TIMEOUT_MS},
+    "forget": {"type": "boolean", "default": False},
+    "list": {"type": "boolean", "default": False},
 }))
 async def browser_tab(args: dict) -> list:
     given = args.get("name")

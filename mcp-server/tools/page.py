@@ -33,14 +33,12 @@ def _clamp(value: object, default: int, lo: int, hi: int) -> int:
     return min(max(int(value) if isinstance(value, (int, float)) else default, lo), hi)
 
 
-@tool("browser_read_page", "Accessibility-style tree of a tab: one line per element, "
-      "`role \"name\" [ref=N]` plus value/checked/href. Use refs with browser_action(ref=...), "
-      "browser_upload and browser_wait_for. filter=interactive (default) lists only things you can act on; "
-      "all adds headings, landmarks and text. Works on background tabs; no focus change.", schema({
+@tool("browser_read_page", "Accessibility tree of a tab: `role \"name\" [ref=N]` per element, refs for "
+      "browser_action/upload/wait_for. filter=all adds headings, landmarks and text.", schema({
     **TAB_ID,
     "filter": {"type": "string", "enum": ["interactive", "all"], "default": "interactive"},
-    "max_chars": {"type": "integer", "default": READ_PAGE_MAX_CHARS, "description": "Truncate the tree at a line boundary past this size"},
-    "ref": {**REF_PROP["ref"], "description": "Only read this element's subtree"},
+    "max_chars": {"type": "integer", "default": READ_PAGE_MAX_CHARS},
+    "ref": {**REF_PROP["ref"], "description": "Only this subtree"},
 }, ["tab_id"]))
 async def browser_read_page(args: dict) -> list:
     if (err := tab_id_error(args)):
@@ -57,8 +55,8 @@ async def browser_read_page(args: dict) -> list:
     return [text(f"{head}\n{body}{tail}")]
 
 
-@tool("browser_find", "Find elements by words (\"login button\", \"search box\", \"email\"): matches role, name, "
-      "value and placeholder, returns up to 20 lines with refs. No LLM involved; works on background tabs.", schema({
+@tool("browser_find", "Find elements by words (\"login button\", \"email\") in role, name, value and placeholder: "
+      "up to 20 lines with refs.", schema({
     **TAB_ID,
     "query": {"type": "string"},
 }, ["tab_id", "query"]))
@@ -78,14 +76,14 @@ async def browser_find(args: dict) -> list:
     return [text(f"{len(lines)} matches{more} on {r.get('url')}\n" + "\n".join(lines))]
 
 
-@tool("browser_get_page_text", f"Readable text of a tab: the article/main content (else the body), or the element selector/ref names; "
-      f"{PAGE_TEXT_MAX_CHARS} chars at a time, and the last line says the offset for the rest. Works on background tabs.", schema({
+@tool("browser_get_page_text", f"Readable text of a tab (article/main, else body), or of the element selector/ref names; "
+      f"{PAGE_TEXT_MAX_CHARS} chars at a time: the last line gives the offset of the rest.", schema({
     **TAB_ID,
-    "selector": {"type": "string", "description": "Only this element's text (open shadow roots included)"},
-    "ref": {**REF_PROP["ref"], "description": "Only this element's text (ref from browser_read_page / browser_find)"},
-    "offset": {"type": "integer", "default": 0, "description": "First char to return (the previous call's last line says it)"},
+    "selector": {"type": "string"},
+    **REF_PROP,
+    "offset": {"type": "integer", "default": 0},
     "max_chars": {"type": "integer", "default": PAGE_TEXT_MAX_CHARS, "description": "%d-%d" % PAGE_TEXT_CHARS_RANGE},
-    "timeout_ms": {"type": "integer", "default": PAGE_TEXT_TIMEOUT_MS, "description": "%d-%d" % TIMEOUT_RANGE_MS},
+    "timeout_ms": {"type": "integer", "default": PAGE_TEXT_TIMEOUT_MS},
 }, ["tab_id"]))
 async def browser_get_page_text(args: dict) -> list:
     if (err := tab_id_error(args)):
@@ -129,18 +127,17 @@ def _page_text(r: dict, offset: int) -> str:
     return f"{head}\n\n{body}{tail}"
 
 
-@tool("browser_wait_for", "Use instead of sleep. Wait until a tab satisfies a condition: an element (selector or ref) "
-      "or text appears — or disappears with gone=true — and/or the URL contains a string. All given conditions must hold. "
-      f"Polls every 200ms; works on background tabs (hidden ones get frames unless paint=false). Up to {WAIT_TOTAL_MAX_MS // 1000}s; "
-      "waits over 100s need a longer shell/tool timeout.", schema({
+@tool("browser_wait_for", "Use instead of sleep. Wait until an element (selector, ref) or text appears (gone=true: "
+      f"disappears) and/or the URL contains url_contains. Up to {WAIT_TOTAL_MAX_MS // 1000}s (over 100s needs a longer shell "
+      "timeout). Hidden tabs get frames unless paint=false.", schema({
     **TAB_ID,
     "selector": {"type": "string"},
     **REF_PROP,
-    "text": {"type": "string", "description": "Text that must appear in the page's visible text"},
+    "text": {"type": "string"},
     "url_contains": {"type": "string"},
-    "gone": {"type": "boolean", "default": False, "description": "Wait for the selector/ref/text to disappear instead"},
-    "timeout_ms": {"type": "integer", "default": WAIT_TIMEOUT_MS, "description": f"Max {WAIT_TOTAL_MAX_MS}"},
-    "paint": {"type": "boolean", "default": True, "description": "Give a hidden tab frames while waiting, so lazy content renders"},
+    "gone": {"type": "boolean", "default": False},
+    "timeout_ms": {"type": "integer", "default": WAIT_TIMEOUT_MS},
+    "paint": {"type": "boolean", "default": True},
 }, ["tab_id"]))
 async def browser_wait_for(args: dict) -> list:
     if (err := tab_id_error(args)):
@@ -192,12 +189,10 @@ def _upload_files(paths: list) -> tuple[list[str], list[dict] | None]:
     return resolved, files
 
 
-@tool("browser_upload", "Put local files into a page's <input type=file> (like the user picking them; "
-      "fires input/change). Target it by ref from browser_read_page/browser_find, or a CSS selector. "
-      "Don't click file inputs: that opens a native picker you can't see. expect_* waits for the page's reaction; "
-      "`changed` reports it.", schema({
+@tool("browser_upload", "Put local files into an <input type=file> (ref or selector), like the user picking them; "
+      "never click file inputs. expect_* waits for the reaction; `changed` reports it.", schema({
     **TAB_ID,
-    "paths": {"type": "array", "items": {"type": "string"}, "description": "Local file paths (~ allowed; not hidden files or folders, nothing under ~/Library)"},
+    "paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute (~ ok); not hidden or under ~/Library"},
     **REF_PROP,
     "selector": {"type": "string"},
     **OBSERVE_PROPS,

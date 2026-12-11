@@ -13,6 +13,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.dirname(HERE)
 
 
+LISTED = {"browser_get_tabs_ext", "browser_open_tabs", "browser_close_by_ids", "browser_create_group", "browser_close_group", "browser_tab",
+          "browser_search_all_tabs", "browser_list_profiles", "browser_tab_report", "browser_reload_extension",
+          "browser_action", "browser_run_script", "browser_get_page_text", "browser_read_page", "browser_find", "browser_wait_for",
+          "browser_screenshot", "browser_upload", "browser_download", "browser_set_viewport", "browser_sheets_write",
+          "browser_debug", "browser_read_console", "browser_read_network"}
+HIDDEN = ["browser_smart_cleanup", "browser_get_stale_tabs", "browser_get_tab_activity", "browser_get_memory", "browser_get_predictions",
+          "browser_get_decision_log", "browser_get_domain_stats", "browser_record_cleanup", "browser_close_duplicates", "browser_script_info",
+          "browser_batch", "browser_record"]
+
+
 class Rpc:
     """Line-delimited JSON-RPC to a server.py subprocess."""
 
@@ -78,9 +88,17 @@ def main():
     print("PASS initialize negotiates 2025-11-25 (mcp-call's version)")
 
     tools = rpc.send("tools/list")["result"]["tools"]
-    assert len(tools) == 34, len(tools)
+    assert {t["name"] for t in tools} == LISTED and len(tools) == 24, sorted({t["name"] for t in tools} ^ LISTED)
     assert all("inputSchema" in t for t in tools), "wire format must stay camelCase"
-    print("PASS tools/list: 34 tools, camelCase inputSchema on the wire")
+    size = len(json.dumps(tools, separators=(",", ":")))
+    action = next(t for t in tools if t["name"] == "browser_action")
+    assert size <= 18000 and len(action["description"]) <= 1500, (size, len(action["description"]))
+    print(f"PASS tools/list: the 24 listed tools, camelCase inputSchema on the wire, {size} chars in all (<= 18k), browser_action's description {len(action['description'])} (<= 1.5k)")
+    # Hidden tools: not listed, still callable (a call reaches the handler; it isn't an unknown tool)
+    for name in HIDDEN:
+        r = rpc.call(name, {"profile": "gone", **({"tab_id": 1, "action": "status"} if name == "browser_record" else {})})
+        assert "unknown tool" not in r["content"][0]["text"] and "unknown argument" not in r["content"][0]["text"], (name, r)
+    print(f"PASS the {len(HIDDEN)} hidden tools are still callable")
 
     r = rpc.call("browser_list_profiles", {})
     assert not r.get("isError") and r["content"][0]["type"] == "text", r

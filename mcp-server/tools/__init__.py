@@ -20,16 +20,16 @@ from ipc import BASE_DIR, private_dir, send_extension_command
 PROFILE_PROP = {
     "profile": {
         "type": "string",
-        "description": "Target browser profile, e.g. 'edge-54f24d93' (browser_list_profiles lists them). Required: there is no default",
+        "description": "Required: popup name or key",
     }
 }
 # List-of-tab-IDs schema shared by tab tools (ids or handle names)
 TAB_IDS = {"type": "array", "items": {"type": ["integer", "string"]}}
 # Schema entries shared by in-tab tools: spread with **TAB_ID / **REF_PROP. A name is resolved in dispatch(), so handlers see an int
-TAB_ID = {"tab_id": {"type": ["integer", "string"], "description": "Tab id, or a handle name from browser_tab"}}
+TAB_ID = {"tab_id": {"type": ["integer", "string"], "description": "Tab id or handle name"}}
 # Tab handle names: a letter first, so a shell CLI can't turn one into a number
 HANDLE_RE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
-REF_PROP = {"ref": {"type": ["string", "integer"], "description": "Element ref from browser_read_page / browser_find (e.g. 12 or 'ref_12')"}}
+REF_PROP = {"ref": {"type": ["string", "integer"]}}
 
 # A tool handler: args -> content list (a Failed list when the call failed)
 Handler = Callable[[dict], Awaitable[list]]
@@ -37,13 +37,13 @@ Handler = Callable[[dict], Awaitable[list]]
 OBSERVE_TIMEOUT_MS = 15000
 OBSERVE_TIMEOUT_RANGE_MS = (1000, 60000)
 OBSERVE_PROPS = {
-    "expect_text": {"type": "string", "description": "Then wait until this text is in the page"},
-    "expect_selector": {"type": "string", "description": "Then wait until this matches (open shadow roots included)"},
-    "expect_url": {"type": "string", "description": "Then wait until the URL contains this"},
-    "expect_gone": {"type": "boolean", "default": False, "description": "expect_text/expect_selector must disappear instead"},
-    "timeout_ms": {"type": "integer", "default": OBSERVE_TIMEOUT_MS, "description": "Budget for load + expect, %d-%d" % OBSERVE_TIMEOUT_RANGE_MS},
-    "paint": {"type": "boolean", "default": True, "description": "Give a hidden tab frames while waiting, so lazy content renders"},
-    "report": {"type": "boolean", "default": True, "description": "Include `changed`: what the action changed in the page"},
+    "expect_text": {"type": "string"},
+    "expect_selector": {"type": "string"},
+    "expect_url": {"type": "string"},
+    "expect_gone": {"type": "boolean"},
+    "timeout_ms": {"type": "integer", "default": OBSERVE_TIMEOUT_MS, "description": "Load+expect budget"},
+    "paint": {"type": "boolean", "default": True, "description": "Paint hidden tab"},
+    "report": {"type": "boolean", "default": True},
 }
 # Argument names agents guess, and the real ones (prepare's did-you-mean, before difflib)
 ARG_SYNONYMS = {"script": "code", "ids": "tab_ids", "timeout": "timeout_ms"}
@@ -87,7 +87,9 @@ def listed() -> list[str]:
 
 def schema(properties: dict | None = None, required: list | None = None, profile: bool = True) -> dict:
     """JSON schema for a tool's input; extension-backed tools also take `profile`. Other arguments are refused."""
-    s = {"type": "object", "properties": {**(properties or {}), **(PROFILE_PROP if profile else {})}, "additionalProperties": False}
+    # Flags are off unless given: `"default": false` on every boolean only made tools/list longer
+    props = {k: {a: b for a, b in v.items() if not (a == "default" and b is False)} for k, v in {**(properties or {}), **(PROFILE_PROP if profile else {})}.items()}
+    s = {"type": "object", "properties": props, "additionalProperties": False}
     if required:
         s["required"] = required
     return s

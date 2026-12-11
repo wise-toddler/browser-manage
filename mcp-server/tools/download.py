@@ -90,17 +90,16 @@ def _http_error(r: dict, url: str | None) -> list:
     return fail(msg, {k: v for k, v in r.items() if k in ("status", "mime", "url", "mode")})
 
 
-@tool("browser_download", "Download a file with a tab's session (its cookies, origin and Referer) and write it to out_path: "
-      "give url (absolute, relative to the page, blob: or data:) or the element (selector, ref or text) whose href/src holds it. "
-      "out_path is a file path or an existing folder (the name then comes from the server, else the URL). "
-      "Not for downloads a navigation or a POST form starts (click, then browser_read_network request_id=… out_path=…).", schema({
+@tool("browser_download", "Download with a tab's session (cookies, origin) to out_path: a file, or an existing folder "
+      "(named by the server, else the URL). Give url (absolute, page-relative, blob:, data:) or the element (selector, ref, text). "
+      "Not for POST forms or downloads a navigation starts.", schema({
     **TAB_ID,
-    "url": {"type": "string", "description": "File URL: absolute, relative to the page, blob: or data:"},
-    "selector": {"type": "string", "description": "Element (a, img, video, source, embed, iframe, object) whose URL to fetch"},
-    "ref": {**REF_PROP["ref"], "description": "Element ref from browser_read_page / browser_find, as selector"},
-    "text": {"type": "string", "description": "Visible text of the link to fetch"},
-    "out_path": {"type": "string", "description": "Absolute file path, or an existing folder; not hidden or under ~/Library"},
-    "overwrite": {"type": "boolean", "default": False, "description": "Replace an existing file (refused otherwise)"},
+    "url": {"type": "string"},
+    "selector": {"type": "string"},
+    **REF_PROP,
+    "text": {"type": "string", "description": "Link text"},
+    "out_path": {"type": "string", "description": "Absolute; not hidden or under ~/Library"},
+    "overwrite": {"type": "boolean", "default": False},
     "timeout_ms": {"type": "integer", "default": DOWNLOAD_TIMEOUT_MS, "description": "%d-%d" % DOWNLOAD_TIMEOUT_RANGE_MS},
 }, ["tab_id", "out_path"]))
 async def browser_download(args: dict) -> list:

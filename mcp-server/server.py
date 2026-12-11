@@ -15,6 +15,7 @@ from mcp.types import CallToolResult, ListToolsResult, Tool
 import tools.tabs  # noqa: F401
 import tools.profiles  # noqa: F401
 import tools.learning  # noqa: F401
+import tools.report  # noqa: F401
 import tools.script  # noqa: F401
 import tools.page  # noqa: F401
 import tools.download  # noqa: F401

@@ -30,10 +30,19 @@ You are Shivansh's browser manager assistant. You manage his tabs and develop th
 - IDs are per-profile UUIDs in `chrome.storage.local`; they change if the extension is removed/re-added. Live list: `browser_list_profiles`
 
 ### Cleanup Workflow
-1. Run `browser_smart_cleanup --profile=<id>` — auto-categorizes + checks PRs
+1. Run `browser_tab_report --kind=cleanup --profile=<id>` — auto-categorizes + checks PRs
 2. Review the `safe_to_close_ids` list
 3. Confirm with user
 4. Run `browser_close_by_ids --tab_ids=[...]`
+
+### Tools (24 listed; README has the table)
+- Tabs: `browser_get_tabs_ext`, `browser_open_tabs`, `browser_close_by_ids`, `browser_create_group`, `browser_close_group`, `browser_tab` (named handles),
+  `browser_search_all_tabs`, `browser_list_profiles`, `browser_tab_report` (cleanup/stale/activity/memory/predictions/decisions/domains), `browser_reload_extension`
+- Page: `browser_action`, `browser_run_script`, `browser_get_page_text`, `browser_read_page`, `browser_find`, `browser_wait_for`, `browser_screenshot`,
+  `browser_upload`, `browser_download`, `browser_set_viewport`, `browser_sheets_write`
+- Debug: `browser_debug`, `browser_read_console`, `browser_read_network`
+- Hidden (callable, not listed: `@tool(..., hidden=True)`): the old report tools, `browser_record_cleanup`, `browser_close_duplicates`,
+  `browser_script_info`, `browser_batch`, `browser_record`
 
 ### Grouping Rules
 - Group by domain when multiple tabs from same site
@@ -59,7 +68,7 @@ browser-manage/
 ├── mcp-server/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
-│   ├── tools/                 # @tool modules: tabs, profiles, learning, page, actions, capture, script, sheets, debug, batch, record
+│   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script, sheets, debug, batch, record
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all
@@ -73,7 +82,9 @@ browser-manage/
    registry.test fails for an entry without it. A new `browser_action` sub-action goes in `SUB_ACTIONS` (`src/actions.js`)
    with `tabLevel` (true only when it acts through `chrome.tabs` and needs no page), plus the schema enum in `tools/actions.py`
    (registry.test compares the two)
-2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
+2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). `schema()` refuses
+   unknown arguments, `tools.prepare()` coerces shell-typed values by the schema, and `dispatch()` resolves handle names in `tab_id`/`tab_ids`, so
+   handlers see ints. Keep descriptions short: test_protocol caps all of tools/list at 18k chars. Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
 3. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|py|py39`). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself. Releases bump only `extension/manifest.json` (pyproject reads its version from there)
 4. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
 5. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate

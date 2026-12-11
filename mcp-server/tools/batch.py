@@ -32,7 +32,7 @@ async def run_step(name: str, args: dict) -> list:
     "actions": {"type": "array", "description": "Steps to run, e.g. [{\"tool\": \"browser_action\", \"args\": {\"tab_id\": 1, \"action\": \"click\", \"selector\": \"#go\"}}]",
                 "items": {"type": "object", "properties": {"tool": {"type": "string"}, "args": {"type": "object"}}, "required": ["tool"]}},
     "stop_on_error": {"type": "boolean", "default": True},
-}, ["actions"]))
+}, ["actions"]), hidden=True)
 async def browser_batch(args: dict) -> list:
     steps = args.get("actions")
     if not isinstance(steps, list) or not steps:

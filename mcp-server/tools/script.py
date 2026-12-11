@@ -13,22 +13,19 @@ SCRIPT_TIMEOUT_MIN_MS = 1000
 SCRIPT_TIMEOUT_MAX_MS = 60000
 
 
-@tool("browser_run_script", "Run JavaScript in a tab's page (like the DevTools console): raw=true prints only the value "
-      "(a string verbatim, so JSON.stringify(rows) arrives unescaped), out_path=/abs/file writes the whole result to a file. "
-      "Don't sleep in page JS: use browser_wait_for. "
-      "The last expression is the result; top-level await works; code with a top-level return runs as an async function body. "
-      "A sleeping (frozen) background tab is woken first. Results over 20,000 chars come back cut; out_path takes up to 64 MB "
-      "(out_encoding=base64 decodes a base64 string result into bytes, e.g. a PDF fetched in the page). "
-      "info=true returns the script allowlist and the last 20 runs instead. Every run is logged.", schema({
+@tool("browser_run_script", "Run JavaScript in a tab's page: raw=true prints only the value "
+      "(a string verbatim, so JSON.stringify(rows) arrives unescaped); out_path=/abs/file writes the whole result (up to 64 MB; "
+      "out_encoding=base64 writes a base64 string as bytes). Don't sleep in page JS: use browser_wait_for. The last expression "
+      "is the result; top-level await/return work; frozen tabs are woken. Results over 20,000 chars are cut. "
+      "info=true: allowlist + last 20 runs.", schema({
     **TAB_ID,
-    "code": {"type": "string", "description": "JS: last expression is the result; top-level await and return both work"},
-    "timeout_ms": {"type": "integer", "description": f"Max run time, {SCRIPT_TIMEOUT_MIN_MS}-{SCRIPT_TIMEOUT_MAX_MS}", "default": SCRIPT_TIMEOUT_MS},
-    "raw": {"type": "boolean", "default": False, "description": "Print only the value: a string as-is, anything else as compact JSON"},
-    "info": {"type": "boolean", "default": False, "description": "Return {allowlist, recent} instead of running code (no tab_id/code needed)"},
-    "out_path": {"type": "string", "description": "Absolute file path: write the full result there (a string result as-is, anything else as JSON) and return only a summary. "
-                 "Not a hidden path or under ~/Library"},
-    "overwrite": {"type": "boolean", "description": "With out_path: replace an existing file (refused otherwise)", "default": False},
-    "out_encoding": {"type": "string", "enum": ["text", "base64"], "description": "With out_path: base64 decodes a base64 string result into bytes", "default": "text"},
+    "code": {"type": "string"},
+    "timeout_ms": {"type": "integer", "description": f"{SCRIPT_TIMEOUT_MIN_MS}-{SCRIPT_TIMEOUT_MAX_MS}", "default": SCRIPT_TIMEOUT_MS},
+    "raw": {"type": "boolean", "default": False},
+    "info": {"type": "boolean", "default": False},
+    "out_path": {"type": "string", "description": "Absolute; not hidden or under ~/Library"},
+    "overwrite": {"type": "boolean", "default": False},
+    "out_encoding": {"type": "string", "enum": ["text", "base64"], "default": "text"},
 }))
 async def run_script(args: dict) -> list:
     if args.get("info"):

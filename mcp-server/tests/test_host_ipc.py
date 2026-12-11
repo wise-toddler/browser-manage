@@ -286,7 +286,7 @@ def main():
     print("PASS host not running: clear retryable error at once (old file-IPC entry, missing socket)")
 
     names = [t.name for t in asyncio.run(server.list_tools())]
-    assert len(names) == 34, len(names)  # listed tools (hidden ones are callable but not listed)
+    assert len(names) == 24, len(names)  # listed tools (hidden ones are callable but not listed)
     shot = os.path.join(TMP, "shot.jpg")
     args = {
         "browser_create_group": {"name": "G", "tab_ids": [1]},
@@ -301,8 +301,10 @@ def main():
         "browser_set_viewport": {"tab_id": 1, "width": 390, "height": 844}, "browser_close_group": {"name": "G"},
         "browser_sheets_write": {"tab_id": 2, "cells": {"B2": "hi"}}, "browser_tab": {"name": "ex", "url": "https://example.com/"},
         "browser_download": {"tab_id": 1, "url": "https://example.com/a.txt", "out_path": os.path.join(TMP, "dl.txt")},
+        "browser_tab_report": {"kind": "cleanup", "check_prs": False},
     }
-    for n in names:
+    # Hidden tools too: still callable through the registry
+    for n in names + [n for n, e in server.REGISTRY.items() if e.hidden]:
         out = asyncio.run(server.call_tool(n, {"profile": PROFILE, **args.get(n, {})}))
         assert isinstance(out, list) and out, (n, out)
         bad = [c.text for c in out if getattr(c, "text", "").startswith(("Error", "Screenshot error"))]
@@ -311,7 +313,7 @@ def main():
         failed = [c.text for c in out if '"ok": false' in getattr(c, "text", "") or "aborted" in getattr(c, "text", "")]
         assert not failed, (n, failed)
     tools.record._discard_all()
-    print(f"PASS all {len(names)} tools dispatch through the registry")
+    print(f"PASS all {len(names)} listed tools and the hidden ones dispatch through the registry")
 
     check_bad_requests(ext)
     check_oversized_request(ext)
