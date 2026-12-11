@@ -285,7 +285,7 @@ def main():
     print("PASS host not running: clear retryable error at once (old file-IPC entry, missing socket)")
 
     names = [t.name for t in asyncio.run(server.list_tools())]
-    assert len(names) == 33, len(names)  # 20 from P0 + 5 page (P1) + 5 debug/batch/record (P2) + set_viewport + close_group (feedback) + sheets_write
+    assert len(names) == 32, len(names)  # listed tools (hidden ones are callable but not listed)
     shot = os.path.join(TMP, "shot.jpg")
     args = {
         "browser_create_group": {"name": "G", "tab_ids": [1]},

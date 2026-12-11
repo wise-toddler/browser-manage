@@ -30,8 +30,8 @@ from analysis import categorize_tabs, check_pr_status, predict_dispose_probabili
 
 
 async def list_tools() -> list[Tool]:
-    """Every registered tool, in registration order."""
-    return [entry.tool for entry in REGISTRY.values()]
+    """Every listed tool, in registration order (hidden ones stay callable)."""
+    return [entry.tool for entry in REGISTRY.values() if not entry.hidden]
 
 
 async def call_tool(name: str, arguments: dict) -> list:

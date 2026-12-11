@@ -16,7 +16,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
               <run dir>/tab-manager-registry.json            memory, debugger
 ```
 
-## Available MCP Tools (33)
+## Available MCP Tools (32)
 
 | Tool | Description | Backend |
 |------|-------------|---------|
@@ -48,8 +48,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_wait_for` | Wait for selector/ref/text/URL (or gone) | Extension |
 | `browser_upload` | Set files on `<input type=file>` | Extension |
 | `browser_sheets_write` | Write Google Sheets cells in a background tab, verified by read-back (ok only if every cell landed) | Server |
-| `browser_script_info` | Script allowlist and the last 20 runs | Extension |
-| `browser_run_script` | JS in page context, logged: last expression, top-level `await`/`return`, promise results awaited, `timeout_ms` (20s default, 60s max), wakes sleeping tabs | Extension |
+| `browser_run_script` | JS in page context, logged (`raw=true`: just the value; `info=true`: allowlist + last 20 runs): last expression, top-level `await`/`return`, promise results awaited, `timeout_ms` (20s default, 60s max), wakes sleeping tabs | Extension |
 | `browser_screenshot` | Viewport, element crop (`selector`/`ref`), `clip` box, or full page in 8000px tiles; hidden tabs too | Extension |
 | `browser_set_viewport` | Emulate width/height/dpr/mobile (stays until `reset=true`) | Extension |
 | `browser_open_tabs` | Open URLs, optionally into a group; returns `[{tab_id, url, group_id}]` JSON | Extension |

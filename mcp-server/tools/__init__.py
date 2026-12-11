@@ -50,18 +50,25 @@ class Failed(list):
 class Entry:
     tool: Tool
     handler: Handler
+    # Left out of tools/list (and the README) but still callable, so old scripts keep working; deleted in v3.3
+    hidden: bool = False
 
 
 # Insertion order = order tools are listed to clients
 REGISTRY: dict[str, Entry] = {}
 
 
-def tool(name: str, description: str, input_schema: dict) -> Callable[[Handler], Handler]:
-    """Register an async handler(args) -> list[content] under `name`."""
+def tool(name: str, description: str, input_schema: dict, hidden: bool = False) -> Callable[[Handler], Handler]:
+    """Register an async handler(args) -> list[content] under `name` (hidden: callable, not listed)."""
     def register(fn: Handler) -> Handler:
-        REGISTRY[name] = Entry(Tool(name=name, description=description, input_schema=input_schema), fn)
+        REGISTRY[name] = Entry(Tool(name=name, description=description, input_schema=input_schema), fn, hidden)
         return fn
     return register
+
+
+def listed() -> list[str]:
+    """Names of the tools tools/list shows (not the hidden ones), in registration order."""
+    return [n for n, e in REGISTRY.items() if not e.hidden]
 
 
 def schema(properties: dict | None = None, required: list | None = None, profile: bool = True) -> dict:
@@ -74,14 +81,14 @@ def schema(properties: dict | None = None, required: list | None = None, profile
 
 def unknown_tool_error(name: str) -> str:
     """'Error: unknown tool ...' with the tool the caller probably meant."""
-    listed = list(REGISTRY)
+    names = listed()
     bare = str(name).removeprefix("browser_")
     guess = f"browser_{TOOL_SYNONYMS.get(bare, bare)}"
-    if guess not in REGISTRY:
-        close = difflib.get_close_matches(bare, [n.removeprefix("browser_") for n in listed], n=1, cutoff=0.6)
+    if guess not in names:
+        close = difflib.get_close_matches(bare, [n.removeprefix("browser_") for n in names], n=1, cutoff=0.6)
         guess = f"browser_{close[0]}" if close else ""
     hint = f" Did you mean {guess}?" if guess else ""
-    return f"Error: unknown tool {name}.{hint} (mcp-call browser-manage --tools lists all {len(listed)})"
+    return f"Error: unknown tool {name}.{hint} (mcp-call browser-manage --tools lists all {len(names)})"
 
 
 def _unknown_args_error(name: str, unknown: list[str], s: dict) -> str:

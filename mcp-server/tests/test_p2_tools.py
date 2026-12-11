@@ -22,6 +22,7 @@ import tools.actions as actions  # noqa: E402
 import tools.debug as debug  # noqa: E402
 import tools.batch  # noqa: E402,F401
 import tools.record as record  # noqa: E402
+import tools.script as script  # noqa: E402
 import tools.sheets as sheets  # noqa: E402
 import tools  # noqa: E402
 from tools import dispatch  # noqa: E402
@@ -306,7 +307,54 @@ def test_debug_output():
     print("PASS debug tools: console/network formatting, body view, blocked-tab error, start payload")
 
 
+def test_run_script_raw():
+    answer = [None]
+    sent = []
+    script.send_extension_command = lambda action, payload, timeout=10, profile=None: (sent.append((action, payload, timeout)), answer[0])[1]
+
+    def raw(value):
+        """run_script raw=true's content for the extension answering `value`."""
+        answer[0] = value
+        return run("browser_run_script", {"tab_id": 1, "code": "x", "raw": True, "profile": "p"})
+    rows = '[{"a":1,"b":"x\\ny"}]'
+    assert texts(raw({"result": rows, "type": "string", "woke": "tab was frozen"})) == [rows]  # verbatim, no envelope, no woke
+    assert texts(raw({"result": {"k": [1, 2], "s": "é"}, "type": "object"})) == ['{"k":[1,2],"s":"é"}']
+    assert texts(raw({"result": [1, None], "type": "object"})) == ["[1,null]"]
+    assert texts(raw({"result": 42, "type": "number"})) == ["42"] and texts(raw({"result": False, "type": "boolean"})) == ["false"]
+    assert texts(raw({"result": None, "type": "object"})) == ["null"]
+    assert texts(raw({"type": "undefined"})) == [""]
+    assert texts(raw({"result": "NaN", "type": "number", "unserializable": True})) == ["NaN"]
+    # A cut string comes as its JSON text cut short: printed decoded, plus a note how to get all of it
+    out = texts(raw({"result": '"line 1\\nline 2 caf\\u00', "truncated": True, "length": 81234, "type": "string"}))
+    assert out == ["line 1\nline 2 caf", "[truncated: 23 of 81234 chars; rerun with out_path=/abs/file for all of it]"], out
+    out = texts(raw({"result": '{"rows":[1,2', "truncated": True, "length": 90000, "type": "object"}))
+    assert out == ['{"rows":[1,2', "[truncated: 12 of 90000 chars; rerun with out_path=/abs/file for all of it]"], out
+    # Default output: the envelope, unchanged, with a hint once it was cut
+    answer[0] = {"result": "abc", "truncated": True, "length": 99, "type": "string"}
+    assert json.loads(texts(run("browser_run_script", {"tab_id": 1, "code": "x", "profile": "p"}))[0])["hint"] == "rerun with out_path=/abs/file"
+    answer[0] = {"result": 1, "type": "number"}
+    assert json.loads(texts(run("browser_run_script", {"tab_id": 1, "code": "x", "profile": "p"}))[0]) == {"result": 1, "type": "number"}
+    assert sent[-1][1]["timeoutMs"] == script.SCRIPT_TIMEOUT_MS == 20000 and sent[-1][2] > 20, sent[-1]
+    # raw has no effect with out_path: the one-line summary stays
+    path = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "r.txt")
+    answer[0] = {"result": "hello", "type": "string"}
+    assert json.loads(texts(run("browser_run_script", {"tab_id": 1, "code": "x", "raw": True, "out_path": path, "profile": "p"}))[0])["path"] == path
+    # A non-dict answer is an error, not passed on as the result
+    for odd in ("oops", [1], None):
+        out = raw(odd)
+        assert isinstance(out, tools.Failed) and texts(out)[0].startswith("Error: unexpected result"), (odd, texts(out))
+    # info=true: the allowlist and recent runs, no tab_id/code needed; neither given otherwise is an error
+    answer[0] = {"allowlist": ["*"], "recent": [{"url": "https://t/", "ok": True}]}
+    out = run("browser_run_script", {"info": True, "profile": "p"})
+    assert json.loads(texts(out)[0]) == answer[0] and sent[-1][0] == "getScriptInfo", (texts(out), sent[-1])
+    assert texts(run("browser_run_script", {"profile": "p"}))[0].startswith("Error: tab_id (integer) and code")
+    assert "required" not in tools.REGISTRY["browser_run_script"].tool.input_schema
+    assert tools.REGISTRY["browser_script_info"].hidden and not isinstance(run("browser_script_info", {"profile": "p"}), tools.Failed)
+    print("PASS run_script raw: string verbatim, object/array compact, literals, undefined empty, NaN text, cut + note; envelope hint; non-dict error; info")
+
+
 test_batch()
+test_run_script_raw()
 test_record()
 test_record_keys()
 test_shot_paths()

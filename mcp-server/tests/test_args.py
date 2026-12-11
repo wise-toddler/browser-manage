@@ -56,7 +56,9 @@ def check_lossy_floats():
 def check_unknown_arguments():
     _, err = prepare("browser_run_script", {"tab_id": 1, "script": "1"})
     assert err.startswith("Error: unknown argument 'script' for browser_run_script. Did you mean 'code'? Valid: tab_id"), err
-    assert err.endswith("profile (* = required)") and "code*" in err, err
+    assert err.endswith("Valid: tab_id, code, timeout_ms, raw, info, out_path, overwrite, out_encoding, profile (* = required)"), err
+    _, err = prepare("browser_find", {"tab_id": 1, "query": "x", "q": 1})
+    assert err.endswith("Valid: tab_id*, query*, profile (* = required)"), err
     _, err = prepare("browser_close_by_ids", {"ids": [1]})
     assert "Did you mean 'tab_ids'?" in err, err
     _, err = prepare("browser_wait_for", {"tab_id": 1, "selector": "a", "timeout": 5000})
