@@ -1,6 +1,7 @@
 // Run: node extension/registry.test.mjs
 // Imports the service worker modules against a minimal chrome stub; checks the action registry and the focus gate.
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 
 const calls = [];
 const reloaded = new Set();
@@ -67,7 +68,16 @@ const OLD_NATIVE = ['ping', 'getTabs', 'getTabsWithMemory', 'getTabMetrics', 'cl
   'getTabActivity', 'getStaleTabs', 'getDecisionLog', 'getDomainStats', 'getTabTracking', 'recordCleanupResult'];
 const OLD_POPUP = ['getTabs', 'getTabsWithMemory', 'getDecisionLog', 'getDomainStats', 'getTabTracking'];
 for (const a of ['previewChanges', 'applyChanges', 'getPendingChanges', 'updatePendingChanges']) assert(!(a in ACTIONS), `${a} is gone`);
-for (const a of new Set([...OLD_NATIVE, ...OLD_POPUP])) assert(typeof ACTIONS[a] === 'function', `missing action ${a}`);
+for (const a of new Set([...OLD_NATIVE, ...OLD_POPUP])) assert(typeof ACTIONS[a]?.run === 'function', `missing action ${a}`);
+// Every action declares whether it works inside the page (dispatch derives the browser-page and unloaded-tab guards from it)
+for (const [name, a] of Object.entries(ACTIONS)) {
+  assert.deepStrictEqual(Object.keys(a).sort(), ['inPage', 'run'], `${name}: { inPage, run }`);
+  assert(typeof a.inPage === 'boolean' || typeof a.inPage === 'function', `${name}: inPage must be true, false or a function of the payload`);
+}
+// browser_action's sub-actions: the MCP schema offers exactly the ones the extension handles
+const { SUB_ACTION_NAMES } = await import('./src/actions.js');
+const pyEnum = JSON.parse(readFileSync(new URL('../mcp-server/tools/actions.py', import.meta.url), 'utf8').match(/"action": \{"type": "string", "enum": (\[[^\]]*\])/)[1]);
+assert.deepStrictEqual([...pyEnum].sort(), [...SUB_ACTION_NAMES].sort(), 'tools/actions.py enum vs actions.js sub-actions');
 assert.deepStrictEqual(await dispatch('ping'), 'pong');
 assert.match((await dispatch('nope')).error, /Unknown action: nope/);
 
@@ -106,9 +116,11 @@ assert.deepStrictEqual([r.opened, /no tab opened: bad:url: Invalid url/.test(r.e
 // Browser pages: openTabs passes any scheme through; in-page actions get a clear refusal, tab-level ones still run
 r = await dispatch('openTabs', { urls: ['edge://settings/system/managePerformance'] }, native);
 assert.strictEqual(r.opened, 1);
-for (const [a, p] of [['screenshot', {}], ['readPage', {}], ['runScript', { code: '1' }], ['action', { action: 'click', ref: 1 }]]) {
+// Sub-actions that attach the debugger (reload, paint, dialog, visible) are in-page too
+for (const [a, p] of [['screenshot', {}], ['readPage', {}], ['runScript', { code: '1' }], ['action', { action: 'click', ref: 1 }],
+  ...['reload', 'paint', 'dialog', 'visible'].map(sub => ['action', { action: sub }]), ['getTabMetrics', {}]]) {
   r = await dispatch(a, { tabId: 6, ...p }, native);
-  assert.ok(r.browserPage && /browser page/.test(r.error), `${a} on edge:// should be refused clearly`);
+  assert.ok(r.browserPage && /browser page/.test(r.error), `${a} ${p.action || ''} on edge:// should be refused clearly`);
 }
 calls.length = 0;
 r = await dispatch('action', { tabId: 6, action: 'navigate', url: 'https://example.com/' }, native);
@@ -118,10 +130,10 @@ assert.deepStrictEqual(['edge://newtab/', 'chrome://settings', 'about:blank', 'h
   [true, true, false, true, false]);
 
 // P1 page actions
-for (const a of ['readPage', 'findInPage', 'getPageText', 'waitFor', 'uploadFiles']) assert(typeof ACTIONS[a] === 'function', `missing action ${a}`);
+for (const a of ['readPage', 'findInPage', 'getPageText', 'waitFor', 'uploadFiles']) assert(typeof ACTIONS[a]?.run === 'function', `missing action ${a}`);
 
 // A tab restored at browser start but never loaded is loaded (once) before an in-page action touches it
-ACTIONS.getPageText = async () => ({ text: 'hi' });
+ACTIONS.getPageText.run = async () => ({ text: 'hi' });
 let u = await dispatch('getPageText', { tabId: 7 });
 assert.deepStrictEqual([u.text, /had not loaded/.test(u.loaded)], ['hi', true], JSON.stringify(u));
 assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
@@ -130,7 +142,7 @@ assert.strictEqual(u.loaded, undefined, 'a loaded tab is not reloaded again');
 assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
 // Popup messages: a failing handler replies { error }, not nothing (the popup took that for success)
 const fromPopup = (message) => new Promise(res => { assert.strictEqual(popupListener(message, {}, res), true); });
-ACTIONS.failing = () => { throw new Error('boom'); };
+ACTIONS.failing = { inPage: false, run: () => { throw new Error('boom'); } };
 assert.deepStrictEqual(await fromPopup({ action: 'failing' }), { error: 'boom' });
 assert.strictEqual(await fromPopup({ action: 'ping' }), 'pong');
 

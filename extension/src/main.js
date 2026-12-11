@@ -1,6 +1,6 @@
 // Service worker entry: native port, one action registry shared by the native host and the popup, alarms
 import { focusBlocked, isBrowserPage } from './util.js';
-import { doAction } from './actions.js';
+import { doAction, isTabLevel } from './actions.js';
 import { screenshotTab } from './capture.js';
 import { runScript, getScriptInfo } from './script.js';
 import {
@@ -20,65 +20,74 @@ let reconnectTimer = null;
 const RECONNECT_MIN_MS = 2000, RECONNECT_MAX_MS = 30000;
 let reconnectDelay = RECONNECT_MIN_MS;
 
-// handler(payload, ctx): ctx.source is 'native' (an agent via the host) or 'popup' (a human, via an
-// extension page); ctx.sender is the runtime sender for popup calls
+// Every action is { inPage, run }. run(payload, ctx): ctx.source is 'native' (an agent via the host) or 'popup' (a
+// human, via an extension page); ctx.sender is the runtime sender for popup calls. inPage: the action works inside
+// the tab's page (page scripts or the debugger), so dispatch first refuses a browser page (it would only hit the
+// browser's refusal, or hang) and loads a never-loaded tab (ensureLoaded); true, false, or a function of the payload.
+// Every entry declares it (registry.test checks)
 export const ACTIONS = {
   // native + popup
-  ping: () => 'pong',
-  getTabs: () => getTabs(),
-  getTabsWithMemory: () => getTabsWithMemory(),
+  ping: { inPage: false, run: () => 'pong' },
+  getTabs: { inPage: false, run: () => getTabs() },
+  // Attaches to tabs itself, skipping browser pages and never-loaded tabs
+  getTabsWithMemory: { inPage: false, run: () => getTabsWithMemory() },
   // getTabMetrics has no caller in the popup or the MCP server any more; kept for older callers (registry.test locks it in)
-  getTabMetrics: p => getTabMemoryViaDebugger(p.tabId, true),
-  closeTabs: p => closeTabs(p.tabIds),
-  action: (p, ctx) => doAction(p.tabId, p, ctx),
-  screenshot: p => screenshotTab(p.tabId, p),
-  runScript: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full), // full: no result cap (out_path)
-  getScriptInfo: () => getScriptInfo(),
-  openTabs: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active),
-  createGroup: p => createGroup(p.name, p.color, p.tabIds),
-  addToGroup: p => addToGroup(p.groupId, p.tabIds),
-  getTabActivity: () => getTabActivity(),
-  getStaleTabs: p => getStaleTabs(p.thresholdHours || 2),
-  getDecisionLog: async () => ({ data: await getDecisionLog() }),
-  getDomainStats: async () => ({ data: await getDomainStats() }),
-  getTabTracking: () => ({ data: getTabTracking() }),
-  recordCleanupResult: p => recordCleanupResult(p.kept || [], p.closed || []),
+  getTabMetrics: { inPage: true, run: p => getTabMemoryViaDebugger(p.tabId, true) },
+  closeTabs: { inPage: false, run: p => closeTabs(p.tabIds) },
+  // browser_action: in the page, except its tab-level sub-actions (navigate, back, forward, activate)
+  action: { inPage: p => !isTabLevel(p.action), run: (p, ctx) => doAction(p.tabId, p, ctx) },
+  screenshot: { inPage: true, run: p => screenshotTab(p.tabId, p) },
+  runScript: { inPage: true, run: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full) }, // full: no result cap (out_path)
+  getScriptInfo: { inPage: false, run: () => getScriptInfo() },
+  openTabs: { inPage: false, run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active) },
+  createGroup: { inPage: false, run: p => createGroup(p.name, p.color, p.tabIds) },
+  addToGroup: { inPage: false, run: p => addToGroup(p.groupId, p.tabIds) },
+  getTabActivity: { inPage: false, run: () => getTabActivity() },
+  getStaleTabs: { inPage: false, run: p => getStaleTabs(p.thresholdHours || 2) },
+  getDecisionLog: { inPage: false, run: async () => ({ data: await getDecisionLog() }) },
+  getDomainStats: { inPage: false, run: async () => ({ data: await getDomainStats() }) },
+  getTabTracking: { inPage: false, run: () => ({ data: getTabTracking() }) },
+  recordCleanupResult: { inPage: false, run: p => recordCleanupResult(p.kept || [], p.closed || []) },
   // The reply is sent as soon as this resolves; the reload fires after, so the caller still gets an ack
   // (the port then dies with the worker and the host exits on EOF)
-  reloadExtension: () => {
-    setTimeout(() => chrome.runtime.reload(), 200);
-    return { reloading: true };
+  reloadExtension: {
+    inPage: false,
+    run: () => {
+      setTimeout(() => chrome.runtime.reload(), 200);
+      return { reloading: true };
+    },
   },
   // page reading, wait_for, upload
-  readPage: p => readPage(p.tabId, p),
-  findInPage: p => findInPage(p.tabId, p.query),
-  getPageText: p => getPageText(p.tabId, p.maxChars),
-  waitFor: p => waitFor(p.tabId, p),
-  uploadFiles: p => uploadFiles(p.tabId, p),
+  readPage: { inPage: true, run: p => readPage(p.tabId, p) },
+  findInPage: { inPage: true, run: p => findInPage(p.tabId, p.query) },
+  getPageText: { inPage: true, run: p => getPageText(p.tabId, p.maxChars) },
+  waitFor: { inPage: true, run: p => waitFor(p.tabId, p) },
+  uploadFiles: { inPage: true, run: p => uploadFiles(p.tabId, p) },
   // console/network capture
-  debugCapture: p => debugCapture(p.tabId, p),
-  readConsole: p => readConsole(p.tabId, p),
-  readNetwork: p => readNetwork(p.tabId, p),
+  debugCapture: { inPage: true, run: p => debugCapture(p.tabId, p) },
+  readConsole: { inPage: true, run: p => readConsole(p.tabId, p) },
+  readNetwork: { inPage: true, run: p => readNetwork(p.tabId, p) },
   // viewport / device emulation
-  setViewport: p => setViewport(p.tabId, p),
+  setViewport: { inPage: true, run: p => setViewport(p.tabId, p) },
 
   // popup / extension pages
   // Popup: name this profile; the host puts it in the registry so --profile=<name> finds it
-  setProfileName: async p => {
-    const name = String(p.name || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
-    await chrome.storage.local.set({ profileName: name || null });
-    if (port) port.postMessage({ action: 'rename', payload: { name: name || null } });
-    return { ok: true, name: name || null };
+  setProfileName: {
+    inPage: false,
+    run: async p => {
+      const name = String(p.name || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+      await chrome.storage.local.set({ profileName: name || null });
+      if (port) port.postMessage({ action: 'rename', payload: { name: name || null } });
+      return { ok: true, name: name || null };
+    },
   },
 };
 
-// Actions that work inside the page; on a browser page they'd only hit the browser's refusal (or hang)
-const IN_PAGE = new Set(['screenshot', 'action', 'runScript', 'readPage', 'findInPage', 'getPageText', 'waitFor', 'uploadFiles',
-  'debugCapture', 'readConsole', 'readNetwork', 'setViewport']);
-const TAB_LEVEL_ACTIONS = new Set(['navigate', 'back', 'forward', 'activate', 'reload', 'dialog', 'paint']);
-
-// An action that works inside a tab's page (browser_action's tab-level ones, like navigate, don't)
-const inPageCall = (action, p) => IN_PAGE.has(action) && typeof p.tabId === 'number' && !(action === 'action' && TAB_LEVEL_ACTIONS.has(p.action));
+// A call that works inside a tab's page, from its action's inPage trait
+function inPageCall(action, p) {
+  const inPage = ACTIONS[action]?.inPage;
+  return typeof p.tabId === 'number' && (typeof inPage === 'function' ? !!inPage(p) : inPage === true);
+}
 
 async function browserPageError(action, payload) {
   if (!inPageCall(action, payload)) return null;
@@ -89,13 +98,13 @@ async function browserPageError(action, payload) {
 }
 
 export async function dispatch(action, payload = {}, ctx = { source: 'native' }) {
-  const handler = ACTIONS[action];
-  if (!handler) return { error: `Unknown action: ${action}` };
+  const entry = ACTIONS[action];
+  if (!entry) return { error: `Unknown action: ${action}` };
   try {
     const blocked = await browserPageError(action, payload);
     if (blocked) return blocked;
     const loaded = inPageCall(action, payload) ? await ensureLoaded(payload.tabId) : null;
-    const out = await handler(payload, ctx);
+    const out = await entry.run(payload, ctx);
     return loaded && out && typeof out === 'object' && !Array.isArray(out) ? { ...out, loaded } : out;
   } catch (err) {
     return { error: err.message };
@@ -163,15 +172,12 @@ function connectNative() {
   });
 }
 
-// Messages from the popup and other extension pages. Unknown actions get no reply; a failing handler replies
-// { error } like dispatch does, so the popup can tell a failure from an empty result
+// Messages from the popup and other extension pages, through the same dispatch as native calls (same guards, a
+// failing handler replies { error }, so the popup can tell a failure from an empty result). Unknown actions get no reply
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  const handler = ACTIONS[message?.action];
-  if (!handler) return;
+  if (!ACTIONS[message?.action]) return;
   const { action, ...payload } = message;
-  Promise.resolve()
-    .then(() => handler(payload, { source: 'popup', sender }))
-    .then(sendResponse, e => sendResponse({ error: e?.message || String(e) }));
+  dispatch(action, payload, { source: 'popup', sender }).then(sendResponse);
   return true;
 });
 

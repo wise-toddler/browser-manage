@@ -376,6 +376,42 @@ function badNumbers(p) {
   return null;
 }
 
+async function activateTab(tabId, p, ctx) {
+  const blocked = focusBlocked(p, ctx, 'activate');
+  if (blocked) return blocked;
+  const t = await chrome.tabs.update(tabId, { active: true });
+  await chrome.windows.update(t.windowId, { focused: true });
+  return { ok: true };
+}
+
+async function navigateTab(tabId, p) {
+  if (!/^https?:\/\//.test(p.url || '')) return { error: 'navigate needs an http(s) url' };
+  await chrome.tabs.update(tabId, { url: p.url });
+  return afterNavigation(tabId);
+}
+
+async function goHistory(tabId, p) {
+  await (p.action === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
+  return afterNavigation(tabId);
+}
+
+// browser_action's sub-actions other than input (click/type/key/scroll), each with its traits. tabLevel: it acts
+// on the tab itself through chrome.tabs (no page script, no debugger), so it works on a browser page and needs no
+// loaded page; the others attach the debugger to the page, so main.js refuses browser pages and loads a
+// never-loaded tab first (isTabLevel). A new sub-action goes here, with its tabLevel
+const SUB_ACTIONS = {
+  activate: { tabLevel: true, run: activateTab },
+  navigate: { tabLevel: true, run: navigateTab },
+  back: { tabLevel: true, run: goHistory },
+  forward: { tabLevel: true, run: goHistory },
+  reload: { tabLevel: false, run: reloadTab },
+  paint: { tabLevel: false, run: paintFor },
+  visible: { tabLevel: false, run: setVisible },
+  dialog: { tabLevel: false, run: handleDialog },
+};
+export const SUB_ACTION_NAMES = [...Object.keys(SUB_ACTIONS), ...INPUT_ACTIONS];
+export const isTabLevel = action => !!SUB_ACTIONS[action]?.tabLevel;
+
 export async function doAction(tabId, p, ctx) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const bad = badNumbers(p);
@@ -386,31 +422,13 @@ export async function doAction(tabId, p, ctx) {
     p = { ...p, selector };
   }
   if (p.action === 'click' && p.selector == null && p.x == null) return clickByText(tabId, p);
+  const sub = SUB_ACTIONS[p.action];
+  if (!sub) return inputAction(tabId, p);
   try {
-    if (p.action === 'activate') {
-      const blocked = focusBlocked(p, ctx, 'activate');
-      if (blocked) return blocked;
-      const t = await chrome.tabs.update(tabId, { active: true });
-      await chrome.windows.update(t.windowId, { focused: true });
-      return { ok: true };
-    }
-    if (p.action === 'navigate') {
-      if (!/^https?:\/\//.test(p.url || '')) return { error: 'navigate needs an http(s) url' };
-      await chrome.tabs.update(tabId, { url: p.url });
-      return await afterNavigation(tabId);
-    }
-    if (p.action === 'reload') return await reloadTab(tabId, p);
-    if (p.action === 'paint') return await paintFor(tabId, p);
-    if (p.action === 'visible') return await setVisible(tabId, p);
-    if (p.action === 'dialog') return await handleDialog(tabId, p);
-    if (p.action === 'back' || p.action === 'forward') {
-      await (p.action === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
-      return await afterNavigation(tabId);
-    }
+    return await sub.run(tabId, p, ctx);
   } catch (e) {
     return isDebuggerUnavailable(e) ? debuggerRefusal(p.action, e) : { error: e.message };
   }
-  return inputAction(tabId, p);
 }
 
 // click text=...: mark the element with an attribute of this call's own, click it through the selector path, then

@@ -65,8 +65,14 @@ browser-manage/
 ```
 
 ### Adding New Features
-1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`)
-2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place)
+1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`) as `{ inPage, run }`.
+   `inPage: true` when it works inside the tab's page (page scripts or the debugger): dispatch then refuses browser pages and
+   loads a never-loaded tab first. `false` for tab- or browser-level actions; a function of the payload when it depends on it.
+   registry.test fails for an entry without it. A new `browser_action` sub-action goes in `SUB_ACTIONS` (`src/actions.js`)
+   with `tabLevel` (true only when it acts through `chrome.tabs` and needs no page), plus the schema enum in `tools/actions.py`
+   (registry.test compares the two)
+2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place). If the action only reads (sending it
+   again after a lost answer can't act twice), add it to `READ_ONLY_ACTIONS` in `mcp-server/ipc.py`: only those are retried
 3. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|py`); CI runs the same on every PR. Releases bump only `extension/manifest.json` (pyproject reads its version from there)
 4. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
 5. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate
