@@ -31,7 +31,8 @@ export function onDebuggerEvent(fn) {
 export const onDebuggerDetach = fn => api?.onDetach.addListener(fn);
 // A command on the tab's attachment outside withDebugger: no timeout, no session bookkeeping (event handlers,
 // probes that race their own timeout)
-export const sendDebuggerCommand = (tabId, method, params) => api.sendCommand({ tabId }, method, params);
+export const sendDebuggerCommand = (tabId, method, params) =>
+  (api ? api.sendCommand({ tabId }, method, params) : Promise.reject(new DebuggerMissingError(MISSING)));
 
 // One debugger attachment per tab, shared by every caller. Sessions stay attached between calls (no
 // infobar flicker, no re-attach cost) and detach after IDLE_DETACH_MS without use, unless pinned
