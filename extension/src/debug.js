@@ -1,7 +1,7 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
 import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, isDebuggerMissing, noDebuggerResult } from './cdp.js';
-import { sleep, serialByKey, waitForComplete } from './util.js';
+import { sleep, serialByKey, waitForComplete, stillLoading } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
@@ -147,15 +147,16 @@ function status(tabId) {
 async function start(tabId, reload, durationMs) {
   const early = await serial(tabId, () => begin(tabId, reload));
   if (early) return early;
+  let loading = {};
   if (reload) {
     await sleep(300);
-    await waitForComplete(tabId, LOAD_WAIT_MS);
+    if (!(await waitForComplete(tabId, LOAD_WAIT_MS))) loading = stillLoading(LOAD_WAIT_MS);
   }
-  if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload };
+  if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload, ...loading };
   // One-shot: record for durationMs, then release the session so the infobar goes away; buffers stay readable
   await sleep(Math.min(durationMs, DURATION_MAX_MS));
   await stop(tabId);
-  return { ...status(tabId), started: true, reloaded: !!reload, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
+  return { ...status(tabId), started: true, reloaded: !!reload, ...loading, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
 }
 
 // Pin the session and turn the domains on: null once capturing, else the result to return (already on, error)

@@ -4,7 +4,7 @@ import {
   isDebuggerUnavailable, isDebuggerMissing, unavailableReason, noDebuggerResult,
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
-import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete } from './util.js';
+import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete, stillLoading } from './util.js';
 import { refSelector, notFound } from './read.js';
 import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
@@ -60,11 +60,12 @@ async function settled(tabId, p, extra = {}) {
   return { ok: true, ...extra, ...many, url: (await chrome.tabs.get(tabId)).url };
 }
 
-// After a navigation: wait for the page to load, then say where the tab ended up
+// After a navigation: wait for the page to load, then say where the tab ended up, and if it hadn't finished loading
 async function afterNavigation(tabId) {
   await sleep(300);
-  await waitForComplete(tabId, LOAD_WAIT_MS);
-  return { ok: true, url: (await chrome.tabs.get(tabId)).url };
+  const loaded = await waitForComplete(tabId, LOAD_WAIT_MS);
+  const out = { ok: true, url: (await chrome.tabs.get(tabId)).url };
+  return loaded ? out : { ...out, ...stillLoading(LOAD_WAIT_MS) };
 }
 
 // The DOM fallback's answer ('ok', { ok, hit } or a reason) as the action's result

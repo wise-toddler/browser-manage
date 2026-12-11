@@ -56,6 +56,9 @@ export async function waitForComplete(tabId, ms) {
   return false;
 }
 
+// The fields a result gets when its page was still loading after waiting ms for it (the url may not be final yet)
+export const stillLoading = ms => ({ loading: true, warning: `the page was still loading after ${ms / 1000}s; read it again before relying on it` });
+
 // Pages the browser keeps every extension out of (no debugger, no scripts): its own pages and the web stores
 const BROWSER_PAGE_RE = /^(chrome|edge|devtools|view-source|chrome-untrusted|about):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons)/;
 export const isBrowserPage = url => !!url && url !== 'about:blank' && BROWSER_PAGE_RE.test(url);
