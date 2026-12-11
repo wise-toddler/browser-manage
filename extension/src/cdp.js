@@ -1,9 +1,11 @@
 // Ways to run things in a tab: a shared chrome.debugger session manager, and a chrome.scripting runner
-import { withTimeout, CDP_TIMEOUT_MS } from './util.js';
+import { withTimeout, isTimeout, CDP_TIMEOUT_MS } from './util.js';
 
 // One debugger attachment per tab, shared by every caller. Sessions stay attached between calls (no
 // infobar flicker, no re-attach cost) and detach after IDLE_DETACH_MS without use, unless pinned
 // (e.g. by a console/network capture). Refcounting keeps one call from detaching under another.
+// All of this is worker memory: after a worker restart a pinned tab's mode (viewport, capture, visible mode) is
+// forgotten here while Chrome may keep the attachment, which the next call on the tab adopts.
 const IDLE_DETACH_MS = 30000;
 const sessions = new Map(); // tabId -> session
 // JS dialogs (alert/confirm/prompt/beforeunload) open in a tab we're attached to. A dialog blocks the page, so
@@ -27,16 +29,7 @@ async function acquire(tabId) {
   s.refs++; // counted before awaiting so a concurrent release can't detach mid-attach
   try {
     if (!s.attached) {
-      // Bounded: an attach that never settles (tab mid-navigation, busy renderer) would hang the whole command
-      s.attaching ||= withTimeout(chrome.debugger.attach({ tabId }, '1.3'), CDP_TIMEOUT_MS, 'debugger attach')
-        // Survives a service worker restart where Chrome kept our attachment but this map was lost
-        .catch(e => { if (!/already attached/i.test(e?.message || '')) throw e; })
-        .then(() => {
-          s.attached = true;
-          // Not awaited: Page.enable waits behind a dialog that's already open, and attach must not
-          chrome.debugger.sendCommand({ tabId }, 'Page.enable').catch(() => {});
-        })
-        .finally(() => { s.attaching = null; });
+      s.attaching ||= attach(s);
       await s.attaching;
     }
     return s;
@@ -45,6 +38,34 @@ async function acquire(tabId) {
     if (!s.refs && !s.pins && sessions.get(tabId) === s) sessions.delete(tabId);
     throw e;
   }
+}
+
+function attach(s) {
+  const { tabId } = s;
+  const raw = chrome.debugger.attach({ tabId }, '1.3');
+  // Bounded: an attach that never settles (tab mid-navigation, busy renderer) would hang the whole command
+  return withTimeout(raw, CDP_TIMEOUT_MS, 'debugger attach')
+    .catch(async e => {
+      if (isTimeout(e)) {
+        // The attach can still land later, with no session here to own it (infobar stuck, no idle detach):
+        // detach it then, unless a newer session for the tab exists by then (it adopts the attachment)
+        raw.then(() => { if (!sessions.has(tabId)) chrome.debugger.detach({ tabId }).catch(() => {}); }, () => {});
+        throw e;
+      }
+      if (!/already attached/i.test(e?.message || '')) throw e;
+      // Survives a service worker restart where Chrome kept our attachment but this map was lost. Chrome words
+      // that "Another debugger is already attached"; a command only goes through an attachment that is ours, so
+      // one refused as "not attached" means someone else holds the tab: report that instead of adopting it
+      const ours = await withTimeout(chrome.debugger.sendCommand({ tabId }, 'Page.getNavigationHistory'), CDP_TIMEOUT_MS, 'debugger attach check')
+        .then(() => true, err => !/not attached/i.test(err?.message || ''));
+      if (!ours) throw e;
+    })
+    .then(() => {
+      s.attached = true;
+      // Not awaited: Page.enable waits behind a dialog that's already open, and attach must not
+      chrome.debugger.sendCommand({ tabId }, 'Page.enable').catch(() => {});
+    })
+    .finally(() => { s.attaching = null; });
 }
 
 function release(s, { keep = true } = {}) {
@@ -59,6 +80,9 @@ function detachNow(s) {
   clearTimeout(s.idleTimer);
   if (sessions.get(s.tabId) !== s) return; // already gone (onDetach or replaced)
   sessions.delete(s.tabId);
+  // Chrome fires no onDetach for our own detach, so the dialog bookkeeping ends here too: a dialog the user closes
+  // while we're detached would otherwise fail every later call on the tab with "showing a dialog"
+  dialogs.delete(s.tabId);
   if (s.attached) { s.attached = false; chrome.debugger.detach({ tabId: s.tabId }).catch(() => {}); }
 }
 
@@ -75,6 +99,8 @@ chrome.debugger.onDetach.addListener(({ tabId }) => {
 // Run fn(cmd) with the tab's debugger session. cmd(method, params, ms, label) is a timed sendCommand.
 // Attach errors (incl. the foreign-extension-frame refusal) propagate so callers can fall back.
 // keep=false detaches right after (bulk scans); any timeout drops the session so a hung command dies with it.
+// A pinned session (capture, viewport, visible mode) is only dropped when its last pin ends: detaching would
+// take the pin owner's state (emulation, injected script, event stream) with it.
 export async function withDebugger(tabId, fn, { keep = true, allowDialog = false } = {}) {
   const s = await acquire(tabId);
   const cmd = (method, params, ms = CDP_TIMEOUT_MS, label = method) =>
@@ -84,7 +110,7 @@ export async function withDebugger(tabId, fn, { keep = true, allowDialog = false
     if (!allowDialog && dialogs.has(tabId)) throw new Error(dialogError(dialogs.get(tabId)));
     return await fn(cmd);
   } catch (e) {
-    if (/timed out/.test(e?.message || '')) {
+    if (isTimeout(e)) {
       // A dialog that opened during the call is why it hung; keep the session so the dialog can be handled
       if (dialogs.has(tabId)) throw new Error(dialogError(dialogs.get(tabId)));
       s.dropAfter = true;

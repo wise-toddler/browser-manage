@@ -1,7 +1,7 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
 import { withDebugger, inPage, getDialog } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText } from './page.js';
-import { sleep, isForeignFrameError, focusBlocked } from './util.js';
+import { sleep, isForeignFrameError, focusBlocked, isTimeout, TimeoutError } from './util.js';
 import { refSelector } from './read.js';
 import { setVisible, isVisibleMode } from './visible.js';
 
@@ -124,7 +124,8 @@ async function cdpInput(tabId, p, cmd, hidden) {
     try {
       await cmd(method, params, hidden ? HIDDEN_KEY_TIMEOUT_MS : undefined);
     } catch (e) {
-      if (hidden && /timed out/.test(e.message)) throw new Error(`${what} timed out on a hidden tab; not retried (it may still arrive when the tab wakes)`);
+      // Still a TimeoutError, so the stuck session is dropped
+      if (hidden && isTimeout(e)) throw new TimeoutError(`${what} timed out on a hidden tab; not retried (it may still arrive when the tab wakes)`);
       throw e;
     }
   };

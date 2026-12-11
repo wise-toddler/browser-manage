@@ -17,11 +17,19 @@ export async function editTabs(fn, tries = 10) {
 
 export const CDP_TIMEOUT_MS = 8000;
 
+// What withTimeout rejects with. Checked by class, not message text: callers that re-word a timeout throw one too,
+// so the debugger session still gets dropped (cdp.js)
+export class TimeoutError extends Error {}
+export const isTimeout = e => e instanceof TimeoutError;
+
 // A stuck call must reject so the caller can recover (and the debugger session gets dropped);
 // otherwise every later command on the tab queues behind it
 export function withTimeout(p, ms, label) {
   p.catch(() => {});
-  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${label} timed out after ${ms}ms`)), ms))]);
+  let timer;
+  const expire = new Promise((_, rej) => { timer = setTimeout(() => rej(new TimeoutError(`${label} timed out after ${ms}ms`)), ms); });
+  // Cleared once p settles: hot loops (frame pumps) would otherwise pile up one pending timer per call
+  return Promise.race([p, expire]).finally(() => clearTimeout(timer));
 }
 
 // debugger.attach refuses any tab holding another extension's frame (e.g. an injected overlay iframe),

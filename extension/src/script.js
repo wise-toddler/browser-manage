@@ -3,7 +3,7 @@
 // the list is only editable from the popup, so the MCP side cannot widen it again.
 import { withDebugger, inPage } from './cdp.js';
 import { pageEval } from './page.js';
-import { isForeignFrameError, withTimeout } from './util.js';
+import { isForeignFrameError, withTimeout, isTimeout, TimeoutError } from './util.js';
 
 const SCRIPT_TIMEOUT_MS = 8000;
 const SCRIPT_TIMEOUT_MAX_MS = 60000;
@@ -88,7 +88,8 @@ async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RE
     // A timeout drops the debugger session, which is what cancels a still-pending evaluate
     const started = Date.now();
     const left = () => Math.max(1, timeoutMs - (Date.now() - started));
-    const timedOut = e => { throw /timed out/.test(e?.message || '') ? new Error(`script timed out after ${timeoutMs}ms.${THROTTLE_HINT}`) : e; };
+    // Re-worded, still a TimeoutError: that is what makes withDebugger drop the session
+    const timedOut = e => { throw isTimeout(e) ? new TimeoutError(`script timed out after ${timeoutMs}ms.${THROTTLE_HINT}`) : e; };
     const evaluate = expression => cmd('Runtime.evaluate', { expression, objectGroup: 'bm-script', awaitPromise: true, replMode: true }, left(), 'script').catch(timedOut);
     const describe = r => r.exceptionDetails.exception?.description || r.exceptionDetails.text;
     let r = await evaluate(code);
