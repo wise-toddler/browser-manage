@@ -1,9 +1,10 @@
 // --- Screenshots via the debugger, so background tabs work without activating them ---
 import { withDebugger, inPage } from './cdp.js';
 import { saveScroll, restoreScroll } from './page.js';
-import { isForeignFrameError, sleep } from './util.js';
+import { isForeignFrameError, sleep, withTimeout, CDP_TIMEOUT_MS } from './util.js';
 import { refSelector } from './read.js';
 import { getViewportOverride } from './viewport.js';
+import { isVisibleMode } from './visible.js';
 
 const OFFSCREEN_SHOT_TIMEOUT_MS = 20000;
 // Past ~8k CSS px (16k device px at 2x) the GPU texture limit makes capture fail, and the image is 10MB+ anyway;
@@ -62,7 +63,11 @@ export async function screenshotTab(tabId, p = {}) {
       // dpr: image px per CSS px, so callers (recordings) can map viewport coordinates onto the image
       const { vis, dpr } = (await cmd('Runtime.evaluate', { expression: '({ vis: document.visibilityState, dpr: devicePixelRatio })', returnByValue: true })).result.value;
       const base = { format, dpr, ...(viewport ? { viewport } : {}) };
-      if (vis === 'visible' && !fullPage) {
+      // Emulated focus (hidden-tab input, paint) makes a background page report visible for the rest of the session,
+      // and a plain capture of a tab that paints no frames hangs: trust 'visible' only for the active tab, or one
+      // whose frames visible mode streams
+      const painting = isVisibleMode(tabId) || (await chrome.tabs.get(tabId)).active;
+      if (vis === 'visible' && painting && !fullPage) {
         if (!crop) {
           // Visible tab: grab the composited frame as-is. No clip/captureBeyondViewport means no viewport
           // emulation, so it's fast on long pages and never touches scroll positions
@@ -82,6 +87,7 @@ export async function screenshotTab(tabId, p = {}) {
       // render offscreen. That temporarily resizes the viewport, which clamps 100vh app-shell scrollers
       // (Grafana, GCP) to the top, so every scroll position is saved first and put back afterwards
       await cmd('Runtime.evaluate', { expression: `(${saveScroll})()` });
+      let restored = true, out;
       try {
         let clip, extra = {};
         if (crop) {
@@ -104,12 +110,13 @@ export async function screenshotTab(tabId, p = {}) {
         }
         // Offscreen capture renders the whole page even with a viewport clip, so long pages need more time
         const { data } = await cmd('Page.captureScreenshot', { format, clip, captureBeyondViewport: true, ...q }, OFFSCREEN_SHOT_TIMEOUT_MS);
-        return { data, fullPage, ...extra, ...base };
+        out = { data, fullPage, ...extra, ...base };
       } finally {
         // Let the viewport return to its real size first, or the restore lands on the enlarged layout
         await sleep(150);
-        try { await cmd('Runtime.evaluate', { expression: `(${restoreScroll})()` }); } catch {}
+        restored = await cmd('Runtime.evaluate', { expression: `(${restoreScroll})()` }).then(() => true, () => false);
       }
+      return restored ? out : { ...out, warning: "the page's scroll positions may not have been put back after the capture" };
     });
   } catch (e) {
     if (!isForeignFrameError(e)) return { error: e.message };
@@ -119,7 +126,7 @@ export async function screenshotTab(tabId, p = {}) {
     if (!tab.active || win.state === 'minimized') {
       return { error: "Debugger blocked by another extension's frame in this tab, so the only capture path is the visible window. The tab must be visible; bringing it to front takes focus of the user's window and needs browser_action action=activate with allow_focus=true." };
     }
-    const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format, ...(format === 'jpeg' ? { quality } : {}) });
+    const url = await withTimeout(chrome.tabs.captureVisibleTab(tab.windowId, { format, ...(format === 'jpeg' ? { quality } : {}) }), CDP_TIMEOUT_MS, 'captureVisibleTab');
     const dpr = await inPage(tabId, () => devicePixelRatio).catch(() => undefined);
     const unsupported = fullPage ? ' (full_page unsupported here, viewport only)' : crop ? ' (crop unsupported here, whole viewport)' : '';
     return { data: url.split(',')[1], format, fullPage: false, dpr, mode: `captureVisibleTab${unsupported}` };

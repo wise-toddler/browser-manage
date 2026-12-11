@@ -98,9 +98,59 @@ assert.deepStrictEqual(await withDebugger(20, cmd => cmd('B')), { method: 'B' })
 slowAttach.set(22, 8300);
 const late = assert.rejects(withDebugger(22, cmd => cmd('A')), /debugger attach timed out/);
 
+const { debugCapture } = await import('./src/debug.js');
+const { setViewport } = await import('./src/viewport.js');
+const { setVisible, isVisibleMode } = await import('./src/visible.js');
+const { doAction } = await import('./src/actions.js');
+const methods = tab => sent.filter(([t]) => t === tab).map(([, m]) => m);
+
+// Two capture starts at once pin once between them, so one stop releases the session
+const starts = await Promise.all([debugCapture(31, { mode: 'start' }), debugCapture(31, { mode: 'start' })]);
+assert.deepStrictEqual(starts.map(r => !!r.already).sort(), [false, true], JSON.stringify(starts));
+await debugCapture(31, { mode: 'stop' });
+assert.strictEqual(count('detach', 31), 1, 'capture pin balanced');
+
+// Same for two first-time viewport sets and one reset
+const sets = await Promise.all([setViewport(32, { width: 400, height: 400 }), setViewport(32, { width: 500, height: 500 })]);
+assert.ok(sets.every(r => r.ok), JSON.stringify(sets));
+await setViewport(32, { reset: true });
+assert.strictEqual(count('detach', 32), 1, 'viewport pin balanced');
+
+// Visible mode: an off sent right after an on wins (they run in order), and the session is released
+const [on, off] = await Promise.all([setVisible(33, { ms: 5000 }), setVisible(33, { ms: 0 })]);
+assert.ok(on.ok && on.visible && off.stopped, JSON.stringify([on, off]));
+assert.strictEqual(isVisibleMode(33), false);
+assert.strictEqual(count('detach', 33), 1, 'visible pin balanced');
+
+// A failed start undoes what it set up even while another pin (a capture) keeps the session alive
+await debugCapture(34, { mode: 'start' });
+failing.add('Page.startScreencast');
+assert.match((await setVisible(34, { ms: 5000 })).error, /visible mode failed: Page.startScreencast failed/);
+failing.delete('Page.startScreencast');
+assert.ok(methods(34).includes('Page.removeScriptToEvaluateOnNewDocument'), 'spoof script removed');
+assert.ok(sent.some(([t, m, p]) => t === 34 && m === 'Runtime.evaluate' && p.expression.includes('__bmVisible.off')), 'live page unspoofed');
+assert.strictEqual(isVisibleMode(34), false);
+await debugCapture(34, { mode: 'stop' });
+assert.strictEqual(count('detach', 34), 1, 'the capture still held its own pin, now released');
+
+// Stopping says so when the page may still be spoofed
+assert.ok((await setVisible(35, { ms: 5000 })).ok);
+failing.add('Runtime.evaluate');
+const stopped = await setVisible(35, { ms: 0 });
+failing.delete('Runtime.evaluate');
+assert.ok(stopped.ok && stopped.visible === false && /may still think it is visible/.test(stopped.warning), JSON.stringify(stopped));
+
+// paint on a tab in visible mode leaves visible mode's screencast running
+assert.ok((await setVisible(36, { ms: 5000 })).ok);
+const painted = await doAction(36, { action: 'paint', ms: 100, wait: 0 }, { source: 'native' });
+assert.deepStrictEqual([painted.ok, painted.method], [true, 'visible-mode'], JSON.stringify(painted));
+assert.ok(!methods(36).includes('Page.stopScreencast'), 'visible mode screencast not stopped');
+assert.ok(isVisibleMode(36));
+await setVisible(36, { ms: 0 });
+
 await late;
 await new Promise(r => setTimeout(r, 600));
 assert.strictEqual(count('detach', 22), 1, 'late attach detached');
 
-console.log('cdp session manager OK');
+console.log('cdp session manager + pin owners OK');
 process.exit(0); // idle-detach timers would otherwise keep node alive for 30s

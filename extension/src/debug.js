@@ -1,7 +1,7 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
 import { withDebugger, pin, unpin } from './cdp.js';
-import { isForeignFrameError, sleep } from './util.js';
+import { isForeignFrameError, sleep, serialByKey } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
@@ -12,6 +12,9 @@ const DURATION_MAX_MS = 60000;
 // tabId -> capture. A stopped capture keeps its buffers (active=false) so it can still be read after the
 // session is released and the infobar is gone; it's replaced by the next start, dropped when the tab closes
 const captures = new Map();
+// Start and stop run one at a time per tab: two starts racing past the "already on" check would both pin, and
+// the single stop leaves one pin behind (infobar forever, no idle detach)
+const serial = serialByKey();
 
 export function newCapture(now = Date.now()) {
   return { startedAt: now, active: true, console: [], network: new Map(), dropped: { console: 0, network: 0 } };
@@ -132,6 +135,7 @@ const BLOCKED = "Console/network capture needs the debugger, which this tab refu
 async function waitComplete(tabId) {
   const end = Date.now() + LOAD_WAIT_MS;
   while (Date.now() < end) {
+    // A closed tab ends the wait; the caller's next step reports it
     try { if ((await chrome.tabs.get(tabId)).status === 'complete') return; } catch { return; }
     await sleep(150);
   }
@@ -146,6 +150,18 @@ function status(tabId) {
 }
 
 async function start(tabId, reload, durationMs) {
+  const refused = await serial(tabId, () => begin(tabId, reload));
+  if (refused) return refused;
+  if (reload) { await sleep(300); await waitComplete(tabId); }
+  if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload };
+  // One-shot: record for durationMs, then release the session so the infobar goes away; buffers stay readable
+  await sleep(Math.min(durationMs, DURATION_MAX_MS));
+  await stop(tabId);
+  return { ...status(tabId), started: true, reloaded: !!reload, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
+}
+
+// Pin the session and turn the domains on: null once capturing, else the result to return (already on, error)
+async function begin(tabId, reload) {
   if (captures.get(tabId)?.active) return { ...status(tabId), already: true };
   try {
     await pin(tabId);
@@ -153,6 +169,7 @@ async function start(tabId, reload, durationMs) {
     return { error: isForeignFrameError(e) ? BLOCKED : e.message };
   }
   // Buffer before enabling: Runtime.enable replays console messages logged so far, Log.enable its entries
+  const prev = captures.get(tabId);
   captures.set(tabId, newCapture());
   try {
     await withDebugger(tabId, async cmd => {
@@ -162,23 +179,22 @@ async function start(tabId, reload, durationMs) {
       if (reload) await cmd('Page.reload', { ignoreCache: false });
     });
   } catch (e) {
-    captures.delete(tabId);
+    // The stopped capture this one replaced stays readable
+    if (prev) captures.set(tabId, prev); else captures.delete(tabId);
     unpin(tabId);
     return { error: isForeignFrameError(e) ? BLOCKED : e.message };
   }
-  if (reload) { await sleep(300); await waitComplete(tabId); }
-  if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload };
-  // One-shot: record for durationMs, then release the session so the infobar goes away; buffers stay readable
-  await sleep(Math.min(durationMs, DURATION_MAX_MS));
-  await stop(tabId);
-  return { ...status(tabId), started: true, reloaded: !!reload, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
+  return null;
 }
 
-async function stop(tabId) {
+const stop = tabId => serial(tabId, () => end(tabId));
+
+async function end(tabId) {
   const cap = captures.get(tabId);
   if (!cap?.active) return { capturing: false, stopped: false };
   cap.active = false;
   cap.endedAt = Date.now();
+  // Best effort: the session may be gone already, and the unpin below ends it (and its events) anyway
   try { await withDebugger(tabId, async cmd => { await cmd('Network.disable'); await cmd('Log.disable'); }); } catch {}
   unpin(tabId);
   return { capturing: false, stopped: true, console: cap.console.length, network: cap.network.size };

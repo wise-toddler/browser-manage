@@ -32,6 +32,19 @@ export function withTimeout(p, ms, label) {
   return Promise.race([p, expire]).finally(() => clearTimeout(timer));
 }
 
+// Calls for one key run one after another, each once the previous one settled: per-tab state that is checked,
+// then awaited on (a pin), then recorded can't be changed by a second call in between
+export function serialByKey() {
+  const tails = new Map();
+  return (key, fn) => {
+    const run = (tails.get(key) || Promise.resolve()).then(fn);
+    const tail = run.then(() => {}, () => {});
+    tails.set(key, tail);
+    tail.then(() => { if (tails.get(key) === tail) tails.delete(key); });
+    return run;
+  };
+}
+
 // debugger.attach refuses any tab holding another extension's frame (e.g. an injected overlay iframe),
 // which kills every CDP tool on that tab; callers fall back to debugger-free APIs
 export const isForeignFrameError = e => /URL of different extension/.test(e?.message || '');

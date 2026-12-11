@@ -2,9 +2,11 @@
 // Emulation lives in the debugger session: the override disappears the moment it detaches, so a tab
 // with an override keeps its session pinned until reset (the debugging infobar stays up meanwhile)
 import { withDebugger, pin, unpin } from './cdp.js';
-import { isForeignFrameError } from './util.js';
+import { isForeignFrameError, serialByKey } from './util.js';
 
 const overrides = new Map(); // tabId -> { width, height, dpr, mobile }
+// One change at a time per tab: two first-time sets would both pin, and the single reset unpins once
+const serial = serialByKey();
 
 export const getViewportOverride = tabId => overrides.get(tabId) || null;
 
@@ -20,6 +22,10 @@ async function measure(cmd) {
 // p: { width, height, dpr=1, mobile=false } sets; { reset: true } clears; neither reports the current state
 export async function setViewport(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
+  return serial(tabId, () => applyViewport(tabId, p));
+}
+
+async function applyViewport(tabId, p) {
   const current = overrides.get(tabId) || null;
   try {
     if (p.reset) {

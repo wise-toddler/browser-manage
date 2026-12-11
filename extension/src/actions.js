@@ -3,7 +3,7 @@ import { withDebugger, inPage, getDialog } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText } from './page.js';
 import { sleep, isForeignFrameError, focusBlocked, isTimeout, TimeoutError } from './util.js';
 import { refSelector } from './read.js';
-import { setVisible, isVisibleMode } from './visible.js';
+import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
 
 const KEY_CODES = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32 };
 const INPUT_ACTIONS = ['click', 'type', 'key', 'scroll'];
@@ -50,15 +50,12 @@ const NO_INPUT_WARNING = 'no input event reached the page while typing: the text
 // Mac editing shortcuts only act when the key event names the editing command (the renderer doesn't map them)
 const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo' };
 const IS_MAC = /Mac/.test(navigator.userAgent);
-// Tabs whose debugger session has focus emulation on (see cdpAction); the session ending resets it. Only saves
-// re-sending it: a worker restart forgets this set, and turning emulation on again is harmless
-const focusEmulated = new Set();
-chrome.debugger.onDetach.addListener(({ tabId }) => focusEmulated.delete(tabId));
 
 // A hidden tab renders no frames, so requestAnimationFrame never runs and apps that apply input on the next
 // frame (Google Sheets) never do. An offscreen capture makes the renderer produce a few frames
 async function pumpFrames(cmd, n = 2) {
   for (let i = 0; i < n; i++) {
+    // A nudge, not a step that must work: the input that follows has its own timeout guard
     await cmd('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 }, captureBeyondViewport: true }, HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
   }
 }
@@ -105,11 +102,10 @@ async function cdpAction(tabId, p, cmd) {
     }
   }
   // Editors check that their document has focus before taking input; a hidden tab's document doesn't. It stays
-  // on for the session: switching it off between steps blurs the page and editors drop their state
-  if (hidden && !focusEmulated.has(tabId)) {
-    await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    focusEmulated.add(tabId);
-  }
+  // on for the session: switching it off between steps blurs the page and editors drop their state. Sent on every
+  // hidden action (turning it on again is a no-op): a remembered "already on" outlived sessions we detached
+  // ourselves. Best effort: plain fields take input without it, and type warns when no input reached the page
+  if (hidden) await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
   const out = await cdpInput(tabId, p, cmd, hidden);
   if (hidden && !out.error) await pumpFrames(cmd);
   return out;
@@ -265,8 +261,8 @@ async function reloadTab(tabId, p) {
   let accepted = false;
   const onEvent = ({ tabId: t }, method, params) => {
     if (t === tabId && method === 'Page.javascriptDialogOpening' && params.type === 'beforeunload') {
-      accepted = true;
-      chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+      // acceptedBeforeunload is reported only for an accept that went through
+      chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept: true }).then(() => { accepted = true; }, () => {});
     }
   };
   chrome.debugger.onEvent.addListener(onEvent);
@@ -274,7 +270,7 @@ async function reloadTab(tabId, p) {
     const r = await withDebugger(tabId, async cmd => {
       const open = getDialog(tabId);
       if (open && open.type !== 'beforeunload') return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
-      if (open) { accepted = true; await cmd('Page.handleJavaScriptDialog', { accept: true }); return {}; }
+      if (open) { await cmd('Page.handleJavaScriptDialog', { accept: true }); accepted = true; return {}; }
       await cmd('Page.enable');
       await cmd('Page.reload', { ignoreCache: !!p.hard });
       return {};
@@ -294,12 +290,18 @@ async function paintFor(tabId, p) {
   const ms = Math.min(Math.max(Number(p.ms) || 3000, 100), 15000);
   return withDebugger(tabId, async cmd => {
     await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    focusEmulated.add(tabId);
     const end = Date.now() + ms;
     let frames = 0;
     if (p.method === 'pump') {
       while (Date.now() < end) { await pumpFrames(cmd, 1); frames++; await sleep(50); }
       return { ok: true, method: 'pump', ms, frames };
+    }
+    // Visible mode already streams frames for this tab through the same session's screencast: starting or stopping
+    // one here would end its stream, so the page just gets the time
+    if (isVisibleMode(tabId)) {
+      const before = visibleFrames(tabId);
+      await sleep(ms);
+      return { ok: true, method: 'visible-mode', ms, frames: Math.max(0, visibleFrames(tabId) - before) };
     }
     const onEvent = ({ tabId: t }, method, params) => {
       if (t !== tabId || method !== 'Page.screencastFrame') return;
@@ -312,7 +314,8 @@ async function paintFor(tabId, p) {
       await cmd('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 });
       await sleep(Math.max(0, end - Date.now()));
     } finally {
-      await cmd('Page.stopScreencast').catch(() => {});
+      // Visible mode may have started meanwhile, on this same screencast: leave it running then
+      if (!isVisibleMode(tabId)) await cmd('Page.stopScreencast').catch(() => {});
       chrome.debugger.onEvent.removeListener(onEvent);
     }
     return { ok: true, method: 'screencast', ms, frames };
