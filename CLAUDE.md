@@ -50,7 +50,7 @@ browser-manage/
 │   ├── src/main.js            # native port + the single action registry (native + popup)
 │   ├── src/cdp.js             # shared debugger sessions (refcounted, idle detach, pin)
 │   ├── src/page.js            # self-contained in-page functions (serialized into tabs)
-│   ├── src/{actions,capture,script,tabs,tracking,util}.js
+│   ├── src/{actions,capture,script,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
 │   └── *.test.js / *.test.mjs # node tests, no deps
 ├── native-host/host.py        # native messaging <-> Unix socket (/tmp/tab-manager-<profile>.sock)

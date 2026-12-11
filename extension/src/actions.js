@@ -3,6 +3,7 @@ import { withDebugger, inPage, getDialog } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText } from './page.js';
 import { sleep, isForeignFrameError, focusBlocked } from './util.js';
 import { refSelector } from './read.js';
+import { setVisible, isVisibleMode } from './visible.js';
 
 const KEY_CODES = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32 };
 const INPUT_ACTIONS = ['click', 'type', 'key', 'scroll'];
@@ -95,7 +96,8 @@ async function cdpAction(tabId, p, cmd) {
     // synthetic events. Only mouse actions need hit-testing on a frame, so click/scroll take the DOM path there
     // real=true asks for real CDP mouse input on a hidden tab anyway (some controls ignore synthetic clicks); it's
     // guarded like hidden keys and gets frames pumped around it
-    if (hidden && (p.action === 'scroll' || (p.action === 'click' && !p.real))) {
+    // Visible mode streams frames for the tab, so its clicks and scrolls go in as real input (isTrusted) instead
+    if (hidden && !isVisibleMode(tabId) && (p.action === 'scroll' || (p.action === 'click' && !p.real))) {
       const mode = 'dom-fallback (tab hidden)';
       const r = (await cmd('Runtime.evaluate', { expression: `(${domAction})(${JSON.stringify(p)})`, returnByValue: true, userGesture: true })).result.value;
       if (r !== 'ok' && !r?.ok) return { error: r === 'no element' && p.selector ? notFound(p) : `${p.action} (${mode}): ${r}` };
@@ -175,7 +177,7 @@ async function cdpInput(tabId, p, cmd, hidden) {
           await input('Input.dispatchMouseEvent', { type, x, y, ...extra }, `click ${type}`);
         }
         await pumpFrames(cmd, 1);
-        return settled(tabId, p, { mode: 'cdp mouse (tab hidden, real)', at: { x: Math.round(x), y: Math.round(y) }, hit });
+        return settled(tabId, p, { mode: isVisibleMode(tabId) ? 'cdp mouse (visible mode, real)' : 'cdp mouse (tab hidden, real)', at: { x: Math.round(x), y: Math.round(y) }, hit });
       }
       await mouse('mouseMoved', x, y);
       await mouse('mousePressed', x, y, { button, clickCount });
@@ -362,6 +364,7 @@ export async function doAction(tabId, p, ctx) {
     }
     if (p.action === 'reload') return await reloadTab(tabId, p);
     if (p.action === 'paint') return await paintFor(tabId, p);
+    if (p.action === 'visible') return await setVisible(tabId, p);
     if (p.action === 'dialog') return await handleDialog(tabId, p);
     if (p.action === 'back' || p.action === 'forward') {
       await (p.action === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
