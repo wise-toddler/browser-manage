@@ -148,8 +148,8 @@ def path_policy_error(path: str) -> str | None:
     while ids:
         with contextlib.suppress(OSError):
             st = os.stat(a)
-            if (label := ids.get((st.st_dev, st.st_ino))):
-                return f"it is inside {label}"
+            if (hit := ids.get((st.st_dev, st.st_ino))):
+                return f"it is inside {hit}"
         if (parent := os.path.dirname(a)) == a:
             break
         a = parent
