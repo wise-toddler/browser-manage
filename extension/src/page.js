@@ -108,6 +108,7 @@ export function markByText(text) {
   const want = clean(text);
   if (!want) return { error: 'text is empty' };
   const MARK = 'data-bm-text';
+  // Same list as snapshotPage's find fallback (page_copies.test.mjs keeps the copies equal)
   const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
     '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
     '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
@@ -228,10 +229,10 @@ export function restoreScroll() {
 export function cropBox(sel, clip, scroll) {
   let r;
   if (sel) {
-    const deepQuery = (s, root = document) => {
-      const hit = root.querySelector(s);
+    const deepQuery = (sel, root = document) => {
+      const hit = root.querySelector(sel);
       if (hit) return hit;
-      for (const x of root.querySelectorAll('*')) if (x.shadowRoot) { const h = deepQuery(s, x.shadowRoot); if (h) return h; }
+      for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
       return null;
     };
     const e = deepQuery(sel);
@@ -280,6 +281,10 @@ export function snapshotPage(opts) {
   try {
     const { mode = 'tree', filter = 'interactive', maxChars = 30000, ref = null, query = '' } = opts || {};
     const ATTR = 'data-bm-ref', NEXT = 'data-bm-ref-next';
+    // Elements that take a click; the same list as markByText's (page_copies.test.mjs keeps the copies equal)
+    const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
+      '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
+      '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
     const deepQuery = (sel, root = document) => {
       const hit = root.querySelector(sel);
       if (hit) return hit;
@@ -340,7 +345,7 @@ export function snapshotPage(opts) {
       if (el.tagName === 'IMG' && el.alt) return clean(el.alt);
       if (role === 'img' && el.querySelector && el.querySelector('title')) return clean(el.querySelector('title').textContent);
       if (role === 'button' && el.tagName === 'INPUT' && el.value) return clean(el.value);
-      if (NAME_FROM_CONTENT.has(role) || role === 'clickable') {
+      if (NAME_FROM_CONTENT.has(role)) {
         const t = clean(el.innerText || el.textContent);
         if (t) return t;
       }
@@ -367,9 +372,16 @@ export function snapshotPage(opts) {
       const nowNamed = named || (include && NAME_FROM_CONTENT.has(role));
       for (const c of childrenOf(el)) walk(c, include ? depth + 1 : depth, nowNamed);
     };
+    const meta = {
+      url: location.href, title: document.title,
+      scroll: { y: Math.round(scrollY), height: document.scrollingElement ? document.scrollingElement.scrollHeight : 0, viewport: innerHeight },
+    };
+    // find's query words, checked before the walk: an empty query would walk the whole page for nothing
+    const q = mode === 'find' ? clean(query).toLowerCase() : '';
+    const tokens = q.split(/[^\p{L}\p{N}]+/u).filter(t => t.length > 1);
+    if (mode === 'find' && !tokens.length) return { ...meta, error: 'query is empty' };
     const start = ref != null ? deepQuery(`[${ATTR}="${String(ref).replace(/\D/g, '')}"]`) : document.body;
     if (ref != null && !start) return { error: `ref ${ref} not found (page changed? read the page again)` };
-    walk(start, 0, false);
 
     const root = document.documentElement;
     let next = parseInt(root.getAttribute(NEXT) || '1', 10) || 1;
@@ -385,8 +397,7 @@ export function snapshotPage(opts) {
       const bits = [`${indent}${n.role}${name ? ` "${name.replace(/"/g, "'")}"` : ''} [ref=${refOf(el)}]`];
       if (n.role === 'heading') bits.push(`level=${el.getAttribute('aria-level') || el.tagName.slice(1)}`);
       if ('value' in el && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'].includes(n.role) && el.value) bits.push(`value="${cut(String(el.value), 60)}"`);
-      if (el.placeholder && !name) bits.push(`placeholder="${cut(el.placeholder, 60)}"`);
-      else if (el.placeholder) bits.push(`placeholder="${cut(el.placeholder, 40)}"`);
+      if (el.placeholder) bits.push(`placeholder="${cut(el.placeholder, name ? 40 : 60)}"`);
       if (el.checked || el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true') bits.push('checked');
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') bits.push('disabled');
       if (el.getAttribute('aria-expanded')) bits.push(`expanded=${el.getAttribute('aria-expanded')}`);
@@ -400,14 +411,8 @@ export function snapshotPage(opts) {
       return bits.join(' ');
     };
 
-    const meta = {
-      url: location.href, title: document.title,
-      scroll: { y: Math.round(scrollY), height: document.scrollingElement ? document.scrollingElement.scrollHeight : 0, viewport: innerHeight },
-    };
-    if (mode === 'find') {
-      const q = clean(query).toLowerCase();
-      const tokens = q.split(/[^\p{L}\p{N}]+/u).filter(t => t.length > 1);
-      if (!tokens.length) return { ...meta, error: 'query is empty' };
+    // find: nodes scored by how many query words their role, name and attributes hold; the best 20, as lines
+    const findResult = () => {
       const scored = [];
       nodes.forEach((n, i) => {
         const name = n.role ? nameOf(n.el, n.role) : n.text;
@@ -423,37 +428,46 @@ export function snapshotPage(opts) {
         if (n.interactive) score += 0.2;
         scored.push({ n, score, i });
       });
-      if (!scored.length) {
-        // Nothing matched by role and name: plain text the walk skipped (inside a named node, or reported hidden in
-        // a tab that never painted), listed as its nearest clickable ancestor so the ref can be clicked
-        const seen = new Set();
-        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        for (let t; (t = w.nextNode()) && scored.length < 20;) {
-          const txt = clean(t.textContent), low = txt.toLowerCase();
-          const el = t.parentElement;
-          if (!el || SKIP.has(el.tagName) || !(low.includes(q) || tokens.every(k => low.includes(k)))) continue;
-          let target = el.closest('a[href],button,summary,label,[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[onclick],[tabindex]:not([tabindex="-1"])');
-          if (!target) for (let x = el, up = 0; x && x !== document.body && up < 6; x = x.parentElement, up++) if (getComputedStyle(x).cursor === 'pointer') target = x;
-          target ||= el;
-          if (seen.has(target)) continue;
-          seen.add(target);
-          scored.push({ n: { el: target, role: roleOf(target) || 'text', name: txt, interactive: false }, score: 0, i: scored.length });
-        }
-      }
+      if (!scored.length) scored.push(...textFallback());
       scored.sort((a, b) => b.score - a.score || a.i - b.i);
-      const top = scored.slice(0, 20);
-      const out = top.map(s => lineOf(s.n, ''));
-      root.setAttribute(NEXT, String(next));
-      return { ...meta, matches: scored.length, lines: out };
-    }
+      return { matches: scored.length, lines: scored.slice(0, 20).map(s => lineOf(s.n, '')) };
+    };
+    // Nothing matched by role and name: plain text the walk skipped (inside a named node, or reported hidden in
+    // a tab that never painted), listed as its nearest clickable ancestor so the ref can be clicked
+    const textFallback = () => {
+      const found = [], seen = new Set();
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let t; (t = w.nextNode()) && found.length < 20;) {
+        const txt = clean(t.textContent), low = txt.toLowerCase();
+        const el = t.parentElement;
+        if (!el || SKIP.has(el.tagName) || !(low.includes(q) || tokens.every(k => low.includes(k)))) continue;
+        let target = el.closest(CLICKABLE);
+        if (!target) for (let x = el, up = 0; x && x !== document.body && up < 6; x = x.parentElement, up++) if (getComputedStyle(x).cursor === 'pointer') target = x;
+        target ||= el;
+        if (seen.has(target)) continue;
+        seen.add(target);
+        found.push({ n: { el: target, role: roleOf(target) || 'text', name: txt, interactive: false }, score: 0, i: found.length });
+      }
+      return found;
+    };
+    // tree: one indented line per node, whole lines up to maxChars
+    const treeResult = () => {
+      const lines = nodes.map(n => lineOf(n, '  '.repeat(n.depth)));
+      const total = lines.reduce((sum, l) => sum + l.length + 1, 0);
+      const kept = [];
+      let used = 0;
+      for (const l of lines) {
+        if (used + l.length + 1 > maxChars) break;
+        kept.push(l);
+        used += l.length + 1;
+      }
+      return { nodes: lines.length, chars: total, truncated: kept.length < lines.length, tree: kept.join('\n') };
+    };
 
-    const lines = nodes.map(n => lineOf(n, '  '.repeat(n.depth)));
+    walk(start, 0, false);
+    const out = mode === 'find' ? findResult() : treeResult();
     root.setAttribute(NEXT, String(next));
-    let total = 0, kept = [];
-    for (const l of lines) total += l.length + 1;
-    let used = 0;
-    for (const l of lines) { if (used + l.length + 1 > maxChars) break; kept.push(l); used += l.length + 1; }
-    return { ...meta, nodes: lines.length, chars: total, truncated: kept.length < lines.length, tree: kept.join('\n') };
+    return { ...meta, ...out };
   } catch (e) {
     return { error: `read_page failed in page: ${e && e.message}` };
   }
@@ -517,10 +531,10 @@ export function describeUploadTarget(sel) {
 
 // upload, no-debugger fallback: build Files from base64 and assign them like a user pick (input + change fire)
 export function setInputFiles(sel, files) {
-  const deepQuery = (s, root = document) => {
-    const hit = root.querySelector(s);
+  const deepQuery = (sel, root = document) => {
+    const hit = root.querySelector(sel);
     if (hit) return hit;
-    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(s, e.shadowRoot); if (h) return h; }
+    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
     return null;
   };
   const el = deepQuery(sel);
