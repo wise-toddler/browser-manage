@@ -233,6 +233,9 @@ r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "action", {}, 18)
 assert r["extension_alive"] and not r["retryable"] and "may still have run" in r["error"], r
 replies[:] = [{"error": ipc.TIMEOUT_ERROR}, "pong", [{"id": 1}]]
 assert ipc._after_timeout({"pid": 1, "last_seen": 0}, "getTabs", {}, 10) == [{"id": 1}]
+replies[:] = ["pong"]
+r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "readConsole", {"tabId": 1, "clear": True}, 30)
+assert not r["retryable"] and "may still have run" in r["error"], r  # a read that clears isn't repeated
 replies[:] = [{"error": ipc.TIMEOUT_ERROR}] * 10
 r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "runScript", {}, 18)
 assert not r["extension_alive"] and not r["retryable"] and "still silent" in r["error"], r

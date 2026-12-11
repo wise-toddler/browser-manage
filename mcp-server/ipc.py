@@ -11,7 +11,8 @@ from typing import Any
 BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 TIMEOUT_ERROR = "timeout waiting for extension"
-# Actions that only read, so sending one again after a lost answer can't act twice
+# Actions that only read, so sending one again after a lost answer can't act twice (readConsole may start capture,
+# which is idempotent; readConsole with clear=true is not retried, see _after_timeout)
 READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStaleTabs", "readPage", "findInPage", "getPageText",
                      "screenshot", "readConsole", "getScriptInfo"}
 PING_TIMEOUT_S = 3
@@ -111,7 +112,8 @@ def _alive(entry: dict) -> bool:
 
 def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> Any:
     """A command got no answer: say whether the extension itself is alive, and retry a read once it is back."""
-    safe = action in READ_ONLY_ACTIONS
+    # A lost readConsole clear=true may already have emptied the buffer: a retry would return nothing
+    safe = action in READ_ONLY_ACTIONS and not (isinstance(payload, dict) and payload.get('clear'))
     if _alive(entry):
         # The worker answers, so this command is stuck on its tab (busy page, frozen tab), not the extension
         advice = "retrying is safe" if safe else "check the page before retrying: the action may still have run"

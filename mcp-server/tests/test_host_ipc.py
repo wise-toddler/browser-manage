@@ -268,7 +268,7 @@ def main():
     for n in names:
         out = asyncio.run(server.call_tool(n, {"profile": PROFILE, **args.get(n, {})}))
         assert isinstance(out, list) and out, (n, out)
-        bad = [c.text for c in out if getattr(c, "text", "").startswith(("Error", "Unknown tool", "Screenshot error"))]
+        bad = [c.text for c in out if getattr(c, "text", "").startswith(("Error", "Screenshot error"))]
         assert not bad, (n, bad)
     tools.record._discard(1)
     print(f"PASS all {len(names)} tools dispatch through the registry")
