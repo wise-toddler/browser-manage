@@ -93,7 +93,7 @@ try {
       detach: async () => {}, sendCommand: (_t, method, params) => send(method, params), onEvent: noop(),
       onDetach: { addListener: fn => detachListeners.push(fn) },
     },
-    tabs: { get: async id => ({ id, windowId: 1, active: true, status: 'complete', url: await evaluate('location.href') }) },
+    tabs: { get: async id => ({ id, windowId: 1, active: true, status: 'complete', url: await evaluate('location.href') }), update: async () => ({}) },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
   };
   const { readPage, findInPage, getPageText, waitFor, uploadFiles } = await import('./src/read.js');
@@ -200,11 +200,22 @@ try {
   assert(/timed out after 600ms/.test(r.error) && Date.now() - t0 < 2000, JSON.stringify(r));
   assert.match((await waitFor(TAB, {})).error, /needs selector/);
 
+  // visible mode: the live page is told it is visible (spoof installed), a second call extends, ms=0 removes it
+  const { setVisible } = await import('./src/visible.js');
+  r = await setVisible(TAB, { ms: 5000 });
+  assert(r.ok && r.visible && r.page === 'on', JSON.stringify(r));
+  assert.strictEqual(await evaluate("!!window.__bmVisible && document.visibilityState + '/' + document.hidden"), 'visible/false');
+  assert((await setVisible(TAB, { ms: 5000 })).extended);
+  r = await setVisible(TAB, { ms: 0 });
+  assert(r.ok && r.visible === false && r.stopped, JSON.stringify(r));
+  assert.strictEqual(await evaluate('typeof window.__bmVisible'), 'undefined');
+  assert.match((await setVisible(TAB, { ms: 0 })).note, /was not on/);
+
   // screenshots report dpr
   r = await screenshotTab(TAB, {});
   assert(r.data && typeof r.dpr === 'number', JSON.stringify({ ...r, data: r.data && r.data.length }));
 
-  console.log('page.test OK (read_page, find, page text, ref actions incl. shadow DOM + fallback, upload x2, wait_for, dpr)');
+  console.log('page.test OK (read_page, find, page text, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, dpr)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;
