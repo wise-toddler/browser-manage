@@ -1,7 +1,7 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
 import { withDebugger, pin, unpin } from './cdp.js';
-import { isForeignFrameError, sleep, serialByKey } from './util.js';
+import { isForeignFrameError, sleep, serialByKey, waitForComplete } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
@@ -135,15 +135,6 @@ chrome.tabs.onRemoved.addListener(tabId => { captures.delete(tabId); });
 
 const BLOCKED = "Console/network capture needs the debugger, which this tab refuses because another extension has a frame in it";
 
-async function waitComplete(tabId) {
-  const end = Date.now() + LOAD_WAIT_MS;
-  while (Date.now() < end) {
-    // A closed tab ends the wait; the caller's next step reports it
-    try { if ((await chrome.tabs.get(tabId)).status === 'complete') return; } catch { return; }
-    await sleep(150);
-  }
-}
-
 function status(tabId) {
   const cap = captures.get(tabId);
   if (!cap) return { capturing: false };
@@ -155,7 +146,10 @@ function status(tabId) {
 async function start(tabId, reload, durationMs) {
   const refused = await serial(tabId, () => begin(tabId, reload));
   if (refused) return refused;
-  if (reload) { await sleep(300); await waitComplete(tabId); }
+  if (reload) {
+    await sleep(300);
+    await waitForComplete(tabId, LOAD_WAIT_MS);
+  }
   if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload };
   // One-shot: record for durationMs, then release the session so the infobar goes away; buffers stay readable
   await sleep(Math.min(durationMs, DURATION_MAX_MS));

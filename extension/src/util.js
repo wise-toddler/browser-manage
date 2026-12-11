@@ -45,6 +45,17 @@ export function serialByKey() {
   };
 }
 
+// Poll until the tab's page has loaded: true, or false when ms ran out or the tab is gone (the caller's next
+// chrome.tabs call reports a closed tab)
+export async function waitForComplete(tabId, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { if ((await chrome.tabs.get(tabId)).status === 'complete') return true; } catch { return false; }
+    await sleep(150);
+  }
+  return false;
+}
+
 // debugger.attach refuses any tab holding another extension's frame (e.g. an injected overlay iframe),
 // which kills every CDP tool on that tab; callers fall back to debugger-free APIs
 export const isForeignFrameError = e => /URL of different extension/.test(e?.message || '');

@@ -1,6 +1,6 @@
 // --- Tab listing, open/close/group, memory, and the popup's pending-changes preview ---
 import { withDebugger } from './cdp.js';
-import { editTabs, sleep, isBrowserPage } from './util.js';
+import { editTabs, isBrowserPage, waitForComplete } from './util.js';
 import { markExtensionClosing, unmarkExtensionClosing } from './tracking.js';
 
 // Known memory-heavy URL patterns
@@ -71,12 +71,7 @@ export async function ensureLoaded(tabId) {
   const run = loadQueue.then(async () => {
     const t = await chrome.tabs.get(tabId);
     if (t.status === 'unloaded' && !t.discarded) await chrome.tabs.reload(tabId);
-    const end = Date.now() + LOAD_WAIT_MS;
-    while (Date.now() < end) {
-      if ((await chrome.tabs.get(tabId)).status === 'complete') return true;
-      await sleep(250);
-    }
-    return false;
+    return waitForComplete(tabId, LOAD_WAIT_MS);
   });
   loadQueue = run.catch(() => {});
   return (await run)

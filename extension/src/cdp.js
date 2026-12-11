@@ -121,6 +121,16 @@ export async function withDebugger(tabId, fn, { keep = true, allowDialog = false
   }
 }
 
+// The value of an expression evaluated in the page (by value); undefined when it threw
+export const evalValue = (cmd, expression, extra = {}) =>
+  cmd('Runtime.evaluate', { expression, returnByValue: true, ...extra }).then(r => r.result?.value);
+
+// The smallest screencast that still makes the renderer produce frames for a hidden tab (paint, visible mode)
+export const SCREENCAST_TINY = { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 };
+// Screencast frames must be acknowledged or the browser stops sending them
+export const ackFrame = (tabId, params) =>
+  chrome.debugger.sendCommand({ tabId }, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+
 // Hold a tab's session open regardless of idle time (for upcoming console/network capture)
 export async function pin(tabId) {
   const s = await acquire(tabId);

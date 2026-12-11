@@ -6,7 +6,7 @@
 // The browser itself still treats the tab as hidden, so background timer throttling stays.
 // The mode lives in worker memory: a worker restart forgets it (no expiry, ms=0 says "not on") while Chrome may
 // keep the session and its spoof script until the tab detaches
-import { withDebugger, pin, unpin } from './cdp.js';
+import { withDebugger, pin, unpin, evalValue, SCREENCAST_TINY, ackFrame } from './cdp.js';
 import { sleep, serialByKey } from './util.js';
 
 const DEFAULT_MS = 60000;
@@ -43,12 +43,12 @@ export const isVisibleMode = tabId => on.has(tabId);
 // Screencast frames seen so far while the mode is on (0 when it's off)
 export const visibleFrames = tabId => on.get(tabId)?.frames ?? 0;
 
-// Screencast frames must be acknowledged or the browser stops sending them
+// Count and acknowledge the mode's screencast frames
 chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
   const v = on.get(tabId);
   if (!v || method !== 'Page.screencastFrame') return;
   v.frames++;
-  chrome.debugger.sendCommand({ tabId }, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+  ackFrame(tabId, params);
 });
 
 // Session gone (tab closed, the user hit Cancel on the infobar): the mode went with it
@@ -93,12 +93,15 @@ async function start(tabId, p) {
       await cmd('Page.setWebLifecycleState', { state: 'active' }).catch(e => warnings.push(`waking the page failed (${e.message})`));
       // A tab that is still loading its first page refuses ("Unable to capture screenshot"): retry while it loads
       for (let i = 0; ; i++) {
-        try { await cmd('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 }); break; } catch (e) {
+        try {
+          await cmd('Page.startScreencast', SCREENCAST_TINY);
+          break;
+        } catch (e) {
           if (i >= 8 || !/capture screenshot/i.test(e?.message || '')) throw e;
           await sleep(750);
         }
       }
-      return (await cmd('Runtime.evaluate', { expression: SPOOF, returnByValue: true })).result?.value;
+      return evalValue(cmd, SPOOF);
     });
     await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(e => warnings.push(`the tab can still be discarded (${e.message})`));
     v.timer = setTimeout(() => stopVisible(tabId, 'expired'), ms);
@@ -121,7 +124,7 @@ async function teardown(tabId, v) {
       // The screencast ends with the session anyway; only the spoof can outlive a failure here
       await cmd('Page.stopScreencast').catch(() => {});
       const removed = !v.scriptId || await cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier: v.scriptId }).then(() => true, () => false);
-      const page = await cmd('Runtime.evaluate', { expression: UNSPOOF, returnByValue: true }).then(r => r.result?.value, () => null);
+      const page = await evalValue(cmd, UNSPOOF).catch(() => null);
       return removed && (page === 'off' || page === 'none');
     });
   } catch {

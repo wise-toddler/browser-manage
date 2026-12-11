@@ -196,6 +196,15 @@ export function selectorCenter(sel) {
   return {x, y, onTop: !!top && (top === e || e.contains(top)), top: top ? name(top) : 'nothing (off-screen)'};
 }
 
+// What a real click at x,y will hit in this tab's own layout (the hidden-tab click's `hit`): tag, data-testid and
+// the start of its text
+export function describePoint(x, y) {
+  const e = document.elementFromPoint(x, y);
+  if (!e) return null;
+  const t = (e.innerText || e.getAttribute('aria-label') || '').trim().slice(0, 40), tid = e.getAttribute('data-testid');
+  return e.tagName.toLowerCase() + (tid ? '[data-testid="' + tid + '"]' : '') + (t ? ' "' + t + '"' : '');
+}
+
 // Remember every non-zero scroll position, and put them back
 export function saveScroll() {
   const s = [];
