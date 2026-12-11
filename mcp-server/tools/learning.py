@@ -2,13 +2,14 @@
 
 from analysis import categorize_tabs, extract_features_server_side, predict_dispose_probability
 from ipc import send_extension_command
-from tools import tool, schema, text, as_json, ext_result, ext_error, unwrap
+from tools import tool, schema, text, as_json, ext_result, ext_error, tab_list, unwrap
 
 
 def learning_data(profile):
     """Decision log, domain stats and tab tracking for a profile, unwrapped from the extension's {data: ...}."""
+    decisions = unwrap(send_extension_command("getDecisionLog", {}, profile=profile), list)
     return (
-        unwrap(send_extension_command("getDecisionLog", {}, profile=profile), list),
+        [d for d in decisions if isinstance(d, dict)],
         unwrap(send_extension_command("getDomainStats", {}, profile=profile), dict),
         unwrap(send_extension_command("getTabTracking", {}, profile=profile), dict),
     )
@@ -17,7 +18,8 @@ def learning_data(profile):
 def predict_tabs(tabs, decision_log, domain_stats, tab_tracking):
     """Yield (tab, features, prediction) for each tab."""
     for t in tabs:
-        tracking = tab_tracking.get(str(t.get('id')), {})
+        tracking = tab_tracking.get(str(t.get('id')))
+        tracking = tracking if isinstance(tracking, dict) else {}
         features = extract_features_server_side(t, tracking, tab_tracking)
         yield t, features, predict_dispose_probability(features, decision_log, domain_stats)
 
@@ -29,8 +31,9 @@ def predict_tabs(tabs, decision_log, domain_stats, tab_tracking):
 async def smart_cleanup(args):
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs)):
+    if (err := ext_error(tabs, list)):
         return [text(err)]
+    tabs = tab_list(tabs)
     decision_log, domain_stats, tab_tracking = learning_data(profile)
     cats = categorize_tabs(tabs, check_prs=args.get("check_prs", True))
     # Build summary with IDs for easy closing
@@ -88,8 +91,9 @@ async def record_cleanup(args):
 async def get_predictions(args):
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs)):
+    if (err := ext_error(tabs, list)):
         return [text(err)]
+    tabs = tab_list(tabs)
     predictions = [
         {'id': t['id'], 'title': t.get('title', '')[:60], 'domain': f.get('domain', ''),
          'dispose_probability': p.get('probability'), 'confidence': p.get('confidence'),

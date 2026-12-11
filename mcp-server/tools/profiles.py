@@ -3,7 +3,7 @@
 import json
 
 from ipc import get_active_profiles, profile_key, send_extension_command, send_to_entry
-from tools import tool, schema, text, as_json, ext_error
+from tools import tool, schema, text, as_json, ext_error, tab_list
 
 
 @tool("browser_list_profiles", "List all active browser profiles connected via extension.", schema(profile=False))
@@ -20,8 +20,8 @@ async def search_all_tabs(args):
     for p in get_active_profiles():
         tabs = send_to_entry(p, "getTabs", {}, 10)
         if isinstance(tabs, list):
-            for t in tabs:
-                if query in t.get('title', '').lower() or query in t.get('url', '').lower():
+            for t in tab_list(tabs):
+                if query in t['title'].lower() or query in t['url'].lower():
                     t['profile'] = profile_key(p)
                     all_results.append(t)
     return as_json(all_results)

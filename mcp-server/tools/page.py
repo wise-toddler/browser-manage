@@ -6,7 +6,7 @@ import mimetypes
 import os
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, TAB_ID, REF_PROP
+from tools import tool, schema, text, ext_error, tab_id_error, as_list, TAB_ID, REF_PROP
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
 # in-page upload fallback (debugger blocked) only gets file bytes up to this much in total (~930KB once encoded;
@@ -30,7 +30,7 @@ async def browser_read_page(args):
                                             "maxChars": args.get("max_chars", 30000), "ref": args.get("ref")}, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return [text(err)]
-    s = r.get("scroll", {})
+    s = r.get("scroll") if isinstance(r.get("scroll"), dict) else {}
     head = (f"url: {r.get('url')}\ntitle: {r.get('title')}\n"
             f"scroll: y={s.get('y')} of {s.get('height')} (viewport {s.get('viewport')}) · {r.get('nodes')} nodes")
     body = r.get("tree") or "(no matching elements)"
@@ -51,10 +51,11 @@ async def browser_find(args):
     r = send_extension_command("findInPage", {"tabId": args["tab_id"], "query": args["query"]}, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return [text(err)]
-    lines = r.get("lines") or []
+    lines = [str(line) for line in as_list(r.get("lines"))]
     if not lines:
         return [text(f"No elements match {args['query']!r} on {r.get('url')}")]
-    more = f" (showing top 20 of {r.get('matches')})" if r.get("matches", 0) > len(lines) else ""
+    matches = r.get("matches")
+    more = f" (showing top 20 of {matches})" if isinstance(matches, int) and matches > len(lines) else ""
     return [text(f"{len(lines)} matches{more} on {r.get('url')}\n" + "\n".join(lines))]
 
 

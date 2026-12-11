@@ -7,7 +7,7 @@ import json
 import re
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, TAB_ID
+from tools import tool, schema, text, ext_error, tab_id_error, tab_list, TAB_ID
 
 CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
@@ -118,7 +118,7 @@ def _read(tab_id: int, profile: str, sheet_id: str, gid: str, refs: list):
     r = send_extension_command("runScript", {"tabId": tab_id, "code": code, "timeoutMs": 30000}, timeout=45, profile=profile)
     if (err := ext_error(r, dict)) or not isinstance(r.get("result"), dict):
         return err or f"Error: read-back failed: {r}"
-    return {ref: _first_cell(v) for ref, v in r["result"].items()}
+    return {ref: _first_cell(v if isinstance(v, str) else "") for ref, v in r["result"].items()}
 
 
 def _landed(expected: str, got: str) -> bool:
@@ -163,7 +163,7 @@ async def browser_sheets_write(args):
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
         return [text(err)]
-    url = next((t.get("url", "") for t in tabs if t.get("id") == tab_id), "")
+    url = next((t["url"] for t in tab_list(tabs) if t["id"] == tab_id), "")
     m = SHEET_RE.search(url)
     if "docs.google.com" not in url or not m:
         return [text(f"Error: tab {tab_id} isn't a Google Sheet ({url[:80]})")]

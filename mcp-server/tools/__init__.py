@@ -82,6 +82,18 @@ def ext_error(result: Any, expect: type | tuple[type, ...] = object) -> str | No
     return None
 
 
+def as_list(value: Any) -> list:
+    """value when it is a list, else [] (extension fields that should hold a list)."""
+    return value if isinstance(value, list) else []
+
+
+def tab_list(result: Any) -> list[dict]:
+    """A getTabs answer as tab dicts with an int id, string url and title, and groupInfo a dict or None (others dropped)."""
+    return [{**t, "url": t.get("url") or "", "title": t.get("title") or "",
+             "groupInfo": t.get("groupInfo") if isinstance(t.get("groupInfo"), dict) else None}
+            for t in as_list(result) if isinstance(t, dict) and isinstance(t.get("id"), int)]
+
+
 def tab_id_error(args: dict) -> str | None:
     """'Error: ...' text when args has no integer tab_id, else None."""
     return None if isinstance(args.get("tab_id"), int) else "Error: tab_id (integer) is required"

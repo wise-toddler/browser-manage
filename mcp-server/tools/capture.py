@@ -63,12 +63,16 @@ def _save(result: dict, path: str) -> tuple[int, str | None]:
     return len(data) // 1024, write_out(path, data)
 
 
+def _tile_fields(result: dict) -> bool:
+    """Whether a tile answer has the numbers the tiling loop steps by."""
+    return all(isinstance(result.get(k), (int, float)) and not isinstance(result.get(k), bool) for k in ("pageHeight", "tileY", "tileHeight"))
+
+
 def _describe(result: dict) -> str:
     """Short capture description for the saved-file line."""
     parts = ["full page" if result.get("fullPage") else ("crop " + json.dumps(result["crop"]) if result.get("crop") else "viewport")]
-    if result.get("viewport"):
-        v = result["viewport"]
-        parts.append(f"emulated {v['width']}x{v['height']}@{v['dpr']}{' mobile' if v.get('mobile') else ''}")
+    if isinstance(v := result.get("viewport"), dict):
+        parts.append(f"emulated {v.get('width')}x{v.get('height')}@{v.get('dpr')}{' mobile' if v.get('mobile') else ''}")
     if result.get("mode"):
         parts.append(result["mode"])
     # e.g. the page's scroll position couldn't be put back after a full-page or offscreen capture
@@ -111,11 +115,13 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
             return [image, text(err)]
         note = ""
         if result.get("truncated"):
-            note = (f", truncated to {result['tileHeight']}px of {result['pageHeight']}: pass tile=true for all of it "
+            note = (f", truncated to {result.get('tileHeight')}px of {result.get('pageHeight')}: pass tile=true for all of it "
                     f"or clip/selector for one part")
         return [image, text(f"Saved {path} ({kb} KB, {_describe(result)}{note})")]
 
     # Tiled full page: one extension call per tile so each gets its own render + timeout
+    if not _tile_fields(result):
+        return [text(f"Screenshot error: the extension's tile answer lacks pageHeight/tileY/tileHeight: {str(result)[:200]}")]
     stem, suffix = os.path.splitext(path)
     if default_path:
         # Tiles go to <stem>_<n>; the empty placeholder that reserved the name isn't one of them
@@ -140,6 +146,8 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
             lines.append(f"stopped at {MAX_TILES} tiles ({next_y} of {page_height}px); use clip/selector for the rest")
             break
         result = _capture(tab_id, profile, {**payload, "tileY": next_y})
+        if "error" not in result and not _tile_fields(result):
+            result = {"error": "the answer lacks pageHeight/tileY/tileHeight"}
         if "error" in result:
             lines.append(f"tile {n + 1} failed at y={next_y}: {result['error']}")
             break

@@ -6,7 +6,7 @@ import json
 import time
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, out_path_error, write_out, TAB_ID
+from tools import tool, schema, text, ext_error, tab_id_error, out_path_error, write_out, as_list, TAB_ID
 
 INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
 
@@ -75,7 +75,7 @@ async def browser_read_console(args):
     if (err := ext_error(r, dict)):
         return [text(err)]
     lines = [_header(r, "console messages")]
-    for m in r.get("messages", []):
+    for m in (m for m in as_list(r.get("messages")) if isinstance(m, dict)):
         where = f"  ({m['url']}:{m['line']})" if m.get("url") and m.get("line") else f"  ({m['url']})" if m.get("url") else ""
         src = "" if m.get("source") == "console" else f"[{m.get('source')}] "
         lines.append(f"{_clock(m.get('ts'))} {m.get('level', ''):<7} {src}{m.get('text', '')}{where}")
@@ -120,9 +120,9 @@ async def browser_read_network(args):
         return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 64 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):
         head = f"{r.get('status')} {r.get('mime')} {r.get('url')} ({r.get('length')} chars{', truncated to 20000' if r.get('truncated') else ''}{', base64' if r.get('base64') else ''})"
-        return [text(head + "\n\n" + r.get("body", ""))]
+        return [text(head + "\n\n" + str(r.get("body") or ""))]
     lines = [_header(r, "requests")]
-    for q in r.get("requests", []):
+    for q in (q for q in as_list(r.get("requests")) if isinstance(q, dict)):
         status = q.get("error") or q.get("status") or "pending"
         extra = (" cached" if q.get("cached") else "") + (f" redirects={q['redirects']}" if q.get("redirects") else "")
         dur = f"{q['durationMs']}ms" if q.get("durationMs") is not None else "-"

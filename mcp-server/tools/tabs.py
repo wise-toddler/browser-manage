@@ -4,7 +4,7 @@ import json
 
 from analysis import NEW_TAB_URLS
 from ipc import send_extension_command
-from tools import tool, schema, dispatch, text, as_json, ext_result, ext_error, TAB_IDS
+from tools import tool, schema, dispatch, text, as_json, ext_result, ext_error, as_list, tab_list, TAB_IDS
 
 
 def _close_timeout(n: int) -> float:
@@ -24,8 +24,8 @@ async def create_group(args):
     # Check for existing group with same name first
     existing = send_extension_command("getTabs", {}, profile=profile)
     if isinstance(existing, list):
-        for t in existing:
-            gi = t.get('groupInfo')
+        for t in tab_list(existing):
+            gi = t['groupInfo']
             if gi and gi.get('title') == group_name:
                 result = send_extension_command("addToGroup", {"groupId": t['groupId'], "tabIds": tab_ids}, profile=profile)
                 if (err := ext_error(result)):
@@ -47,9 +47,9 @@ async def get_tabs_ext(args):
         return ext_result(result)
     group, needle = args.get("group"), args.get("url_contains")
     if group is not None:
-        result = [t for t in result if (t.get("groupInfo") or {}).get("title") == group]
+        result = [t for t in tab_list(result) if (t["groupInfo"] or {}).get("title") == group]
     if needle:
-        result = [t for t in result if needle in (t.get("url") or "")]
+        result = [t for t in tab_list(result) if needle in t["url"]]
     return as_json(result)
 
 
@@ -64,9 +64,10 @@ async def close_group(args):
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if not isinstance(tabs, list):
         return ext_result(tabs)
-    ids = [t["id"] for t in tabs if (t.get("groupInfo") or {}).get("title") == name]
+    tabs = tab_list(tabs)
+    ids = [t["id"] for t in tabs if (t["groupInfo"] or {}).get("title") == name]
     if not ids:
-        titles = sorted({(t.get("groupInfo") or {}).get("title") or "(untitled)" for t in tabs if t.get("groupInfo")})
+        titles = sorted({t["groupInfo"].get("title") or "(untitled)" for t in tabs if t["groupInfo"]})
         return [text(f"Error: no tab group titled {name!r}. Groups: {titles}")]
     result = send_extension_command("closeTabs", {"tabIds": ids}, timeout=_close_timeout(len(ids)), profile=profile)
     if (err := ext_error(result)):
@@ -78,17 +79,17 @@ async def close_group(args):
 async def close_duplicates(args):
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs)):
+    if (err := ext_error(tabs, list)):
         return [text(err)]
-    url_to_tabs = {}
-    for tab in tabs:
-        url_to_tabs.setdefault(tab.get('url', ''), []).append(tab)
+    url_to_tabs: dict[str, list[dict]] = {}
+    for tab in tab_list(tabs):
+        url_to_tabs.setdefault(tab['url'], []).append(tab)
     to_close = []
-    for url, tab_list in url_to_tabs.items():
+    for url, same in url_to_tabs.items():
         if url.startswith(tuple(NEW_TAB_URLS)):
-            to_close.extend([t['id'] for t in tab_list])
-        elif len(tab_list) > 1:
-            to_close.extend([t['id'] for t in tab_list[1:]])
+            to_close.extend([t['id'] for t in same])
+        elif len(same) > 1:
+            to_close.extend([t['id'] for t in same[1:]])
     if not to_close:
         return [text("No duplicate tabs found")]
     result = send_extension_command("closeTabs", {"tabIds": to_close}, timeout=_close_timeout(len(to_close)), profile=profile)
@@ -100,7 +101,8 @@ async def close_duplicates(args):
 @tool("browser_get_memory", "Get memory usage per tab with memory hog detection. Returns tabs sorted by memory.", schema())
 async def get_memory(args):
     result = send_extension_command("getTabsWithMemory", {}, profile=args.get("profile"))
-    if (err := ext_error(result)) and not result.get("tabs"):
+    # A partial answer (some tabs measured, then an error) is still worth returning
+    if (err := ext_error(result)) and not (isinstance(result, dict) and result.get("tabs")):
         return [text(err)]
     return as_json(result)
 
@@ -147,18 +149,18 @@ async def open_tabs(args):
         return [text("Error: urls must be a non-empty list of URL strings")]
     payload = {"urls": urls, "active": args.get("active", False), "allowFocus": args.get("allow_focus", False)}
     result = send_extension_command("openTabs", payload, profile=profile)
-    if (err := ext_error(result)):
+    if (err := ext_error(result, dict)):
         return [text(err)]
     msg = f"Opened {result.get('opened', 0)} tabs"
+    tab_ids = [i for i in as_list(result.get("tabIds")) if isinstance(i, int)]
     # Older extensions return only tabIds; strict=False because a URL the browser refused has no id
-    opened = result.get("tabs") or [{"tabId": i, "url": u} for i, u in zip(result.get("tabIds", []), urls, strict=False)]
+    opened = [t for t in as_list(result.get("tabs")) if isinstance(t, dict) and isinstance(t.get("tabId"), int)] \
+        or [{"tabId": i, "url": u} for i, u in zip(tab_ids, urls, strict=False)]
     group_ids = {}
     group = args.get("group")
-    if group and result.get("tabIds"):
-        grouped = await dispatch("browser_create_group", {"name": group, "color": args.get("color", "blue"), "tab_ids": result["tabIds"], "profile": profile})
+    if group and tab_ids:
+        grouped = await dispatch("browser_create_group", {"name": group, "color": args.get("color", "blue"), "tab_ids": tab_ids, "profile": profile})
         msg += f"; {grouped[0].text}"
-        listed = send_extension_command("getTabs", {}, profile=profile)
-        if isinstance(listed, list):
-            group_ids = {t["id"]: t.get("groupId", -1) for t in listed}
-    tabs = [{"tab_id": t["tabId"], "url": t["url"], "group_id": group_ids.get(t["tabId"], -1)} for t in opened]
+        group_ids = {t["id"]: t.get("groupId", -1) for t in tab_list(send_extension_command("getTabs", {}, profile=profile))}
+    tabs = [{"tab_id": t["tabId"], "url": t.get("url"), "group_id": group_ids.get(t["tabId"], -1)} for t in opened]
     return [text(msg), text(json.dumps(tabs))]
