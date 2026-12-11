@@ -2,6 +2,7 @@
 // A module: it shares the hog list, duplicate rule and classifier maths with the worker through src/shared.js.
 // Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
 import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance } from './src/shared.js';
+// The pure helpers marked `export` are exported only for popup.test.mjs; the page itself never imports them
 
 let allTabs = [];
 let memoryData = null;
@@ -104,7 +105,7 @@ async function loadMemory() {
 }
 
 // Tabs idle longer than STALE_THRESHOLD_HOURS, with their idle minutes
-function findStale(tabs, tracking) {
+export function findStale(tabs, tracking) {
   const now = Date.now();
   const threshold = STALE_THRESHOLD_HOURS * 3600000;
   return tabs
@@ -113,7 +114,7 @@ function findStale(tabs, tracking) {
 }
 
 // Nearest centroid over the decision log: closer to past 'closed' than 'kept' tabs = disposable (> 0.6)
-function computeDisposable(tabs, tracking, log) {
+export function computeDisposable(tabs, tracking, log) {
   const closed = log.filter(d => d.outcome === 'closed');
   const kept = log.filter(d => d.outcome === 'kept');
   if (closed.length < 10 || kept.length < 5) return [];
@@ -137,7 +138,7 @@ function computeDisposable(tabs, tracking, log) {
 }
 
 // New tab pages, plus every tab of a URL after its first
-function findDuplicates(tabs) {
+export function findDuplicates(tabs) {
   const sameKey = new Map();
   for (const tab of tabs) {
     const key = duplicateKey(tab.url);
@@ -293,7 +294,7 @@ function tabBadges(t, disposable) {
 }
 
 // Idle minutes -> hot (up to 2h), warm (up to 1 day), cold (up to 7 days), frozen
-function temperature(idleMins) {
+export function temperature(idleMins) {
   if (idleMins > 10080) return 'frozen';
   if (idleMins > 1440) return 'cold';
   if (idleMins > 120) return 'warm';
@@ -458,12 +459,12 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toast.classList.remove('show'), 2000);
 }
 
-function escapeHtml(str) {
+export function escapeHtml(str) {
   if (!str) return '';
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function getDomain(url) {
+export function getDomain(url) {
   try { return new URL(url).hostname; } catch { return url || ''; }
 }
 
