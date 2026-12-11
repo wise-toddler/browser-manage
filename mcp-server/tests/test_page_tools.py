@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import pwd
 import sys
 import tempfile
 
@@ -13,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ipc  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.page as page  # noqa: E402
-from tools import REGISTRY, Failed, dispatch, ext_error, ext_result, fail, tab_id_error, write_out  # noqa: E402
+from tools import REGISTRY, Failed, dispatch, ext_error, ext_result, fail, path_policy_error, tab_id_error, write_out  # noqa: E402
 from tools.sheets import _landed, _first_cell  # noqa: E402
 
 sent = []
@@ -180,6 +181,17 @@ with tempfile.TemporaryDirectory() as d:
     assert not os.path.exists(library) and read(key) == b"KEY"
     home_lib = "~/Library/Preferences/x.plist"
     assert "inside ~/Library" in run("browser_upload", {"tab_id": 5, "paths": [home_lib], "ref": 1})
+    # The same ~/Library under another name (macOS firmlink of the data volume), and with HOME pointed elsewhere
+    real_home = pwd.getpwuid(os.getuid()).pw_dir
+    data_alias = "/System/Volumes/Data" + real_home
+    if sys.platform == "darwin" and os.path.isdir(os.path.join(data_alias, "Library")):
+        assert "inside ~/Library" in (path_policy_error(os.path.join(data_alias, "Library", "LaunchAgents", "x.plist")) or "")
+    saved_home = os.environ["HOME"]
+    try:
+        os.environ["HOME"] = d
+        assert "inside ~/Library" in (path_policy_error(os.path.join(real_home, "Library", "LaunchAgents", "x.plist")) or "")
+    finally:
+        os.environ["HOME"] = saved_home
     # Elsewhere is fine, as before; and files the server makes in its own run dir are exempt even under a hidden dir
     ok = os.path.join(d, "out.txt")
     assert json.loads(run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": ok}))["path"] == ok and read(ok) == b"page data"

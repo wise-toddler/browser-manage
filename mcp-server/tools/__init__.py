@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import pwd
 import stat
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -114,13 +115,28 @@ def tab_id_error(args: dict) -> str | None:
 
 def path_policy_error(path: str) -> str | None:
     """Why a caller-given path is off limits to read or write (hidden, or inside ~/Library), else None."""
-    library = os.path.join(os.path.expanduser("~"), "Library").casefold()
+    # $HOME's Library and the account's real one: overriding HOME must not move the guard
+    libraries = {os.path.join(h, "Library") for h in (os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir)}
     # The path as given (.. resolved) and where its symlinks lead: neither may be a dotfile/dotdir or under ~/Library
     for p in {os.path.abspath(path), os.path.realpath(path)}:
         if any(part.startswith(".") for part in p.split(os.sep)):
             return "it is hidden or inside a hidden folder (a path part starts with '.')"
-        if p.casefold() == library or p.casefold().startswith(library + os.sep):
+        if any(p.casefold() == lib.casefold() or p.casefold().startswith(lib.casefold() + os.sep) for lib in libraries):
             return "it is inside ~/Library"
+    # The same folder under another name (macOS firmlinks: /System/Volumes/Data/Users/<u>/Library): compare the
+    # identity of every existing ancestor with the Library folders'
+    ids = set()
+    for lib in libraries:
+        with contextlib.suppress(OSError):
+            ids.add((os.stat(lib).st_dev, os.stat(lib).st_ino))
+    a = os.path.realpath(path)
+    while ids:
+        with contextlib.suppress(OSError):
+            if (os.stat(a).st_dev, os.stat(a).st_ino) in ids:
+                return "it is inside ~/Library"
+        if (parent := os.path.dirname(a)) == a:
+            break
+        a = parent
     return None
 
 
