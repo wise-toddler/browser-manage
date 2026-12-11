@@ -83,7 +83,10 @@ jobs:
       - name: page.test
         timeout-minutes: 3
         run: node extension/page.test.mjs
+      # capture.test drives a hidden tab, and headless Chrome on Linux never paints one after viewport emulation
+      # (captureScreenshot hangs there). Hidden-tab behaviour is what users hit on macOS, so it runs there
       - name: capture.test
+        if: runner.os == 'macOS'
         timeout-minutes: 4
         run: node extension/capture.test.mjs
 
