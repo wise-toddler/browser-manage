@@ -39,6 +39,12 @@ assert.deepStrictEqual(keyEvent('Meta+a', true).extra, { commands: ['selectAll']
 assert.deepStrictEqual(keyEvent('Meta+Shift+z', true).extra, { commands: ['redo'] });
 assert.deepStrictEqual(keyEvent('Meta+a', false).extra, {}, 'no editing command off the Mac');
 
+// Short names map to the real keys; F-keys and Insert carry their key codes
+assert.deepStrictEqual([keyEvent('Esc', false).base.key, keyEvent('Esc', false).base.windowsVirtualKeyCode], ['Escape', 27]);
+assert.deepStrictEqual(keyEvent('Space', false), keyEvent(' ', false));
+assert.deepStrictEqual([keyEvent('Shift+Del', false).base.key, keyEvent('Shift+Del', false).base.modifiers], ['Delete', SHIFT]);
+assert.deepStrictEqual([keyEvent('F5', false).base.windowsVirtualKeyCode, keyEvent('F12', false).base.windowsVirtualKeyCode, keyEvent('Insert', false).base.windowsVirtualKeyCode], [116, 123, 45]);
+
 // Select all: Cmd on the Mac, Ctrl elsewhere
 assert.strictEqual(selectAllEvent(true).modifiers, META);
 assert.strictEqual(selectAllEvent(false).modifiers, CTRL);

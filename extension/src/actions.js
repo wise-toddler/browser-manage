@@ -204,31 +204,41 @@ async function typeText(tabId, p, cmd, hidden, input) {
   // The editor typing starts in (outermost contenteditable around the focus, else the field): rich editors
   // (X's Draft.js) re-render on Enter, so focus inside it again counts as still in the field
   await evalValue(cmd, MARK_EDITOR);
-  if (p.clear) {
-    // Select what's in the field first so the text replaces it (Cmd/Ctrl+A, with the editing command spelled out)
-    const sel = selectAllEvent();
-    await input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...sel, commands: ['selectAll'] }, 'type');
-    await input('Input.dispatchKeyEvent', { type: 'keyUp', ...sel }, 'type');
-  }
-  await evalValue(cmd, INPUT_COUNTER);
-  // Let a hidden app run what it queued for the next frame before the first keystroke
-  if (hidden) await pumpFrames(cmd, 1);
-  // One keystroke per character, as a real keyboard sends: editors that act on keydown (Sheets) ignore bare
-  // text insertion
-  const chars = [...p.text];
-  for (const [i, ch] of chars.entries()) {
-    await typeChar(input, ch);
-    // Enter commits a line (a cell in Sheets); on a hidden tab give the app frames to finish before the next
-    if (ch === '\n' && hidden) await pumpFrames(cmd, 1);
-    // Enter can submit a form and drop focus; then the rest would land on the page as shortcuts, so stop
-    if (ch === '\n' && i < chars.length - 1 && !(await backInField(cmd, hidden))) {
-      return { error: `type: focus left the field after typing ${JSON.stringify(chars.slice(0, i + 1).join(''))} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}` };
+  try {
+    if (p.clear) {
+      // Select what's in the field first so the text replaces it (Cmd/Ctrl+A, with the editing command spelled out)
+      const sel = selectAllEvent();
+      await input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...sel, commands: ['selectAll'] }, 'type');
+      await input('Input.dispatchKeyEvent', { type: 'keyUp', ...sel }, 'type');
     }
+    await evalValue(cmd, INPUT_COUNTER);
+    // Let a hidden app run what it queued for the next frame before the first keystroke
+    if (hidden) await pumpFrames(cmd, 1);
+    // One keystroke per character, as a real keyboard sends: editors that act on keydown (Sheets) ignore bare
+    // text insertion
+    const chars = [...p.text];
+    for (const [i, ch] of chars.entries()) {
+      try {
+        await typeChar(input, ch);
+      } catch (e) {
+        // Still a TimeoutError (the stuck session is dropped), now saying how far typing got
+        if (isTimeout(e)) throw new TimeoutError(`${e.message}; ${i} of ${chars.length} characters were typed before it`);
+        throw e;
+      }
+      // Enter commits a line (a cell in Sheets); on a hidden tab give the app frames to finish before the next
+      if (ch === '\n' && hidden) await pumpFrames(cmd, 1);
+      // Enter can submit a form and drop focus; then the rest would land on the page as shortcuts, so stop
+      if (ch === '\n' && i < chars.length - 1 && !(await backInField(cmd, hidden))) {
+        return { error: `type: focus left the field after typing ${JSON.stringify(chars.slice(0, i + 1).join(''))} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}` };
+      }
+    }
+    const mode = hidden ? { mode: 'cdp (tab hidden)' } : {};
+    if (/[^\n]/.test(p.text) && (await evalValue(cmd, INPUT_COUNT)) === 0) return settled(tabId, p, { ...mode, warning: NO_INPUT_WARNING });
+    return settled(tabId, p, mode);
+  } finally {
+    // Every way out, errors included: the editor mark must not stay on the page (short: the tab may be stuck)
+    await cmd('Runtime.evaluate', { expression: CLEAR_EDITOR_MARK }, HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
   }
-  await cmd('Runtime.evaluate', { expression: CLEAR_EDITOR_MARK });
-  const mode = hidden ? { mode: 'cdp (tab hidden)' } : {};
-  if (/[^\n]/.test(p.text) && (await evalValue(cmd, INPUT_COUNT)) === 0) return settled(tabId, p, { ...mode, warning: NO_INPUT_WARNING });
-  return settled(tabId, p, mode);
 }
 
 // One character as a real keyboard sends it; characters with no key (emoji, accents) are inserted as text

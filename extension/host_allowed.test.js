@@ -17,4 +17,5 @@ assert(!hostAllowed('', list));
 assert(!hostAllowed('github.com', []), 'empty allowlist blocks everything');
 assert(hostAllowed('anything.example', ['*']), "'*' allows every host");
 assert(hostAllowed('github.com', ['*', 'x.com']));
+assert(!hostAllowed('github.com', '*'), 'a corrupted (non-list) allowlist allows nothing');
 console.log('hostAllowed OK');

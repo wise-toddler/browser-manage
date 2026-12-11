@@ -63,8 +63,9 @@ export const stillLoading = ms => ({ loading: true, warning: `the page was still
 const BROWSER_PAGE_RE = /^(chrome|edge|devtools|view-source|chrome-untrusted|about):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons)/;
 export const isBrowserPage = url => !!url && url !== 'about:blank' && BROWSER_PAGE_RE.test(url);
 
+// Hostname without a leading "www." (only there: "foowww.bar.com" keeps its letters)
 export function getDomainFromUrl(url) {
-  try { return new URL(url).hostname.replace('www.', ''); } catch { return ''; }
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
 
 // Agents (native callers) must opt in to anything that pulls the user's window or tab into focus;

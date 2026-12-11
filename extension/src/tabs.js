@@ -134,8 +134,10 @@ export async function closeTabs(tabIds) {
   try {
     await editTabs(() => chrome.tabs.remove(tabIds));
   } catch (e) {
-    // Still open: a later close by the user is theirs, not ours
-    unmarkExtensionClosing(tabIds);
+    // Still open: a later close by the user is theirs, not ours. A remove that failed midway may have closed some:
+    // those stay ours (their onRemoved may still be on its way)
+    const open = await chrome.tabs.query({}).then(ts => new Set(ts.map(t => t.id)), () => null);
+    unmarkExtensionClosing(open ? tabIds.filter(id => open.has(id)) : tabIds);
     throw e;
   }
   return { closed: tabIds.length };

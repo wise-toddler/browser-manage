@@ -16,6 +16,9 @@ import { setViewport } from './viewport.js';
 const NATIVE_HOST = 'com.tabmanager.host';
 let port = null;
 let reconnectTimer = null;
+// A host that is missing or keeps exiting would be spawned every 2s: back off up to 30s, back to 2s once one answers
+const RECONNECT_MIN_MS = 2000, RECONNECT_MAX_MS = 30000;
+let reconnectDelay = RECONNECT_MIN_MS;
 
 // handler(payload, ctx): ctx.source is 'native' (an agent via the host) or 'popup' (a human, via an
 // extension page); ctx.sender is the runtime sender for popup calls
@@ -143,6 +146,7 @@ function connectNative() {
     .catch(e => console.error('identify failed:', e?.message));
 
   p.onMessage.addListener(async (message) => {
+    reconnectDelay = RECONNECT_MIN_MS;
     const { action, id, payload } = message;
     // The action only: payloads carry whole scripts and base64 files
     console.log('Received from native:', action);
@@ -154,7 +158,8 @@ function connectNative() {
   p.onDisconnect.addListener(() => {
     console.log('Native host disconnected:', chrome.runtime.lastError?.message);
     if (port === p) port = null;
-    scheduleReconnect(2000);
+    scheduleReconnect(reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
   });
 }
 

@@ -22,6 +22,7 @@ const STOP_MS = 3000;
 // still runs, but tasks, timers and network callbacks don't, so every awaited Promise hangs
 const TASK_PROBE = 'new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(true); c.port2.postMessage(0); })';
 
+const WOKE = 'tab was frozen (sleeping); woke it before running';
 const THROTTLE_HINT = ' Pass timeout_ms (up to 60000) for slow work such as fetching a big file. Background tabs throttle timers (setTimeout fires at most once a second, about once a minute after ~5 min hidden), so avoid sleeps/timeouts in hidden-tab scripts.';
 
 // Code with a top-level `return` is illegal as a script; run it as an async function body instead
@@ -35,8 +36,9 @@ function clampScriptTimeout(ms) {
 }
 
 // '*' allows every site (the default); otherwise exact host or true subdomain only
-// ('evil-github.com' must not match 'github.com')
+// ('evil-github.com' must not match 'github.com'). A stored value that isn't a list (corrupted) allows nothing
 export function hostAllowed(host, list) {
+  if (!Array.isArray(list)) return false;
   return list.includes('*') || list.some(d => host === d || host.endsWith('.' + d));
 }
 
@@ -122,11 +124,13 @@ async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RE
     }
     await cmd('Runtime.releaseObjectGroup', { objectGroup: 'bm-script' }).catch(() => {});
     if (r.exceptionDetails) return { error: describe(r) };
+    // NaN, Infinity, -0 and BigInt have no JSON form: CDP sends them as text (unserializableValue)
+    if (r.result.unserializableValue) return { result: r.result.unserializableValue, type: r.result.type, unserializable: true, ...(woke ? { woke: WOKE } : {}) };
     const s = JSON.stringify(r.result.value) ?? 'undefined';
     const out = s.length > cap
       ? { result: s.slice(0, cap), truncated: true, length: s.length, type: r.result.type }
       : { result: r.result.value, type: r.result.type };
-    if (woke) out.woke = 'tab was frozen (sleeping); woke it before running';
+    if (woke) out.woke = WOKE;
     return out;
   });
 }

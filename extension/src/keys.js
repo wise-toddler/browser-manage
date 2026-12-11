@@ -1,6 +1,9 @@
 // Keyboard tables and the key events real CDP input sends. Pure (no chrome.*), so keys.test.mjs runs it in node
 
-export const KEY_CODES = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32 };
+export const KEY_CODES = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Insert: 45, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32,
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`F${i + 1}`, 112 + i])) };
+// Common short names for keys, as the DOM key values events need (an unknown name would send a key nothing handles)
+const KEY_ALIASES = { Esc: 'Escape', Space: ' ', Spacebar: ' ', Del: 'Delete', Return: 'Enter' };
 export const MODIFIER_BITS = { alt: 1, option: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, command: 4, shift: 8 };
 export const IS_MAC = /Mac/.test(globalThis.navigator?.userAgent || '');
 
@@ -46,7 +49,8 @@ const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo
 // keyDown and keyUp; extra is keyDown-only (the text it types, the Mac editing command)
 export function keyEvent(spec, isMac = IS_MAC) {
   const parts = String(spec).split('+');
-  const key = parts.pop() || '+';
+  const named = parts.pop() || '+';
+  const key = KEY_ALIASES[named] ?? named;
   const ck = key.length === 1 ? charKey(key) : null;
   const vk = KEY_CODES[key] ?? ck?.vk;
   const modifiers = parts.reduce((m, x) => m | (MODIFIER_BITS[x.toLowerCase()] || 0), 0) | (ck?.shift ? MODIFIER_BITS.shift : 0);

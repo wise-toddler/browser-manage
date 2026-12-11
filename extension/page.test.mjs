@@ -259,6 +259,7 @@ try {
     r = await runScript(TAB, 'await new Promise(() => {})', 1000);
     assert.match(r.error, /timed out after 1000ms; it was waiting/, JSON.stringify(r));
     assert.deepStrictEqual(await runScript(TAB, '6 * 7', 2000), { result: 42, type: 'number' });
+    assert.deepStrictEqual(await runScript(TAB, '1n + 2n', 2000), { result: '3n', type: 'bigint', unserializable: true });
   } finally {
     globalThis.chrome.tabs.get = realGet;
   }
