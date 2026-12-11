@@ -36,10 +36,16 @@ export function hostAllowed(host, list) {
   return list.includes('*') || list.some(d => host === d || host.endsWith('.' + d));
 }
 
-async function logScript(entry) {
-  const { scriptLog = [] } = await chrome.storage.local.get('scriptLog');
-  scriptLog.push({ ts: Date.now(), ...entry, code: entry.code.slice(0, 2000) });
-  await chrome.storage.local.set({ scriptLog: scriptLog.slice(-100) });
+// Serialized (concurrent runs' read-modify-writes would drop entries) and never rejects: by the time it runs the
+// script has run, and a storage failure must not turn that result into an error
+let logChain = Promise.resolve();
+function logScript(entry) {
+  logChain = logChain.then(async () => {
+    const { scriptLog = [] } = await chrome.storage.local.get('scriptLog');
+    scriptLog.push({ ts: Date.now(), ...entry, code: entry.code.slice(0, 2000) });
+    await chrome.storage.local.set({ scriptLog: scriptLog.slice(-100) });
+  }).catch(e => console.error('script log failed', e));
+  return logChain;
 }
 
 export async function getScriptInfo() {
@@ -48,8 +54,10 @@ export async function getScriptInfo() {
 }
 
 // Fallback when the debugger is refused: indirect eval in the page's main world (subject to the page's CSP)
-async function evalInPage(tabId, code, timeoutMs, cap = SCRIPT_RESULT_CAP) {
+async function evalInPage(tabId, code, timeoutMs, allowed, cap = SCRIPT_RESULT_CAP) {
   try {
+    // Same re-check as the debugger path: the tab may have navigated since the URL check in runScript
+    if (!allowed((await inPage(tabId, () => location.hostname)) || '')) return { error: 'tab navigated to a non-allowlisted domain', mode: 'page-eval' };
     const r = await inPage(tabId, pageEval, [code], timeoutMs);
     if (!r.ok) return { error: r.err, mode: 'page-eval' };
     if (r.s.length > cap) return { result: r.s.slice(0, cap), truncated: true, length: r.s.length, type: r.t, mode: 'page-eval' };
@@ -63,17 +71,24 @@ async function evalInPage(tabId, code, timeoutMs, cap = SCRIPT_RESULT_CAP) {
 // is the result, a promise result is awaited), retried as an async function body when the code uses a top-level `return`
 async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RESULT_CAP) {
   return withDebugger(tabId, async (cmd) => {
-    // Re-check after attach: the tab may have navigated since the URL check above
+    // Re-check after attach: the tab may have navigated since the URL check in runScript
     const live = await cmd('Runtime.evaluate', { expression: 'location.hostname', returnByValue: true });
     if (!allowed(live.result?.value || '')) throw new Error('tab navigated to a non-allowlisted domain');
 
     // Raced outside cmd(): a probe timeout is an answer, and must not drop the session the way cmd timeouts do
     const probe = async () => {
       const p = chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { expression: TASK_PROBE, awaitPromise: true, returnByValue: true });
-      try { return (await withTimeout(p, PROBE_MS, 'probe')).result?.value === true; } catch { return false; }
+      try {
+        return (await withTimeout(p, PROBE_MS, 'probe')).result?.value === true;
+      } catch (e) {
+        // Only a probe that never answered means frozen; anything else (session gone, page navigating) is the answer
+        if (!isTimeout(e)) throw e;
+        return false;
+      }
     };
     let woke = false;
     if (!(await probe())) {
+      // Best effort: the probes right after decide whether the tab woke
       try { await cmd('Page.setWebLifecycleState', { state: 'active' }); } catch {}
       // A thawing page can take a few seconds to run tasks again: one probe right after waking said "frozen"
       // and the next call said "woke" on the same tab
@@ -130,7 +145,7 @@ export async function runScript(tabId, code, timeoutMs, full = false) {
   const { scriptAllowlist = ['*'] } = await chrome.storage.local.get('scriptAllowlist');
   if (!host || !hostAllowed(host, scriptAllowlist)) {
     await logScript({ tabId, url: tab.url, code, ok: false, error: 'domain not allowlisted' });
-    return { error: `Domain '${host || tab.url.slice(0, 60)}' is not in the script allowlist. Add it from the extension popup (Script allowlist).`, allowlist: scriptAllowlist };
+    return { error: `Domain '${host || (tab.url || tab.pendingUrl || '').slice(0, 60)}' is not in the script allowlist. Add it from the extension popup (Script allowlist).`, allowlist: scriptAllowlist };
   }
 
   const cap = full ? SCRIPT_FULL_CAP : SCRIPT_RESULT_CAP;
@@ -138,7 +153,7 @@ export async function runScript(tabId, code, timeoutMs, full = false) {
   try {
     out = await evalWithDebugger(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap);
   } catch (e) {
-    out = isForeignFrameError(e) ? await evalInPage(tabId, code, timeoutMs, cap) : { error: e.message };
+    out = isForeignFrameError(e) ? await evalInPage(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap) : { error: e.message };
   }
   await logScript({ tabId, url: tab.url, code, ok: !out.error, error: out.error });
   return out;
