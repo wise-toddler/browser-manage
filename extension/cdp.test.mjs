@@ -15,6 +15,7 @@ const slowAttach = new Map(); // tabId -> ms before its attach resolves
 const notOurs = new Set(); // tabs where commands fail as if another debugger held them
 const failing = new Set(); // CDP methods that fail
 const sent = []; // [tabId, method, params]
+const evalHooks = new Map(); // tabId -> params => the page's answer to a Runtime.evaluate (a promise), or undefined for the default
 const listener = () => ({ addListener() {} });
 globalThis.chrome = {
   debugger: {
@@ -29,6 +30,8 @@ globalThis.chrome = {
       if (method === 'Hang') return new Promise(() => {});
       if (notOurs.has(tabId)) return Promise.reject(new Error(`Debugger is not attached to the tab with id: ${tabId}.`));
       if (failing.has(method)) return Promise.reject(new Error(`${method} failed`));
+      const hooked = method === 'Runtime.evaluate' && evalHooks.get(tabId)?.(params);
+      if (hooked) return hooked;
       if (method === 'Runtime.evaluate') return Promise.resolve({ result: { value: params?.expression?.includes('__bmVisible.off') ? 'off' : 'on' } });
       if (method === 'Page.addScriptToEvaluateOnNewDocument') return Promise.resolve({ identifier: 'spoof-1' });
       return Promise.resolve({ method });
@@ -38,6 +41,7 @@ globalThis.chrome = {
   },
   tabs: { get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}), onRemoved: listener() },
   windows: { get: async id => ({ id, focused: true }) },
+  storage: { local: { get: async () => ({}), set: async () => {} } },
 };
 const { withDebugger } = await import('./src/cdp.js');
 const count = (what, tab) => log.filter(([w, t]) => w === what && t === tab).length;
@@ -149,6 +153,31 @@ assert.deepStrictEqual([painted.ok, painted.method], [true, 'visible-mode'], JSO
 assert.ok(!methods(36).includes('Page.stopScreencast'), 'visible mode screencast not stopped');
 assert.ok(isVisibleMode(36));
 await setVisible(36, { ms: 0 });
+
+// A timed-out run_script that is still running is stopped (Runtime.terminateExecution), then its objects freed, also
+// on a pinned session (which a timeout doesn't detach); one that only awaits is not terminated, since that would
+// end the page's next unrelated task instead
+const { runScript } = await import('./src/script.js');
+const hang = () => new Promise(() => {});
+const scriptPage = busy => ({ expression }) => {
+  if (expression.includes('MessageChannel')) return Promise.resolve({ result: { value: true } }); // not frozen
+  if (expression === 'location.hostname') return Promise.resolve({ result: { value: 'example.com' } });
+  if (expression === '0') return busy ? hang() : Promise.resolve({ result: { value: 0 } });
+  if (expression.includes('while')) return hang();
+};
+evalHooks.set(40, scriptPage(true)).set(41, scriptPage(true)).set(42, scriptPage(false));
+await debugCapture(41, { mode: 'start' });
+const [busyRun, pinnedRun, idleRun] = await Promise.all([runScript(40, 'while (true) {}', 1000), runScript(41, 'while (true) {}', 1000), runScript(42, 'while (true) {}', 1000)]);
+for (const r of [busyRun, pinnedRun]) assert.match(r.error, /timed out after 1000ms; it was still running and has been stopped/, JSON.stringify(r));
+assert.match(idleRun.error, /timed out after 1000ms; it was waiting/, JSON.stringify(idleRun));
+for (const tab of [40, 41]) {
+  const m = methods(tab);
+  assert.ok(m.includes('Runtime.terminateExecution') && m.lastIndexOf('Runtime.releaseObjectGroup') > m.indexOf('Runtime.terminateExecution'), `tab ${tab}: ${m}`);
+}
+assert.ok(!methods(42).includes('Runtime.terminateExecution') && methods(42).includes('Runtime.releaseObjectGroup'), methods(42).join());
+assert.strictEqual(count('detach', 41), 0, 'the capture pin keeps the session through the timeout');
+await debugCapture(41, { mode: 'stop' });
+assert.strictEqual(count('detach', 41), 1);
 
 await late;
 await new Promise(r => setTimeout(r, 600));

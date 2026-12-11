@@ -102,6 +102,7 @@ try {
     },
     tabs: { get: async id => ({ id, windowId: 1, active: true, status: 'complete', url: await evaluate('location.href') }), update: async () => ({}) },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
+    storage: { local: { get: async () => ({}), set: async () => {} } },
   };
   const { readPage, findInPage, getPageText, waitFor, uploadFiles } = await import('./src/read.js');
   const { doAction } = await import('./src/actions.js');
@@ -232,11 +233,27 @@ try {
   assert.strictEqual(await evaluate('typeof window.__bmVisible'), 'undefined');
   assert.match((await setVisible(TAB, { ms: 0 })).note, /was not on/);
 
+  // run_script timeout: a script still running is really stopped (Runtime.terminateExecution), so the page answers
+  // again; one that only awaits is left alone. runScript only runs on http(s) tabs, and the test page is a file: URL
+  const { runScript } = await import('./src/script.js');
+  const realGet = globalThis.chrome.tabs.get;
+  globalThis.chrome.tabs.get = async id => ({ ...(await realGet(id)), url: 'https://bm.test/' });
+  try {
+    r = await runScript(TAB, 'while (true) {}', 1000);
+    assert.match(r.error, /timed out after 1000ms; it was still running and has been stopped/, JSON.stringify(r));
+    assert.strictEqual(await Promise.race([evaluate('1 + 1'), new Promise(res => setTimeout(() => res('page still hung'), 3000))]), 2);
+    r = await runScript(TAB, 'await new Promise(() => {})', 1000);
+    assert.match(r.error, /timed out after 1000ms; it was waiting/, JSON.stringify(r));
+    assert.deepStrictEqual(await runScript(TAB, '6 * 7', 2000), { result: 42, type: 'number' });
+  } finally {
+    globalThis.chrome.tabs.get = realGet;
+  }
+
   // screenshots report dpr
   r = await screenshotTab(TAB, {});
   assert(r.data && typeof r.dpr === 'number', JSON.stringify({ ...r, data: r.data && r.data.length }));
 
-  console.log('page.test OK (read_page, find, page text, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, dpr)');
+  console.log('page.test OK (read_page, find, page text, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;
