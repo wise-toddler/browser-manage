@@ -1,6 +1,7 @@
 """Every tool survives odd extension results (wrong type, missing or null fields): text back, never an exception. Run: cd mcp-server && uv run python3 tests/test_result_shapes.py"""
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -14,15 +15,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import server  # noqa: E402,F401  (registers every tool)
 import tools.actions  # noqa: E402
 import tools.capture  # noqa: E402
+import tools.download  # noqa: E402
 import tools.debug  # noqa: E402
 import tools.learning  # noqa: E402
 import tools.page  # noqa: E402
 import tools.profiles  # noqa: E402
 import tools.record  # noqa: E402
+import tools.report  # noqa: E402
 import tools.script  # noqa: E402
 import tools.sheets  # noqa: E402
 import tools.tabs  # noqa: E402
-from tools import REGISTRY, dispatch  # noqa: E402
+from tools import REGISTRY, Failed, dispatch  # noqa: E402
 
 ODD = [None, "oops", 5, [1, "x", None], [{"id": "a", "url": None, "title": None, "groupInfo": "g", "groupId": None}],
        {"ok": True}, {"error": "boom"},
@@ -39,6 +42,9 @@ ARGS = {
     "browser_read_page": {"tab_id": 1}, "browser_find": {"tab_id": 1, "query": "more"}, "browser_get_page_text": {"tab_id": 1},
     "browser_wait_for": {"tab_id": 1, "selector": "a"}, "browser_upload": {"tab_id": 1, "selector": "input", "paths": [__file__]},
     "browser_set_viewport": {"tab_id": 1, "width": 390, "height": 844}, "browser_sheets_write": {"tab_id": 1, "cells": {"B2": "hi"}},
+    "browser_tab": {"name": "ex", "url": "https://example.com/"},
+    "browser_download": {"tab_id": 1, "url": "https://example.com/a.txt", "out_path": TMP},
+    "browser_tab_report": {"kind": "cleanup", "check_prs": False},
 }
 current = [None]
 
@@ -48,7 +54,7 @@ def fake_send(action, payload, timeout=10, profile=None):
     return current[0]
 
 
-for mod in (tools.tabs, tools.profiles, tools.learning, tools.script, tools.page, tools.capture, tools.actions, tools.debug, tools.sheets):
+for mod in (tools.tabs, tools.profiles, tools.learning, tools.script, tools.page, tools.download, tools.capture, tools.actions, tools.debug, tools.sheets):
     mod.send_extension_command = fake_send  # type: ignore[attr-defined]
 tools.profiles.send_to_entry = lambda entry, action, payload, timeout=10: current[0]
 tools.profiles.get_active_profiles = lambda: [{"browser": "edge", "profile": "p", "last_seen": 0}]
@@ -79,5 +85,86 @@ def main():
     print("PASS a list where a dict is due (and the reverse) is reported as 'Error: unexpected result'")
 
 
+def check_tab_tools():
+    """Tab rows (tab_id first, id alias, handle last), fields/title filters, open_tabs failed block, already-closed ids."""
+    answers = {
+        "getTabs": [{"id": 812, "windowId": 1, "title": "Statements", "url": "https://bank.test/statements", "groupId": 5,
+                     "groupInfo": {"title": "agent", "color": "blue"}, "active": False, "pinned": False, "discarded": False,
+                     "status": "complete", "handle": "stmt"},
+                    {"id": 9, "windowId": 1, "title": "Mail", "url": "https://mail.test/", "groupId": -1, "groupInfo": None}],
+        "openTabs": {"opened": 2, "tabIds": [21, 22], "tabs": [{"tabId": 21, "url": "https://a.test/", "ready": "complete", "title": "A"},
+                                                                {"tabId": 22, "url": "https://b.test/", "ready": "loading", "title": ""}],
+                     "failed": [{"url": "bogus://x", "error": "Cannot create tab"}]},
+        "closeTabs": {"closed": 2, "alreadyClosed": [1234]},
+    }
+    sent = []
+    tools.tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: (sent.append((action, payload, timeout)), answers[action])[1]
+    rows = json.loads(asyncio.run(dispatch("browser_get_tabs_ext", {"profile": "p"}))[0].text)
+    assert list(rows[0]) == ["tab_id", "id", "windowId", "title", "url", "groupId", "groupInfo", "active", "pinned", "discarded", "status", "handle"], list(rows[0])
+    assert rows[0]["tab_id"] == rows[0]["id"] == 812 and rows[0]["handle"] == "stmt" and rows[1]["handle"] is None, rows
+    rows = json.loads(asyncio.run(dispatch("browser_get_tabs_ext", {"profile": "p", "fields": "tab_id,url,group", "title_contains": "STATE"}))[0].text)
+    assert rows == [{"tab_id": 812, "url": "https://bank.test/statements", "group": "agent"}], rows
+    rows = json.loads(asyncio.run(dispatch("browser_get_tabs_ext", {"profile": "p", "fields": ["handle"]}))[0].text)
+    assert rows == [{"handle": "stmt"}, {"handle": None}], rows
+    out = asyncio.run(dispatch("browser_get_tabs_ext", {"profile": "p", "fields": "tab_id,colour"}))
+    assert isinstance(out, Failed) and out[0].text.startswith("Error: unknown fields ['colour']"), out
+
+    out = asyncio.run(dispatch("browser_open_tabs", {"profile": "p", "urls": ["https://a.test/", "https://b.test/", "bogus://x"], "timeout_ms": 5000}))
+    assert not isinstance(out, Failed) and [c.text for c in out][0] == "Opened 2 tabs (1 refused)", out
+    assert json.loads(out[1].text) == [{"tab_id": 21, "url": "https://a.test/", "group_id": -1, "ready": "complete", "title": "A"},
+                                       {"tab_id": 22, "url": "https://b.test/", "group_id": -1, "ready": "loading", "title": ""}], out[1].text
+    assert json.loads(out[2].text) == {"failed": [{"url": "bogus://x", "error": "Cannot create tab"}]}, out[2].text
+    action, payload, timeout = sent[-1]
+    assert payload["waitUntil"] == "load" and payload["timeoutMs"] == 5000 and timeout >= 15, (payload, timeout)
+    answers["openTabs"] = {k: v for k, v in answers["openTabs"].items() if k != "failed"}
+    out = asyncio.run(dispatch("browser_open_tabs", {"profile": "p", "urls": ["https://a.test/"], "wait_until": "none"}))
+    assert len(out) == 2 and sent[-1][1]["waitUntil"] == "none" and sent[-1][2] == 10, (out, sent[-1])
+
+    out = asyncio.run(dispatch("browser_close_by_ids", {"profile": "p", "tab_ids": [1, 2, 1234]}))
+    assert not isinstance(out, Failed) and out[0].text == "Closed 2 tabs; 1 was already closed: [1234]", out
+    answers["closeTabs"] = {"closed": 0, "alreadyClosed": [5, 6]}
+    assert asyncio.run(dispatch("browser_close_by_ids", {"profile": "p", "tab_ids": [5, 6]}))[0].text == "Closed 0 tabs; 2 were already closed: [5, 6]"
+    answers["closeTabs"] = {"closed": 3}
+    assert asyncio.run(dispatch("browser_close_by_ids", {"profile": "p", "tab_ids": [5, 6, 7]}))[0].text == "Closed 3 tabs"
+    tools.tabs.send_extension_command = fake_send
+    print("PASS tab rows: tab_id first + id alias + handle last, fields subset and title filter; open_tabs ready/title + failed block; already-closed ids")
+
+
+def check_tab_report():
+    """browser_tab_report returns what the old (now hidden) tool returned, tab rows keyed tab_id; options of other kinds refused."""
+    stale = [{"id": 812, "windowId": 1, "title": "Old", "url": "https://old.test/", "groupId": -1, "groupInfo": None,
+              "created_at": 1, "last_visited_at": 2, "open_duration_mins": 300, "idle_duration_mins": 290}]
+    sent = []
+    tools.tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: (sent.append((action, payload)), stale)[1]
+    old = json.loads(asyncio.run(dispatch("browser_get_stale_tabs", {"profile": "p", "threshold_hours": 4}))[0].text)
+    new = json.loads(asyncio.run(dispatch("browser_tab_report", {"kind": "stale", "profile": "p", "threshold_hours": 4}))[0].text)
+    assert sent[-1] == sent[-2] == ("getStaleTabs", {"thresholdHours": 4}), sent
+    assert new == [{"tab_id": r.pop("id"), **r} for r in old] and list(new[0])[0] == "tab_id", new
+    tools.tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: {"tabs": [{"id": 5, "url": "https://x.test/", "memory_mb": 300}], "total_memory_mb": 300}
+    assert json.loads(asyncio.run(dispatch("browser_tab_report", {"kind": "memory", "profile": "p"}))[0].text) == \
+        {"tabs": [{"tab_id": 5, "url": "https://x.test/", "memory_mb": 300}], "total_memory_mb": 300}
+    tools.learning.send_extension_command = lambda action, payload, timeout=10, profile=None: {
+        "getTabs": [{"id": 1, "url": "https://docs.test/a", "title": "Doc"}, {"id": 2, "url": "https://docs.test/a", "title": "Doc"}],
+        "getDecisionLog": {"data": [{"tabId": 1, "domain": "github.com", "outcome": "closed"}]}, "getDomainStats": {"data": {"github.com": {"totalClosed": 1}}},
+        "getTabTracking": {"data": {}}}[action]
+    report = json.loads(asyncio.run(dispatch("browser_tab_report", {"kind": "cleanup", "profile": "p", "check_prs": False}))[0].text)
+    assert report["duplicates"] == [{"tab_id": 2, "title": "Doc", "url": "https://docs.test/a"}] and report["safe_to_close_ids"] == [2], report
+    # Rows that aren't tabs (decisions, per-domain stats) are unchanged
+    assert json.loads(asyncio.run(dispatch("browser_tab_report", {"kind": "decisions", "profile": "p"}))[0].text) == {"data": [{"tabId": 1, "domain": "github.com", "outcome": "closed"}]}
+    assert json.loads(asyncio.run(dispatch("browser_tab_report", {"kind": "domains", "profile": "p"}))[0].text) == {"data": {"github.com": {"totalClosed": 1}}}
+    for args, err in (({"kind": "memory", "threshold_hours": 1}, "Error: threshold_hours only applies to kind=stale"),
+                      ({"kind": "stale", "check_prs": False}, "Error: check_prs only applies to kind=cleanup"),
+                      ({"kind": "nope"}, "Error: kind must be one of cleanup, stale, activity, memory, predictions, decisions, domains")):
+        out = asyncio.run(dispatch("browser_tab_report", {"profile": "p", **args}))
+        assert isinstance(out, Failed) and out[0].text == err, out
+    tools.tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: {"error": "boom", "retryable": True}
+    out = asyncio.run(dispatch("browser_tab_report", {"kind": "activity", "profile": "p"}))
+    assert isinstance(out, Failed) and [c.text for c in out] == ["Error: boom", '{"retryable": true}'], out
+    tools.tabs.send_extension_command = tools.learning.send_extension_command = fake_send
+    print("PASS tab_report: kind=stale equals get_stale_tabs with id -> tab_id; memory/cleanup rows renamed, decisions/domains as is; wrong-kind options refused")
+
+
 if __name__ == "__main__":
     main()
+    check_tab_tools()
+    check_tab_report()

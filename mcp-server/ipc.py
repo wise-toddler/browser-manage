@@ -40,7 +40,7 @@ TIMEOUT_ERROR = "timeout waiting for extension"
 # which is idempotent; readConsole with clear=true is not retried, see _after_timeout). test_extension_drift checks
 # every name is an action in extension/src/main.js, and that each new action gets classified here or there
 READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStaleTabs", "readPage", "findInPage", "getPageText",
-                     "screenshot", "readConsole", "getScriptInfo"}
+                     "screenshot", "readConsole", "getScriptInfo", "resolveTab"}
 PING_TIMEOUT_S = 3
 RECOVER_WAIT_S = 30
 # Timeout budget, in seconds. An IPC wait must outlast the extension's own waits for the same action, or the agent hears
@@ -62,7 +62,7 @@ TRANSFER_S = 30
 MAX_TIMEOUT_S = 150
 # Extension actions that run inside the tab's page (main.js IN_PAGE): each first waits for a never-loaded tab to load
 IN_PAGE_ACTIONS = {"getTabMetrics", "screenshot", "action", "runScript", "readPage", "findInPage", "getPageText", "waitFor",
-                   "uploadFiles", "debugCapture", "readConsole", "readNetwork", "setViewport"}
+                   "uploadFiles", "debugCapture", "readConsole", "readNetwork", "setViewport", "download"}
 # A registry entry whose host saw no pong for this long is gone (hosts ping every 30s)
 STALE_ENTRY_S = 300
 # The browser closes the native port on a host-to-extension message over 1MB (host.py refuses those too)
@@ -96,12 +96,12 @@ def profile_key(p: dict) -> str:
     return f"{p.get('browser')}-{p.get('profile')}"
 
 
-def match_profiles(profile: str) -> list[dict]:
-    """Active entries `profile` names: popup name (e.g. 'work'), else the exact key, else every key containing it."""
+def match_profiles(profile: str, active: list[dict] | None = None) -> list[dict]:
+    """Active entries (or those of `active`) `profile` names: popup name (e.g. 'work'), else the exact key, else every key containing it."""
     needle = profile.strip().lower()
     if not needle:
         return []
-    active = get_active_profiles()
+    active = get_active_profiles() if active is None else active
     named = [p for p in active if p.get('name') == needle]
     if named:
         return named

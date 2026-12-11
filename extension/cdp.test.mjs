@@ -19,7 +19,7 @@ const failMessage = new Map(); // method -> the error text it fails with (defaul
 const sent = []; // [tabId, method, params]
 const evalHooks = new Map(); // tabId -> params => the page's answer to a Runtime.evaluate (a promise), or undefined for the default
 const answers = new Map(); // method -> params => its answer (a promise), for every tab
-const listener = () => ({ addListener() {} });
+const listener = () => ({ addListener() {}, removeListener() {} });
 globalThis.chrome = {
   debugger: {
     attach: async ({ tabId }) => {
@@ -44,6 +44,7 @@ globalThis.chrome = {
   },
   tabs: {
     get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), onRemoved: listener(),
+    onCreated: listener(), onUpdated: listener(),
     // Tab 47: the user cancels the infobar just as visible mode exempts the tab from discarding
     update: async (id, props) => { if (id === 47 && props.autoDiscardable === false) onDetach({ tabId: 47 }); return {}; },
   },
@@ -284,50 +285,62 @@ assert.strictEqual(count('detach', 22), 1, 'late attach detached');
 // debugger-free fallbacks, and debugger-only calls say unsupported instead of throwing. Own process: modules are
 // cached per process, and the ones above already saw a debugger
 const NO_DEBUGGER = `
-  const listener = () => ({ addListener() {} });
+  const listener = () => ({ addListener() {}, removeListener() {} });
   const scripted = [];
   globalThis.chrome = {
     runtime: { connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },
-    storage: { local: { get: async () => ({}), set: async () => {} } },
-    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), query: async () => [],
+    storage: { local: { get: async () => ({}), set: async () => {} }, session: { get: async () => ({}), set: async () => {} } },
+    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), onReplaced: listener(), query: async () => [],
       get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}) },
     windows: { get: async id => ({ id, focused: true, state: 'normal' }), getAll: async () => [] },
     tabGroups: { query: async () => [] },
     alarms: { create() {}, onAlarm: listener() },
     scripting: { executeScript: async ({ func }) => { scripted.push(func.name); return [{ result:
-      func.name === 'pageEval' ? { ok: true, s: '2', t: 'number' } : func.name === 'domAction' ? 'ok' : 'example.com' }]; } },
+      func.name === 'pageEval' ? { ok: true, s: '2', t: 'number' } : ['domAction', 'setInputFiles'].includes(func.name) ? 'ok' : 'example.com' }]; } },
   };
-  const { dispatch } = await import(${JSON.stringify(new URL('./src/main.js', import.meta.url).href)});
+  const { ACTIONS, dispatch } = await import(${JSON.stringify(new URL('./src/main.js', import.meta.url).href)});
+  // Every in-page action (each browser_action sub-action that works in the page), with a payload it accepts
+  const PAYLOADS = {
+    action: [{ action: 'click', selector: '#b', wait: 0 }, { action: 'type', selector: '#b', text: 'x', wait: 0 }, { action: 'paint', ms: 100 },
+      { action: 'visible', ms: 1000 }, { action: 'reload' }, { action: 'dialog' }],
+    runScript: [{ code: '1 + 1' }], findInPage: [{ query: 'x' }], waitFor: [{ urlContains: 'example', timeoutMs: 0 }],
+    uploadFiles: [{ selector: '#f', paths: ['/x/a.txt'], files: [{ name: 'a.txt', b64: '' }] }], debugCapture: [{ mode: 'start' }],
+    setViewport: [{ width: 400, height: 400 }], download: [{ url: 'data:text/plain;base64,aGk=' }],
+  };
   const out = {};
-  for (const [name, action, payload] of [
-    ['click', 'action', { action: 'click', selector: '#b', wait: 0 }], ['paint', 'action', { action: 'paint', ms: 100 }],
-    ['visible', 'action', { action: 'visible', ms: 1000 }], ['capture', 'debugCapture', { mode: 'start' }], ['console', 'readConsole', {}],
-    ['viewport', 'setViewport', { width: 400, height: 400 }], ['script', 'runScript', { code: '1 + 1' }], ['shot', 'screenshot', {}],
-    ['memory', 'getTabsWithMemory', {}],
-  ]) out[name] = await dispatch(action, { tabId: 5, ...payload });
-  out.scripted = scripted;
-  console.log(JSON.stringify(out));
+  for (const [name, a] of Object.entries(ACTIONS)) {
+    if (a.inPage === false) continue;
+    for (const p of PAYLOADS[name] || [{}]) out[name + (p.action ? ':' + p.action : '')] = await dispatch(name, { tabId: 5, ...p });
+  }
+  out.getTabsWithMemory = await dispatch('getTabsWithMemory', {});
+  console.log(JSON.stringify({ out, scripted }));
   process.exit(0);
 `;
-const nd = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', NO_DEBUGGER], { encoding: 'utf8' }).trim().split('\n').pop());
-assert.deepStrictEqual([nd.click.ok, nd.click.mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd.click));
-for (const k of ['paint', 'visible', 'capture', 'console', 'viewport', 'memory']) {
+const { out: nd, scripted } = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', NO_DEBUGGER], { encoding: 'utf8' }).trim().split('\n').pop());
+assert.ok(Object.keys(nd).length >= 18, Object.keys(nd).join(' '));
+// Every in-page action either works through its debugger-free fallback or says unsupported: none fails another way
+for (const [k, r] of Object.entries(nd)) assert.ok(!r?.error || r.unsupported, `${k}: ${JSON.stringify(r)}`);
+assert.deepStrictEqual([nd['action:click'].ok, nd['action:click'].mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd['action:click']));
+for (const k of ['action:paint', 'action:visible', 'action:reload', 'action:dialog', 'debugCapture', 'readConsole', 'setViewport', 'getTabsWithMemory', 'getTabMetrics']) {
   assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
 }
-assert.deepStrictEqual(nd.script, { result: 2, type: 'number', mode: 'page-eval' });
-assert.ok(nd.shot.unsupported && /no debugger in this browser, so the only capture path is the visible window/.test(nd.shot.error), JSON.stringify(nd.shot));
-assert.ok(nd.scripted.includes('domAction') && nd.scripted.includes('pageEval'));
+assert.deepStrictEqual(nd.runScript, { result: 2, type: 'number', mode: 'page-eval' });
+// download: the page gave no usable answer here, so the extension fetched it itself
+assert.deepStrictEqual([nd.download.mode, nd.download.b64, nd.download.bytes], ['extension', 'aGk=', 2], JSON.stringify(nd.download));
+assert.ok(nd.uploadFiles.ok && /in-page \(no debugger in this browser\)/.test(nd.uploadFiles.mode), JSON.stringify(nd.uploadFiles));
+assert.ok(nd.screenshot.unsupported && /no debugger in this browser, so the only capture path is the visible window/.test(nd.screenshot.error), JSON.stringify(nd.screenshot));
+assert.ok(scripted.includes('domAction') && scripted.includes('pageEval'));
 
 // Worker start: every attached tab is detached before the first call attaches (Chrome may have kept attachments
 // of ours across a worker restart, which nothing owns now), after the registered cleanups (visible mode's spoof)
 // ran in its page. Own process, importing main.js like the extension does, so every module registers first
 const RECONCILE = `
-  const listener = () => ({ addListener() {} });
+  const listener = () => ({ addListener() {}, removeListener() {} });
   const log = [];
   globalThis.chrome = {
     runtime: { id: 'self', connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },
-    storage: { local: { get: async () => ({}), set: async () => {} } },
-    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), query: async () => [],
+    storage: { local: { get: async () => ({}), set: async () => {} }, session: { get: async () => ({}), set: async () => {} } },
+    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), onReplaced: listener(), query: async () => [],
       get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}) },
     windows: { get: async id => ({ id, focused: true, state: 'normal' }), getAll: async () => [] },
     tabGroups: { query: async () => [] },

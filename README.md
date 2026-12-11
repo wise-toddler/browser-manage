@@ -16,56 +16,51 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
               <run dir>/tab-manager-registry.json            memory, debugger
 ```
 
-## Available MCP Tools (33)
+## Available MCP Tools (24)
 
 | Tool | Description | Backend |
 |------|-------------|---------|
-| **Tab Management** | | |
-| `browser_get_tabs_ext` | Get tabs with Chrome IDs, filter by `group` / `url_contains` (supports `--profile`) | Extension |
-| `browser_close_duplicates` | Close all duplicate tabs + new tab pages | Extension |
+| **Tabs** | | |
+| `browser_get_tabs_ext` | List tabs: `tab_id` (`id` stays as an alias until v3.3), title, url, group, `handle`; filter by `group` / `url_contains` / `title_contains`, pick keys with `fields` | Extension |
+| `browser_open_tabs` | Open URLs in the background, optionally into a group, and wait for them to load (`wait_until=none` doesn't); returns `[{tab_id, url, group_id, ready, title}]` JSON, refused URLs as `{failed}` | Extension |
+| `browser_close_by_ids` | Close tabs by id or handle name (a list, one id or `1,2,3`); ids already gone are reported, not an error | Extension |
 | `browser_create_group` | Create named/colored tab groups | Extension |
-| `browser_close_by_ids` | Close specific tabs by ID | Extension |
-| `browser_smart_cleanup` | Categorize tabs: merged/closed PRs, exact-URL duplicates, sign-in/search/new-tab pages; returns ids safe to close | Extension |
 | `browser_close_group` | Close every tab in a named group | Extension |
-| **Memory** | | |
-| `browser_get_memory` | Per-tab JS heap via Debugger API + hog detection | Extension |
-| **Time Tracking** | | |
-| `browser_get_tab_activity` | Open duration, last visited, idle time per tab | Extension |
-| `browser_get_stale_tabs` | Find tabs idle longer than threshold | Extension |
-| **Learning** (what you close vs keep) | | |
-| `browser_record_cleanup` | Record which suggested tabs were closed or kept, to train the predictions | Extension |
-| `browser_get_predictions` | Dispose probability for every open tab | Extension |
-| `browser_get_decision_log` | Last 500 close/keep decisions with their features | Extension |
-| `browser_get_domain_stats` | Per-domain close rate, lifespan, activations | Extension |
-| **Multi-Profile** | | |
-| `browser_list_profiles` | List all connected browser profiles | Registry |
-| `browser_search_all_tabs` | Search tabs across all profiles | Extension |
-| **Page automation** (background tabs, no focus) | | |
+| `browser_tab` | Named tab handle: find the tab a name points to (also after a restart) or open it; then `--tab_id=<name>` works in every tool | Extension |
+| `browser_search_all_tabs` | Search tabs across all profiles (`profile` narrows it to one) | Extension |
+| `browser_list_profiles` | List connected browser profiles (`profile` narrows it) | Registry |
+| `browser_tab_report` | Read-only reports by `kind`: cleanup (merged/closed PRs, exact-URL duplicates, sign-in/search/new-tab pages; ids safe to close), stale, activity, memory (JS heap, hogs), predictions, decisions, domains | Extension |
+| `browser_reload_extension` | Reload extension code from disk | Extension |
+| **Page** (background tabs, no focus) | | |
+| `browser_action` | click/type/key/scroll/navigate/back/forward/reload/dialog by ref, selector, text or x,y; navigations wait for load and settle; `expect_text`/`expect_selector`/`expect_url` wait for the result; `changed` says what changed; `screenshot=true` is opt-in | Extension |
+| `browser_run_script` | JS in page context, logged: last expression, top-level `await`/`return`, `timeout_ms` (20s default, 60s max), wakes sleeping tabs; `raw=true` prints only the value, `out_path` writes all of it, `info=true` shows the allowlist and last 20 runs | Extension |
+| `browser_get_page_text` | Readable text (article/main/body, or a `selector`/`ref`), 8000 chars per call; the last line gives the `offset` of the rest | Extension |
 | `browser_read_page` | Role/name tree with stable `[ref=N]` | Extension |
 | `browser_find` | Elements matching words, with refs | Extension |
-| `browser_get_page_text` | Readable text (article/main/body) | Extension |
-| `browser_action` | click/type/key/scroll/navigate/back/forward by ref, selector or x,y (keys like `Shift+Tab` use real CDP input even on hidden tabs) | Extension |
-| `browser_wait_for` | Wait for selector/ref/text/URL (or gone) | Extension |
-| `browser_upload` | Set files on `<input type=file>` | Extension |
-| `browser_sheets_write` | Write Google Sheets cells in a background tab, verified by read-back (ok only if every cell landed) | Server |
-| `browser_script_info` | Script allowlist and the last 20 runs | Extension |
-| `browser_run_script` | JS in page context, logged: last expression, top-level `await`/`return`, promise results awaited, `timeout_ms` (8s default, 60s max), wakes sleeping tabs | Extension |
+| `browser_wait_for` | Wait for selector/ref/text/URL (or gone), up to 600s: use instead of `sleep` | Extension |
 | `browser_screenshot` | Viewport, element crop (`selector`/`ref`), `clip` box, or full page in 8000px tiles; hidden tabs too | Extension |
+| `browser_upload` | Set files on `<input type=file>`; `expect_*` and `changed` as in `browser_action` | Extension |
+| `browser_download` | Fetch a URL or a link's file with the tab's session (cookies) and write it to a file or folder (name from Content-Disposition, else the URL) | Extension |
 | `browser_set_viewport` | Emulate width/height/dpr/mobile (stays until `reset=true`) | Extension |
-| `browser_open_tabs` | Open URLs, optionally into a group; returns `[{tab_id, url, group_id}]` JSON | Extension |
+| `browser_sheets_write` | Write Google Sheets cells in a background tab, verified by read-back (ok only if every cell landed) | Server |
 | **Debugging** | | |
 | `browser_debug` | Start/stop console + network capture (infobar shows while on); `duration_ms` = one-shot | Extension |
 | `browser_read_console` / `browser_read_network` | Read captured logs / requests, response bodies; console hides extension/browser noise unless `page_only=false` | Extension |
-| **Orchestration** | | |
-| `browser_batch` | Run several tool calls in one round trip | Server |
-| `browser_record` | Record screenshots of a tab's actions, export GIF | Server |
-| `browser_reload_extension` | Reload extension code from disk | Extension |
+
+Hidden tools (callable with unchanged results, left out of `tools/list`; all but `browser_record` go in v3.3): `browser_smart_cleanup`,
+`browser_get_stale_tabs`, `browser_get_tab_activity`, `browser_get_memory`, `browser_get_predictions`, `browser_get_decision_log`,
+`browser_get_domain_stats` (all now `browser_tab_report kind=...`), `browser_record_cleanup` (bm.py uses it), `browser_close_duplicates`,
+`browser_script_info` (now `browser_run_script info=true`), `browser_batch`, `browser_record`.
+
+Every `tab_id` takes a tab id or a `browser_tab` handle name. Shell-typed values are coerced to the schema (`--text=5551234` arrives as
+the string `"5551234"`, `--tab_ids=1,2,3` as a list); mcp-call already turned `1.10` into `1.1`, so quote it as JSON (`--text='"1.10"'`).
+Unknown arguments and tool names are errors that name what you probably meant.
 
 Note: before #55 (2026-10-19), typing several refs into the Sheets name box could leave junk *named ranges* (e.g. `A1F25H25I25J25`) in sheets edited with `browser_action`; check Data > Named ranges there. `browser_sheets_write` only presses Enter once the name box holds exactly the requested ref.
 
 Focus-changing calls (`activate`, `open_tabs active=true`) need `allow_focus=true`.
 
-File paths the caller gives (`out_path` of `browser_run_script` / `browser_read_network`, `path` of `browser_screenshot` / `browser_record` export, `browser_upload` paths) may not be hidden (any path part starting with `.`, e.g. `~/.zshrc`, `~/.ssh/...`) or under `~/Library` (macOS) or a non-hidden `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME` / `$XDG_STATE_HOME` (Linux; the default `~/.config` and `~/.local` are hidden already), also after following symlinks or another name for the same folder. Writes never replace an existing file unless the call passes `overwrite=true`. The server's own default screenshot and recording files in its run dir are exempt.
+File paths the caller gives (`out_path` of `browser_run_script` / `browser_read_network` / `browser_download`, `path` of `browser_screenshot` / `browser_record` export, `browser_upload` paths) may not be hidden (any path part starting with `.`, e.g. `~/.zshrc`, `~/.ssh/...`) or under `~/Library` (macOS) or a non-hidden `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME` / `$XDG_STATE_HOME` (Linux; the default `~/.config` and `~/.local` are hidden already), also after following symlinks or another name for the same folder. Writes never replace an existing file unless the call passes `overwrite=true`. The server's own default screenshot and recording files in its run dir are exempt.
 
 Failed calls come back as MCP errors (`isError`): the `Error: ...` text first, then any extra fields the extension or transport reported (`retryable`, `extension_alive`, `frozen`, `unsupported`...) as a JSON line.
 
@@ -156,8 +151,8 @@ browser-manage/
 ├── mcp-server/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
-│   ├── tools/                 # @tool modules: tabs, profiles, learning, page, actions, capture, script, sheets,
-│   │                          #   debug, batch, record (+ __init__.py: the registry and shared helpers)
+│   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script,
+│   │                          #   sheets, debug, batch, record (+ __init__.py: the registry, argument checks, shared helpers)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # the owner's ad-hoc CLI over the tools (status, domains, predictions, insights);
 │   │                          #   profile aliases are hard-coded at the top, untested
@@ -211,8 +206,10 @@ prints the report; CI does this on Python 3.13, with the floor in `mcp-server/.c
 | Page reading, actions, uploads, dialogs, screenshots in real headless Chrome | `extension/page.test.mjs`, `extension/capture.test.mjs` |
 | Native host and socket IPC, every tool through the registry | `mcp-server/tests/test_host_ipc.py`, `test_host_frames.py` |
 | server.py over stdio (raw JSON-RPC, as mcp-call speaks it) | `test_protocol.py` |
-| Page tools, run_script out_path, safe file writes, profile resolution, timeouts | `test_page_tools.py` |
-| Batch, recording, debug output | `test_p2_tools.py` |
+| Page tools, page text paging, wait_for slices, tab handles, run_script out_path, safe file writes, profile resolution, timeouts | `test_page_tools.py` |
+| Argument coercion, unknown arguments/tools, profile filter | `test_args.py` |
+| browser_download: file vs folder, path policy, file names, HTTP errors | `test_download.py` |
+| Batch, browser_action settle/expect payloads, run_script raw/info, recording, debug output | `test_p2_tools.py` |
 | browser_sheets_write: write path, every safety abort, dialogs, retry | `test_sheets.py` |
 | Cleanup categories, the dispose classifier, JS/Python feature parity | `test_analysis.py`, `test_classifier.py` |
 | Python ↔ extension contract (action names, payload keys), README tool list | `test_contract.py` |

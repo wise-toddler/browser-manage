@@ -69,7 +69,7 @@ def check_timeouts() -> None:
 
 def check_defaults() -> None:
     assert js_num("read.js", r"maxChars: p\.maxChars \|\| (\d+)") == tools.page.READ_PAGE_MAX_CHARS
-    assert js_num("read.js", r"getPageText\(tabId, maxChars = (\d+)\)") == tools.page.PAGE_TEXT_MAX_CHARS
+    assert js_const("read.js", "PAGE_TEXT_MAX_CHARS") == tools.page.PAGE_TEXT_MAX_CHARS
     assert js_num("read.js", r"clampNumber\(p\.timeoutMs, 0, WAIT_MAX_MS, (\d+)\)") == tools.page.WAIT_TIMEOUT_MS
     assert js_const("read.js", "WAIT_MAX_MS") == tools.page.WAIT_MAX_MS
     assert js_const("script.js", "SCRIPT_TIMEOUT_MS") == tools.script.SCRIPT_TIMEOUT_MS
@@ -112,7 +112,7 @@ def check_duplicate_rule() -> None:
 # learning reads, nobody has needed a retry; every other action is in ipc.READ_ONLY_ACTIONS
 NOT_RETRIED = {"ping", "getTabMetrics", "closeTabs", "action", "runScript", "openTabs", "createGroup", "addToGroup",
           "getDecisionLog", "getDomainStats", "getTabTracking", "recordCleanupResult", "reloadExtension", "waitFor",
-          "uploadFiles", "debugCapture", "readNetwork", "setViewport", "setProfileName"}
+          "uploadFiles", "debugCapture", "readNetwork", "setViewport", "setProfileName", "tabHandle", "download"}
 
 
 def check_action_names() -> None:

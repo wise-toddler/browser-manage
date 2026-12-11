@@ -1,6 +1,7 @@
 // Service worker entry: native port, one action registry shared by the native host and the popup, alarms
 import { focusBlocked, isBrowserPage } from './util.js';
-import { doAction, isTabLevel } from './actions.js';
+import { isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
+import { doAction, isTabLevel, uploadReported } from './actions.js';
 import { screenshotTab } from './capture.js';
 import { runScript, getScriptInfo } from './script.js';
 import {
@@ -10,8 +11,10 @@ import {
   getTabTracking, getTabActivity, getStaleTabs, getDecisionLog, getDomainStats, recordCleanupResult, runCheckpoint,
 } from './tracking.js';
 import { debugCapture, readConsole, readNetwork } from './debug.js';
-import { readPage, findInPage, getPageText, waitFor, uploadFiles } from './read.js';
+import { readPage, findInPage, getPageText, waitFor } from './read.js';
 import { setViewport } from './viewport.js';
+import { tabHandle, resolveTab, addHandles } from './handles.js';
+import { download } from './download.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
 let port = null;
@@ -28,7 +31,8 @@ let reconnectDelay = RECONNECT_MIN_MS;
 export const ACTIONS = {
   // native + popup
   ping: { inPage: false, run: () => 'pong' },
-  getTabs: { inPage: false, run: () => getTabs() },
+  // rows carry the name of the tab's handle (browser_tab), or null
+  getTabs: { inPage: false, run: async () => addHandles(await getTabs()) },
   // Attaches to tabs itself, skipping browser pages and never-loaded tabs
   getTabsWithMemory: { inPage: false, run: () => getTabsWithMemory() },
   // getTabMetrics has no caller in the popup or the MCP server any more; kept for older callers (registry.test locks it in)
@@ -39,7 +43,10 @@ export const ACTIONS = {
   screenshot: { inPage: true, run: p => screenshotTab(p.tabId, p) },
   runScript: { inPage: true, run: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full) }, // full: no result cap (out_path)
   getScriptInfo: { inPage: false, run: () => getScriptInfo() },
-  openTabs: { inPage: false, run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active) },
+  openTabs: {
+    inPage: false,
+    run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active, { waitUntil: p.waitUntil, timeoutMs: p.timeoutMs }),
+  },
   createGroup: { inPage: false, run: p => createGroup(p.name, p.color, p.tabIds) },
   addToGroup: { inPage: false, run: p => addToGroup(p.groupId, p.tabIds) },
   getTabActivity: { inPage: false, run: async () => getTabActivity(await getTabs()) },
@@ -60,15 +67,21 @@ export const ACTIONS = {
   // page reading, wait_for, upload
   readPage: { inPage: true, run: p => readPage(p.tabId, p) },
   findInPage: { inPage: true, run: p => findInPage(p.tabId, p.query) },
-  getPageText: { inPage: true, run: p => getPageText(p.tabId, p.maxChars) },
+  getPageText: { inPage: true, run: p => getPageText(p.tabId, p) },
   waitFor: { inPage: true, run: p => waitFor(p.tabId, p) },
-  uploadFiles: { inPage: true, run: p => uploadFiles(p.tabId, p) },
+  // with browser_action's change report and expect_* (actions.js)
+  uploadFiles: { inPage: true, run: p => uploadReported(p.tabId, p) },
   // console/network capture
   debugCapture: { inPage: true, run: p => debugCapture(p.tabId, p) },
   readConsole: { inPage: true, run: p => readConsole(p.tabId, p) },
   readNetwork: { inPage: true, run: p => readNetwork(p.tabId, p) },
   // viewport / device emulation
   setViewport: { inPage: true, run: p => setViewport(p.tabId, p) },
+  // named tab handles (handles.js): browser_tab, and a name in another tool's tab_id
+  tabHandle: { inPage: false, run: p => tabHandle(p) },
+  resolveTab: { inPage: false, run: p => resolveTab(p) },
+  // fetch with the page's session (download.js); the server writes the file
+  download: { inPage: true, run: p => download(p.tabId, p) },
 
   // popup / extension pages
   // Popup: name this profile; the host puts it in the registry so --profile=<name> finds it
@@ -97,6 +110,16 @@ async function browserPageError(action, payload) {
   return { error: `${url.slice(0, 80)} is a browser page: browsers let no extension read, screenshot or click their own pages (settings, new tab, web store). Ask the user to do it there, set it by browser policy, or navigate the tab elsewhere.`, browserPage: true };
 }
 
+// Chrome's "No tab with id: N." means the tab closed, or the id is from before a browser restart (ids are renumbered
+// then): say so, and how to find the tab again, instead of the bare message
+function goneTab(message) {
+  const m = /No tab with id: (\d+)/.exec(message || '');
+  return m && {
+    error: `tab ${m[1]} no longer exists (closed, or the browser restarted and renumbered its tabs). Find it: browser_get_tabs_ext url_contains=<part of its URL>, or name it so it survives restarts: browser_tab name=<name> url=<URL>`,
+    gone: true,
+  };
+}
+
 export async function dispatch(action, payload = {}, ctx = { source: 'native' }) {
   const entry = ACTIONS[action];
   if (!entry) return { error: `Unknown action: ${action}` };
@@ -105,9 +128,16 @@ export async function dispatch(action, payload = {}, ctx = { source: 'native' })
     if (blocked) return blocked;
     const loaded = inPageCall(action, payload) ? await ensureLoaded(payload.tabId) : null;
     const out = await entry.run(payload, ctx);
-    return loaded && out && typeof out === 'object' && !Array.isArray(out) ? { ...out, loaded } : out;
+    const isObject = out && typeof out === 'object' && !Array.isArray(out);
+    // Handlers that catch and answer { error: e.message } get the same gone-tab answer as ones that throw
+    const gone = isObject && typeof out.error === 'string' && goneTab(out.error);
+    if (gone) return { ...out, ...gone };
+    return loaded && isObject ? { ...out, loaded } : out;
   } catch (err) {
-    return { error: err.message };
+    // No debugger in this browser, or another extension's frame blocks it: one answer (with unsupported: true where
+    // there is none) for every action that needs it, also those without a debugger-free fallback of their own
+    if (isDebuggerUnavailable(err)) return debuggerRefusal(action, err);
+    return goneTab(err.message) || { error: err.message };
   }
 }
 

@@ -22,6 +22,7 @@ import tools.actions as actions  # noqa: E402
 import tools.debug as debug  # noqa: E402
 import tools.batch  # noqa: E402,F401
 import tools.record as record  # noqa: E402
+import tools.script as script  # noqa: E402
 import tools.sheets as sheets  # noqa: E402
 import tools  # noqa: E402
 from tools import dispatch  # noqa: E402
@@ -94,7 +95,7 @@ def test_batch():
     CALLS.clear()
     out = run("browser_batch", {"profile": "edge-aaa", "actions": [
         {"tool": "browser_screenshot", "args": {"tab_id": 1}},
-        {"tool": "browser_action", "args": {"tab_id": 1, "action": "click", "selector": "#go", "profile": "edge-other"}},
+        {"tool": "browser_action", "args": {"tab_id": 1, "action": "click", "selector": "#go", "profile": "edge-other", "screenshot": True}},
         {"tool": "browser_screenshot", "args": {"tab_id": 404}},
         {"tool": "browser_screenshot", "args": {"tab_id": 1}},
     ]})
@@ -116,16 +117,16 @@ def test_batch():
     # Steps get the schema check a direct call gets, and a step that raises fails alone instead of losing the batch
     with contextlib.redirect_stderr(io.StringIO()) as err:
         out = run("browser_batch", {"stop_on_error": False, "actions": [
-            {"tool": "browser_screenshot", "args": {"tab_id": "1"}}, {"tool": "browser_read_console", "args": {"tab_id": 99}},
+            {"tool": "browser_screenshot", "args": {"tab_id": 1, "full_page": "maybe"}}, {"tool": "browser_read_console", "args": {"tab_id": 99}},
             {"tool": "browser_screenshot", "args": {"tab_id": 1}}]})
     assert "RuntimeError: extension exploded" in err.getvalue()  # the traceback is logged to stderr
     t = texts(out)
-    assert "[0] browser_screenshot FAILED" in t and "Error: input validation error: '1' is not of type 'integer'" in t, t
+    assert "[0] browser_screenshot FAILED" in t and "Error: input validation error: 'maybe' is not of type 'boolean'" in t, t
     assert "[1] browser_read_console FAILED" in t and "Error: RuntimeError: extension exploded" in t, t
     assert "[2] browser_screenshot" in t and len(images(out)) == 1, t
 
     # Only the step's own failure counts: an action whose auto-screenshot failed is a passed step
-    out = run("browser_batch", {"actions": [{"tool": "browser_action", "args": {"tab_id": 404, "action": "scroll"}}]})
+    out = run("browser_batch", {"actions": [{"tool": "browser_action", "args": {"tab_id": 404, "action": "scroll", "screenshot": True}}]})
     assert not isinstance(out, tools.Failed) and "[0] browser_action" in texts(out) and "Screenshot error: No tab with id: 404" in texts(out), texts(out)
     assert texts(run("browser_batch", {"actions": []}))[0].startswith("Error")
     assert texts(run("browser_batch", {"actions": [{"tool": "browser_screenshot", "args": {"tab_id": 1}}] * 51}))[0].startswith("Error: at most 50")
@@ -137,8 +138,8 @@ def test_record():
     assert texts(out)[0].startswith("Error: tab 7 isn't being recorded")
     out = run("browser_record", {"tab_id": 7, "action": "start", "profile": "edge-aaa"})
     assert texts(out)[0].startswith("Recording tab 7: 1 frame") and len(images(out)) == 1
-    run("browser_action", {"tab_id": 7, "action": "click", "selector": "#go", "profile": "edge-aaa"})
-    run("browser_action", {"tab_id": 7, "action": "type", "text": "hello", "profile": "edge-aaa"})
+    run("browser_action", {"tab_id": 7, "action": "click", "selector": "#go", "profile": "edge-aaa", "screenshot": True})
+    run("browser_action", {"tab_id": 7, "action": "type", "text": "hello", "profile": "edge-aaa", "screenshot": True})
     run("browser_action", {"tab_id": 7, "action": "key", "key": "Enter", "profile": "edge-aaa", "screenshot": False})  # no frame
     run("browser_screenshot", {"tab_id": 7, "profile": "edge-zzz"})  # another profile's tab 7: not this recording
     run("browser_screenshot", {"tab_id": 8, "profile": "edge-aaa"})  # another tab
@@ -306,7 +307,90 @@ def test_debug_output():
     print("PASS debug tools: console/network formatting, body view, blocked-tab error, start payload")
 
 
+def test_run_script_raw():
+    answer = [None]
+    sent = []
+    script.send_extension_command = lambda action, payload, timeout=10, profile=None: (sent.append((action, payload, timeout)), answer[0])[1]
+
+    def raw(value):
+        """run_script raw=true's content for the extension answering `value`."""
+        answer[0] = value
+        return run("browser_run_script", {"tab_id": 1, "code": "x", "raw": True, "profile": "p"})
+    rows = '[{"a":1,"b":"x\\ny"}]'
+    assert texts(raw({"result": rows, "type": "string", "woke": "tab was frozen"})) == [rows]  # verbatim, no envelope, no woke
+    assert texts(raw({"result": {"k": [1, 2], "s": "é"}, "type": "object"})) == ['{"k":[1,2],"s":"é"}']
+    assert texts(raw({"result": [1, None], "type": "object"})) == ["[1,null]"]
+    assert texts(raw({"result": 42, "type": "number"})) == ["42"] and texts(raw({"result": False, "type": "boolean"})) == ["false"]
+    assert texts(raw({"result": None, "type": "object"})) == ["null"]
+    assert texts(raw({"type": "undefined"})) == [""]
+    assert texts(raw({"result": "NaN", "type": "number", "unserializable": True})) == ["NaN"]
+    # A cut string comes as its JSON text cut short: printed decoded, plus a note how to get all of it
+    out = texts(raw({"result": '"line 1\\nline 2 caf\\u00', "truncated": True, "length": 81234, "type": "string"}))
+    assert out == ["line 1\nline 2 caf", "[truncated: 23 of 81234 chars; rerun with out_path=/abs/file for all of it]"], out
+    out = texts(raw({"result": '{"rows":[1,2', "truncated": True, "length": 90000, "type": "object"}))
+    assert out == ['{"rows":[1,2', "[truncated: 12 of 90000 chars; rerun with out_path=/abs/file for all of it]"], out
+    # Default output: the envelope, unchanged, with a hint once it was cut
+    answer[0] = {"result": "abc", "truncated": True, "length": 99, "type": "string"}
+    assert json.loads(texts(run("browser_run_script", {"tab_id": 1, "code": "x", "profile": "p"}))[0])["hint"] == "rerun with out_path=/abs/file"
+    answer[0] = {"result": 1, "type": "number"}
+    assert json.loads(texts(run("browser_run_script", {"tab_id": 1, "code": "x", "profile": "p"}))[0]) == {"result": 1, "type": "number"}
+    assert sent[-1][1]["timeoutMs"] == script.SCRIPT_TIMEOUT_MS == 20000 and sent[-1][2] > 20, sent[-1]
+    # raw has no effect with out_path: the one-line summary stays
+    path = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "r.txt")
+    answer[0] = {"result": "hello", "type": "string"}
+    assert json.loads(texts(run("browser_run_script", {"tab_id": 1, "code": "x", "raw": True, "out_path": path, "profile": "p"}))[0])["path"] == path
+    # A non-dict answer is an error, not passed on as the result
+    for odd in ("oops", [1], None):
+        out = raw(odd)
+        assert isinstance(out, tools.Failed) and texts(out)[0].startswith("Error: unexpected result"), (odd, texts(out))
+    # info=true: the allowlist and recent runs, no tab_id/code needed; neither given otherwise is an error
+    answer[0] = {"allowlist": ["*"], "recent": [{"url": "https://t/", "ok": True}]}
+    out = run("browser_run_script", {"info": True, "profile": "p"})
+    assert json.loads(texts(out)[0]) == answer[0] and sent[-1][0] == "getScriptInfo", (texts(out), sent[-1])
+    assert texts(run("browser_run_script", {"profile": "p"}))[0].startswith("Error: tab_id (integer) and code")
+    assert "required" not in tools.REGISTRY["browser_run_script"].tool.input_schema
+    assert tools.REGISTRY["browser_script_info"].hidden and not isinstance(run("browser_script_info", {"profile": "p"}), tools.Failed)
+    print("PASS run_script raw: string verbatim, object/array compact, literals, undefined empty, NaN text, cut + note; envelope hint; non-dict error; info")
+
+
+def test_action_observe():
+    CALLS.clear()
+    out = run("browser_action", {"tab_id": 1, "action": "click", "selector": "#go", "profile": "p", "expect_text": "Saved",
+                                 "timeout_ms": 5000, "paint": False, "wait": 1000})
+    assert [c[0] for c in CALLS] == ["action"] and not images(out), CALLS  # no screenshot unless asked
+    sent = CALLS[-1][1]
+    assert sent == {"action": "click", "selector": "#go", "wait": 1000, "allowFocus": False, "timeoutMs": 5000, "paint": False, "report": True,
+                    "expectGone": False, "waitUntil": "load", "expectText": "Saved", "tabId": 1}, sent
+    run("browser_action", {"tab_id": 1, "action": "navigate", "url": "https://t/b", "profile": "p", "wait_until": "none", "report": False,
+                           "expect_selector": "#x", "expect_url": "/b", "expect_gone": True})
+    sent = CALLS[-1][1]
+    assert {k: sent[k] for k in ("waitUntil", "report", "expectSelector", "expectUrl", "expectGone", "timeoutMs")} == \
+        {"waitUntil": "none", "report": False, "expectSelector": "#x", "expectUrl": "/b", "expectGone": True, "timeoutMs": 15000}, sent
+    assert not {"wait_until", "timeout_ms", "expect_text", "expect_selector", "expect_url", "expect_gone", "screenshot", "allow_focus"} & set(sent), sent
+    out = run("browser_action", {"tab_id": 1, "action": "click", "selector": "#go", "profile": "p", "screenshot": True})
+    assert [c[0] for c in CALLS[-2:]] == ["action", "screenshot"] and len(images(out)) == 1, CALLS[-2:]
+
+    # IPC budget: the action's own time plus the load/expect budget and the settle wait
+    budgets = []
+    actions.send_extension_command = lambda a, p, timeout=10, profile=None: (budgets.append(timeout), {"ok": True})[1]
+    run("browser_action", {"tab_id": 1, "action": "click", "x": 1, "y": 1, "profile": "p", "timeout_ms": 60000, "wait": 30000})
+    assert budgets == [30 + 60 + 30], budgets
+
+    # An expectation that wasn't met: isError, the extension's error first, then changed/expect/url/title as JSON
+    actions.send_extension_command = lambda a, p, timeout=10, profile=None: {
+        "error": 'click done, but expect_text "Saved" did not appear within 15000ms. The click was sent; don\'t repeat it blindly.',
+        "changed": {"nothing": True}, "expect": {"met": False, "last": {"text": False}}, "url": "https://t/", "title": "T"}
+    out = run("browser_action", {"tab_id": 1, "action": "click", "selector": "#go", "profile": "p", "expect_text": "Saved", "screenshot": True})
+    assert isinstance(out, tools.Failed) and texts(out)[0].startswith('Error: click done, but expect_text "Saved" did not appear'), texts(out)
+    assert json.loads(texts(out)[1]) == {"changed": {"nothing": True}, "expect": {"met": False, "last": {"text": False}}, "url": "https://t/", "title": "T"}
+    assert not images(out)
+    actions.send_extension_command = fake_send
+    print("PASS browser_action: settle/expect/report args as camelCase payload (defaults filled), budget, screenshot only on request, expect failure isError with changed")
+
+
 test_batch()
+test_action_observe()
+test_run_script_raw()
 test_record()
 test_record_keys()
 test_shot_paths()
