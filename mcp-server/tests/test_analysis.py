@@ -65,7 +65,8 @@ def main():
     assert analysis.NEW_TAB_URLS == ["edge://newtab/", "chrome://newtab/", "about:newtab", "about:blank"]
     assert tabs.NEW_TAB_URLS is analysis.NEW_TAB_URLS
     # Drift check: the extension's popup and worker read the same list from extension/src/shared.js
-    shared = open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "extension", "src", "shared.js")).read()
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "extension", "src", "shared.js")) as f:
+        shared = f.read()
     js_list = json.loads(re.search(r"^export const NEW_TAB_URLS = (\[.*?\]);$", shared, re.M).group(1))
     assert js_list == analysis.NEW_TAB_URLS, f"NEW_TAB_URLS drifted: shared.js {js_list} vs analysis.py {analysis.NEW_TAB_URLS}"
     cats = analysis.categorize_tabs(copy.deepcopy(TABS))
