@@ -1,6 +1,7 @@
 """Tab screenshots (background tabs too) returned as images plus a saved file; viewport emulation."""
 
 import base64
+import binascii
 import contextlib
 import json
 import os
@@ -31,13 +32,22 @@ def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
         return {"error": str(result)}
     if "error" not in result and not result.get("data"):
         return {"error": "no image data"}
+    if "error" not in result:
+        try:
+            base64.b64decode(result["data"], validate=True)
+        except (binascii.Error, ValueError, TypeError):
+            return {"error": "the extension sent image data that isn't valid base64"}
     return result
 
 
 def _prune_shots():
     """Delete default-path screenshots older than a day (every action saves one, ~1MB each)."""
     cutoff = time.time() - SHOT_TTL_S
-    for name in os.listdir(SHOT_DIR):
+    try:
+        names = os.listdir(SHOT_DIR)
+    except OSError:
+        return
+    for name in names:
         if name.startswith(SHOT_PREFIX):
             try:
                 full = os.path.join(SHOT_DIR, name)
@@ -88,7 +98,11 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
     if default_path:
         _prune_shots()
         # A random part: names in a shared /tmp can't be guessed (and planted), and two shots in one second don't collide
-        path = new_tmp_file(f"{SHOT_PREFIX}{tab_id}-{int(time.time())}-", f".{ext}")
+        try:
+            path = new_tmp_file(f"{SHOT_PREFIX}{tab_id}-{int(time.time())}-", f".{ext}")
+        except OSError as e:
+            return [ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}"),
+                    text(f"Error: couldn't create a file for the screenshot in {SHOT_DIR}: {e.strerror or e}")]
 
     if not (full_page and tile and result.get("truncated")):
         kb, err = _save(result, path)

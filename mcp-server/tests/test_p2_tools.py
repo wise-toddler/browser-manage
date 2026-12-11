@@ -19,6 +19,8 @@ import tools.actions as actions  # noqa: E402
 import tools.debug as debug  # noqa: E402
 import tools.batch  # noqa: E402,F401
 import tools.record as record  # noqa: E402
+import tools.sheets as sheets  # noqa: E402
+import tools  # noqa: E402
 from tools import dispatch  # noqa: E402
 
 SHOT_W, SHOT_H, DPR = 1600, 1000, 2
@@ -48,6 +50,8 @@ def fake_send(action, payload, timeout=10, profile=None):
     if action == "screenshot":
         if payload["tabId"] == 404:
             return {"error": "No tab with id: 404"}
+        if payload["tabId"] == 405:
+            return {"data": "@@ not base64 @@", "format": "jpeg"}
         return {"data": next(SHOTS), "format": "jpeg", "fullPage": False, "dpr": DPR}
     if action == "action":
         if payload.get("action") == "click":
@@ -171,6 +175,59 @@ def test_shot_paths():
     print("PASS default screenshot paths: unguessable, unique per shot, 0600")
 
 
+def test_shot_errors():
+    t = texts(run("browser_screenshot", {"tab_id": 405}))
+    assert t == ["Screenshot error: the extension sent image data that isn't valid base64"], t
+    saved = tools.BASE_DIR, capture.SHOT_DIR
+    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "gone")
+    out = run("browser_screenshot", {"tab_id": 3})
+    tools.BASE_DIR, capture.SHOT_DIR = saved
+    assert len(images(out)) == 1 and texts(out)[0].startswith("Error: couldn't create a file for the screenshot in"), texts(out)
+    print("PASS screenshot errors come back as text: bad base64, no dir for the default file (image still returned)")
+
+
+def test_sheets_steps():
+    state = {"box": "", "enter_fails": True, "sent": []}
+
+    def sheets_send(action, payload, timeout=10, profile=None):
+        """A sheet whose commit Enter fails on the first pass only."""
+        state["sent"].append((action, payload.get("action"), payload.get("key")))
+        if action == "getTabs":
+            return [{"id": 5, "url": "https://docs.google.com/spreadsheets/d/abc/edit#gid=0"}]
+        if action == "action":
+            if payload.get("selector") == "#t-name-box":
+                state["box"] = payload["text"]
+            if payload.get("key") == "Enter" and state.get("always_fail"):
+                return {"error": "Debugger is not attached to the tab"}
+            if payload.get("key") == "Enter" and state["box"] == "editing":
+                if state["enter_fails"]:
+                    state["enter_fails"] = False
+                    return {"error": "Debugger is not attached to the tab"}
+                state["landed"] = True
+            if payload.get("selector") == "#waffle-rich-text-editor":
+                state["box"] = "editing"
+            return {"ok": True}
+        code = payload.get("code", "")
+        if "t-name-box" in code:
+            return {"result": "B2" if state["box"] in ("B2", "editing") else state["box"]}
+        if "ClipboardEvent" in code:
+            return {"result": "hi"}
+        if "gviz" in code:
+            return {"result": {"B2": '"hi"' if state.get("landed") else ""}}
+        return {"result": None}
+    sheets.send_extension_command = sheets_send
+    sheets.SAVE_WAIT_S = 0
+    summary, report = texts(run("browser_sheets_write", {"tab_id": 5, "cells": {"B2": "hi"}}))
+    assert summary == "1/1 cells landed" and json.loads(report)["ok"], (summary, report)
+    assert sum(1 for a in state["sent"] if a[2] == "Enter") == 4, state["sent"]  # failed commit, then the retry pass
+    state.update(box="", landed=False, always_fail=True)
+    summary, report = texts(run("browser_sheets_write", {"tab_id": 5, "cells": {"B2": "hi"}}))
+    cell = json.loads(report)["cells"]["B2"]
+    assert not cell["landed"] and cell["failed"].startswith("Enter in the name box failed: Error: Debugger"), cell
+    assert "a step failed for ['B2']: Enter in the name box failed" in summary, summary
+    print("PASS sheets: a failed step stops the cell with its error (reported as failed) and the cell is retried once")
+
+
 def test_debug_output():
     t = texts(run("browser_read_console", {"tab_id": 1}))[0]
     assert t.splitlines()[0] == "2 of 3 console messages", t
@@ -189,4 +246,6 @@ def test_debug_output():
 test_batch()
 test_record()
 test_shot_paths()
+test_shot_errors()
+test_sheets_steps()
 test_debug_output()

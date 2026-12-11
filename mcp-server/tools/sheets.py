@@ -37,9 +37,11 @@ return ed.innerText;"""
 
 
 def _act(tab_id: int, profile: str, **p):
-    """One type step in the tab; its error or warning text, else None."""
+    """One type/key step in the tab: (its 'Error: ...' text or None, its warning or None)."""
     r = send_extension_command("action", {"tabId": tab_id, "wait": 200, **p}, timeout=60, profile=profile)
-    return ext_error(r, dict) or r.get("warning")
+    if (err := ext_error(r, dict)):
+        return err, None
+    return None, r.get("warning")
 
 
 def _dialog(tab_id: int, profile: str, accept_warning: bool):
@@ -64,13 +66,16 @@ def _write_cell(tab_id: int, profile: str, ref: str, value: str, accept: bool):
     def name_box():
         return _norm(_js(tab_id, profile, "return document.querySelector('#t-name-box').value"))
     # Cancel any cell edit left open (it would carry its text into the next cell)
-    _act(tab_id, profile, action="key", key="Escape")
-    _act(tab_id, profile, action="type", selector="#t-name-box", clear=True, text=ref)
+    if (err := _act(tab_id, profile, action="key", key="Escape")[0]):
+        return {"failed": f"Escape (to close any open edit) failed: {err}; nothing typed"}
+    if (err := _act(tab_id, profile, action="type", selector="#t-name-box", clear=True, text=ref)[0]):
+        return {"failed": f"typing {ref} into the name box failed: {err}; nothing typed"}
     if name_box() != _norm(ref):
         # The keys went somewhere else (an open cell editor took them): cancel that edit, write nothing
         _act(tab_id, profile, action="key", key="Escape")
         return {"aborted": f"the name box didn't take {ref} (keys went elsewhere); nothing typed"}
-    _act(tab_id, profile, action="key", key="Enter")
+    if (err := _act(tab_id, profile, action="key", key="Enter")[0]):
+        return {"failed": f"Enter in the name box failed: {err}; nothing typed"}
     if (d := _dialog(tab_id, profile, False)):
         return {"dialog": d}
     if (now := name_box()) != _norm(ref):
@@ -80,13 +85,18 @@ def _write_cell(tab_id: int, profile: str, ref: str, value: str, accept: bool):
             return {"aborted": f"the name box shows {now!r} instead of {ref}: a named range covers the selected cell (Data > Named ranges), so the selection can't be confirmed; nothing typed"}
         return {"aborted": f"Sheets selected {now} instead of {ref} (its row or column is hidden, by a filter or manually, or it is inside a merged cell); nothing typed"}
     # One real keystroke opens the cell's editor (replacing its content); the value itself goes in as a paste
-    note = _act(tab_id, profile, action="type", selector="#waffle-rich-text-editor", text="x")
+    err, note = _act(tab_id, profile, action="type", selector="#waffle-rich-text-editor", text="x")
+    if err:
+        _act(tab_id, profile, action="key", key="Escape")
+        return {"failed": f"opening the cell editor failed: {err}; edit cancelled, cell unchanged"}
     held = _js(tab_id, profile, PASTE_JS % json.dumps(value))
     if not isinstance(held, str) or held.rstrip("\n") != value:
         # The editor doesn't hold exactly the value: cancel the edit so the cell keeps what it had
         _act(tab_id, profile, action="key", key="Escape")
         return {"aborted": f"the cell editor held {held!r} instead of the value; edit cancelled, cell unchanged"}
-    _act(tab_id, profile, action="key", key="Enter")
+    if (err := _act(tab_id, profile, action="key", key="Enter")[0]):
+        # The read-back tells whether the value landed anyway; the cell may still be in edit mode
+        return {"failed": f"Enter to commit the cell failed: {err}"}
     if (d := _dialog(tab_id, profile, accept)):
         return None if d.get("accepted") else {"dialog": d}
     return {"note": note} if note else None
@@ -183,6 +193,8 @@ async def browser_sheets_write(args):
     summary = f"{len(cells) - len(pending)}/{len(cells)} cells landed" + (f"; NOT landed: {pending}" if pending else "")
     if aborted := [ref for ref in pending if "aborted" in stops.get(ref, {})]:
         summary += f"; aborted (nothing written) {aborted}: {stops[aborted[0]]['aborted']}"
+    if failed := [ref for ref in pending if "failed" in stops.get(ref, {})]:
+        summary += f"; a step failed for {failed}: {stops[failed[0]]['failed']}"
     if blocked := [ref for ref in pending if "dialog" in stops.get(ref, {})]:
         summary += f"; Sheets refused {blocked} with a dialog: {stops[blocked[0]]['dialog']['text'][:160]}"
     if filter_on:
