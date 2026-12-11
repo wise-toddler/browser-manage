@@ -34,7 +34,7 @@ const sent = [];
 globalThis.chrome = {
   runtime: { sendMessage: async msg => {
     sent.push(msg);
-    return { getTabs: tabs, getPendingChanges: null, closeTabs: { closed: msg.tabIds?.length } }[msg.action];
+    return { getTabs: tabs, closeTabs: { closed: msg.tabIds?.length } }[msg.action];
   } },
   storage: { local: {
     get: async () => ({ profileId: 'abcd1234', profileName: 'work', tabTracking: tracking, decisionLog: [], scriptAllowlist: ['github.com'] }),
@@ -46,7 +46,7 @@ globalThis.chrome = {
 
 const popup = await import('./preview.js');
 const { findStale, computeDisposable, findDuplicates, temperature, escapeHtml, getDomain } = popup;
-await new Promise(r => setTimeout(r, 20)); // init(): tabs, pending changes, storage
+await new Promise(r => setTimeout(r, 20)); // init(): tabs, storage
 
 // Escaping: every character that could end an attribute or open a tag
 assert.strictEqual(escapeHtml(HOSTILE), '&quot;&gt;&lt;img src=x onerror=alert(1)&gt;');
@@ -68,7 +68,7 @@ assert.strictEqual(els['stat-total'].textContent, 4);
 assert.strictEqual(els['stat-groups'].textContent, 1);
 assert.strictEqual(els['profile-badge'].textContent.endsWith('abcd1234'), true);
 assert.strictEqual(els['profile-name'].value, 'work');
-assert.deepStrictEqual(sent.slice(0, 2).map(m => m.action), ['getTabs', 'getPendingChanges']);
+assert.deepStrictEqual(sent.map(m => m.action), ['getTabs']);
 assert.strictEqual(els['stat-stale'].textContent, 2);
 // Switching views re-renders with the tracking data: Stale lists 1 (idle 3h, warm) and 3 (idle 25h, cold); All adds 2 (hot)
 const show = view => els['tabs-nav'].on.click({ target: { closest: () => ({ dataset: { view }, classList: { add() {} } }) } });

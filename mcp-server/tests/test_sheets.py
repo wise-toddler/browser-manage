@@ -185,7 +185,7 @@ s = FakeSheet(named={"B2": "Totals"})
 summary, r = write(s, {"B2": "x", "C3": "y"})
 assert "named range" in r["cells"]["B2"]["aborted"] and "'TOTALS'" in r["cells"]["B2"]["aborted"], r["cells"]["B2"]
 assert r["cells"]["C3"]["landed"] and not r["ok"] and "B2" not in s.cells and s.cells["C3"] == "y"
-assert s.steps("editor_key") == [("x",)] and summary.startswith("1/2 cells landed"), (s.log, summary)
+assert s.steps("editor_key") == [("x",)] and summary.startswith("Error: 1/2 cells landed"), (s.log, summary)
 print("PASS abort: named range in the name box -> nothing typed into that cell; the other cell still written")
 
 # Sheets selected another cell (hidden or filtered row): typing would write the wrong cell
@@ -227,7 +227,7 @@ assert [c for c in s.steps("commit") if c[0] == "B2"] == [("B2", "x")]
 s = FakeSheet(lose_always={"C3"})
 summary, r = write(s, {"C3": "y"})
 assert not r["ok"] and r["cells"]["C3"] == {"value": "y", "read_back": "", "landed": False} and len(s.steps("commit")) == 2, (r, s.log)
-assert summary == "0/1 cells landed; NOT landed: ['C3']", summary
+assert summary == "Error: 0/1 cells landed; NOT landed: ['C3']", summary
 print("PASS retry: a lost write is retried once (and only once); landed cells aren't rewritten")
 
 # Formula read-back: an error result doesn't count as landed

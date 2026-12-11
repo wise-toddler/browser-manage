@@ -42,18 +42,16 @@ def js_num(name: str, pattern: str) -> int:
     return int(m.group(1))
 
 
-def js_set(name: str, const: str) -> set[str]:
-    """The strings in a `const NAME = new Set([...]);` in extension/src/<name>."""
-    m = re.search(rf"const {const} = new Set\(\[(.*?)\]\);", js(name), re.S)
-    assert m, f"{const} not found in {name}"
-    return set(re.findall(r"'([^']+)'", m.group(1)))
+def js_in_page() -> set[str]:
+    """The main.js ACTIONS entries whose inPage trait isn't false (true, or a function of the payload)."""
+    return set(re.findall(r"^  (\w+): \{\s*inPage: (?!false)", js("main.js"), re.M))
 
 
 def check_timeouts() -> None:
     assert js_const("tabs.js", "LOAD_WAIT_MS") == ipc.LOAD_WAIT_S * 1000
     assert js_const("util.js", "CDP_TIMEOUT_MS") == ipc.CDP_S * 1000
     assert js_const("capture.js", "OFFSCREEN_SHOT_TIMEOUT_MS") == ipc.OFFSCREEN_SHOT_S * 1000
-    assert js_set("main.js", "IN_PAGE") == ipc.IN_PAGE_ACTIONS, js_set("main.js", "IN_PAGE") ^ ipc.IN_PAGE_ACTIONS
+    assert js_in_page() == ipc.IN_PAGE_ACTIONS, js_in_page() ^ ipc.IN_PAGE_ACTIONS
     assert host.PENDING_TTL_S > ipc.MAX_TIMEOUT_S, (host.PENDING_TTL_S, ipc.MAX_TIMEOUT_S)
     # send_extension_command adds the load wait to in-page actions, and no call waits past MAX_TIMEOUT_S
     waits = []
@@ -72,14 +70,14 @@ def check_timeouts() -> None:
 def check_defaults() -> None:
     assert js_num("read.js", r"maxChars: p\.maxChars \|\| (\d+)") == tools.page.READ_PAGE_MAX_CHARS
     assert js_num("read.js", r"getPageText\(tabId, maxChars = (\d+)\)") == tools.page.PAGE_TEXT_MAX_CHARS
-    assert js_num("read.js", r"p\.timeoutMs \?\? (\d+)") == tools.page.WAIT_TIMEOUT_MS
+    assert js_num("read.js", r"clampNumber\(p\.timeoutMs, 0, WAIT_MAX_MS, (\d+)\)") == tools.page.WAIT_TIMEOUT_MS
     assert js_const("read.js", "WAIT_MAX_MS") == tools.page.WAIT_MAX_MS
     assert js_const("script.js", "SCRIPT_TIMEOUT_MS") == tools.script.SCRIPT_TIMEOUT_MS
     assert js_const("script.js", "SCRIPT_TIMEOUT_MAX_MS") == tools.script.SCRIPT_TIMEOUT_MAX_MS
     assert js_num("script.js", r"Math\.max\(n, (\d+)\)") == tools.script.SCRIPT_TIMEOUT_MIN_MS
     assert js_const("debug.js", "DURATION_MAX_MS") == tools.debug.DURATION_MAX_MS
-    assert js_num("main.js", r"getStaleTabs\(p\.thresholdHours \|\| (\d+)\)") == tools.tabs.STALE_HOURS
-    assert js_num("tracking.js", r"getStaleTabs\(thresholdHours = (\d+)\)") == tools.tabs.STALE_HOURS
+    assert js_num("main.js", r"getStaleTabs\(await getTabs\(\), p\.thresholdHours \|\| (\d+)\)") == tools.tabs.STALE_HOURS
+    assert js_num("tracking.js", r"getStaleTabs\(tabs, thresholdHours = (\d+)\)") == tools.tabs.STALE_HOURS
     print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours match the extension")
 
 
@@ -112,9 +110,9 @@ def check_duplicate_rule() -> None:
 
 # Extension actions ipc never resends after a lost answer: they act (resending could act twice), or, like waitFor and the
 # learning reads, nobody has needed a retry; every other action is in ipc.READ_ONLY_ACTIONS
-NOT_RETRIED = {"ping", "getTabMetrics", "closeTabs", "action", "runScript", "openTabs", "createGroup", "addToGroup", "previewChanges",
-          "applyChanges", "getDecisionLog", "getDomainStats", "getTabTracking", "recordCleanupResult", "reloadExtension", "waitFor",
-          "uploadFiles", "debugCapture", "readNetwork", "setViewport", "getPendingChanges", "setProfileName", "updatePendingChanges"}
+NOT_RETRIED = {"ping", "getTabMetrics", "closeTabs", "action", "runScript", "openTabs", "createGroup", "addToGroup",
+          "getDecisionLog", "getDomainStats", "getTabTracking", "recordCleanupResult", "reloadExtension", "waitFor",
+          "uploadFiles", "debugCapture", "readNetwork", "setViewport", "setProfileName"}
 
 
 def check_action_names() -> None:
@@ -122,7 +120,7 @@ def check_action_names() -> None:
     block = re.search(r"^export const ACTIONS = \{\n(.*?)^\};", js("main.js"), re.S | re.M)
     assert block, "ACTIONS not found in main.js"
     actions = set(re.findall(r"^  (\w+):", block.group(1), re.M))
-    assert len(actions) > 30, actions
+    assert len(actions) > 25, actions
     assert ipc.READ_ONLY_ACTIONS <= actions, f"not extension actions: {ipc.READ_ONLY_ACTIONS - actions}"
     assert ipc.IN_PAGE_ACTIONS <= actions, f"not extension actions: {ipc.IN_PAGE_ACTIONS - actions}"
     assert not ipc.READ_ONLY_ACTIONS & NOT_RETRIED, ipc.READ_ONLY_ACTIONS & NOT_RETRIED

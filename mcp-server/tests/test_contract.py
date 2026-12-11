@@ -57,7 +57,7 @@ def py_calls():
 
 def main():
     actions = js_actions()
-    assert len(actions) >= 30 and "ping" in actions and "getTabs" in actions, sorted(actions)
+    assert len(actions) >= 25 and "ping" in actions and "getTabs" in actions, sorted(actions)
     calls = py_calls()
     sent = {a for _, a, _ in calls}
     assert len(sent) >= 25, sorted(sent)  # the scan found the tools' calls, so the checks below aren't vacuous
