@@ -108,7 +108,8 @@ try {
       sendCommand: ({ tabId }, method, params) => send(method, params || {}, sessions[tabId]),
       onEvent: { addListener: fn => eventListeners.push(fn), removeListener: fn => eventListeners.splice(eventListeners.indexOf(fn), 1) }, onDetach: { addListener: fn => detachListeners.push(fn) },
     },
-    tabs: { get: async id => ({ id, windowId: 1, active: id === 1, status: 'complete', url: fakeUrl || await evaluate(id, 'location.href') }) },
+    tabs: { get: async id => ({ id, windowId: 1, active: id === 1, status: 'complete', url: fakeUrl || await evaluate(id, 'location.href') }),
+      onCreated: { addListener() {}, removeListener() {} }, onUpdated: { addListener() {}, removeListener() {} } },
     storage: { local: { get: async () => ({}), set: async () => {} } },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
   };

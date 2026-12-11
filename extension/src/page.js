@@ -481,18 +481,155 @@ export function snapshotPage(opts) {
   }
 }
 
-// get_page_text: readable text of the main content (article/main when substantial, else body)
-export function pageText(maxChars) {
+// get_page_text: readable text of a scope root (selector, open shadow roots included; scope labels it in `source`) or
+// of the main content (article/main when substantial, else body), maxChars of it from offset
+export function pageText(opts) {
+  const { selector = null, scope = ' (selector)', offset = 0, maxChars = 8000 } = opts || {};
   // Keeps line breaks (unlike the whitespace-collapsing `clean` of the other in-page functions)
   const tidy = t => (t || '').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  const candidates = [document.querySelector('article'), document.querySelector('main'), document.querySelector('[role=main]')].filter(Boolean);
-  const body = tidy(document.body ? document.body.innerText : '');
-  let root = 'body', text = body;
-  for (const c of candidates) {
-    const t = tidy(c.innerText);
-    if (t.length > 200 || t.length > body.length * 0.25) { root = c.tagName.toLowerCase(); text = t; break; }
+  const deepQuery = (sel, root = document) => {
+    const hit = root.querySelector(sel);
+    if (hit) return hit;
+    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
+    return null;
+  };
+  // [text, fromTextContent]: a tab that never painted can report empty innerText while its text is there, so the
+  // text nodes are read then (not those of scripts and styles)
+  const textOf = e => {
+    const t = tidy(e && e.innerText);
+    if (t || !e) return [t, false];
+    let s = '';
+    const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script,style,noscript,template')) s += n.data + ' ';
+    const c = tidy(s.replace(/[ \t]+/g, ' '));
+    return [c, !!c];
+  };
+  const main = () => {
+    const body = document.body;
+    const [bt, bf] = textOf(body);
+    for (const c of [document.querySelector('article'), document.querySelector('main'), document.querySelector('[role=main]')].filter(Boolean)) {
+      const [t, f] = textOf(c);
+      if (t.length > 200 || t.length > bt.length * 0.25) return [c, t, f, ''];
+    }
+    return [body, bt, bf, ''];
+  };
+  let picked;
+  if (selector) {
+    let el;
+    try { el = deepQuery(selector); } catch (e) { return { error: `bad selector: ${e.message}` }; }
+    if (!el) return { notFound: true, pageChars: main()[1].length };
+    picked = [el, ...textOf(el), scope];
+  } else picked = main();
+  const [el, text, fromContent, how] = picked;
+  const name = el ? `<${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}>` : '<body>';
+  const part = text.slice(offset, offset + maxChars);
+  return {
+    url: location.href, title: document.title, source: name + how + (fromContent ? ' (textContent)' : ''), chars: text.length, offset,
+    returned: part.length, more: Math.max(0, text.length - offset - part.length), truncated: offset + part.length < text.length, text: part,
+  };
+}
+
+// The change report's snapshot (browser_action, upload): url, title, open dialogs, notices (alerts, status and live
+// regions, invalid-field messages, h1-h3), the target element's state, the focused element, how many interactive
+// elements are shown and the text length; open shadow roots included. Shown means rendered (checkVisibility), not
+// aria-hidden: a modal hides the page behind it that way, and that page didn't disappear
+export function pageState(targetSel) {
+  try {
+    const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++) for (const e of roots[i].querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot);
+    const all = q => roots.flatMap(r => [...r.querySelectorAll(q)]);
+    const shown = e => !e.checkVisibility || e.checkVisibility({ visibilityProperty: true });
+    const textOf = e => clean(e.innerText || e.textContent);
+    const byIds = (e, attr) => clean((e.getAttribute(attr) || '').split(/\s+/).filter(Boolean)
+      .map(id => { const root = e.getRootNode(); const x = (root.getElementById && root.getElementById(id)) || document.getElementById(id); return x ? x.textContent : ''; }).join(' '));
+    const fieldName = e => clean(e.getAttribute('aria-label')) || (e.labels && e.labels[0] ? clean(e.labels[0].textContent) : '')
+      || clean(e.getAttribute('placeholder')) || e.getAttribute('name') || e.tagName.toLowerCase();
+    const describe = e => {
+      const n = clean(e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.innerText || '').slice(0, 40);
+      return e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (n ? ` "${n}"` : '');
+    };
+    const heading = e => e.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]');
+    const dialogs = all('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]').filter(shown)
+      .map(e => clean(e.getAttribute('aria-label')) || byIds(e, 'aria-labelledby') || (heading(e) ? textOf(heading(e)) : '') || textOf(e).slice(0, 80) || e.tagName.toLowerCase());
+    // Notices most worth hearing first: alerts and status messages, invalid fields, then headings (capped: a feed
+    // can have hundreds of h3)
+    const notes = [];
+    const add = (kind, t) => { t = clean(t); if (t && notes.length < 100) notes.push(`${kind} "${t.slice(0, 200)}"`); };
+    for (const e of all('[role=alert],[role=status],[aria-live]:not([aria-live=off])')) if (shown(e)) add(e.getAttribute('role') === 'alert' ? 'alert' : 'status', textOf(e));
+    for (const e of all('[aria-invalid=true]')) if (shown(e)) add('invalid', [fieldName(e), byIds(e, 'aria-errormessage') || byIds(e, 'aria-describedby')].filter(Boolean).join(': '));
+    for (const e of all('h1,h2,h3,[role=heading][aria-level="1"],[role=heading][aria-level="2"],[role=heading][aria-level="3"]')) if (shown(e)) add('heading', textOf(e));
+    let target = null, targetEl = null;
+    if (targetSel) {
+      try { for (const r of roots) if ((targetEl = r.querySelector(targetSel))) break; } catch { targetEl = null; }
+      const el = targetEl;
+      if (el) {
+        target = {};
+        for (const a of ['aria-expanded', 'aria-pressed', 'aria-checked', 'aria-selected']) if (el.hasAttribute(a)) target[a] = el.getAttribute(a);
+        if (/^(checkbox|radio)$/.test(el.type) && typeof el.checked === 'boolean') target.checked = el.checked;
+        else if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) target.value_length = String(el.value).length;
+      }
+    }
+    // Focus on the target itself (the clicked button, the field typed into) is no news
+    let a = document.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    if (a && a === targetEl) a = null;
+    const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],'
+      + '[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[role=textbox],[role=combobox],[contenteditable=""],[contenteditable=true]';
+    return {
+      url: location.href, title: document.title, dialogs, notes, target,
+      focus: a && a !== document.body && a !== document.documentElement ? describe(a) : null,
+      elements: all(INTERACTIVE).filter(shown).length, text: document.body ? document.body.innerText.length : 0,
+    };
+  } catch (e) {
+    return { error: `page snapshot failed: ${e && e.message}` };
   }
-  return { url: location.href, title: document.title, source: root, chars: text.length, truncated: text.length > maxChars, text: text.slice(0, maxChars) };
+}
+
+// settle's probe, cheap enough to poll: element count and text length
+export function domSize() {
+  return [document.getElementsByTagName('*').length, document.body ? document.body.textContent.length : 0];
+}
+
+// download's target: the URL an element points at (href, src, data, a media element's current source), or one of a
+// link or media element inside it (a card around its download link); absolute; open shadow roots included
+export function linkTarget(sel) {
+  const deepQuery = (sel, root = document) => {
+    const hit = root.querySelector(sel);
+    if (hit) return hit;
+    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
+    return null;
+  };
+  let el;
+  try { el = deepQuery(sel); } catch (e) { return { error: `bad selector: ${e.message}` }; }
+  if (!el) return { error: 'not found' };
+  const own = e => e.getAttribute('href') || e.currentSrc || e.getAttribute('src') || e.getAttribute('data') || '';
+  let u = own(el);
+  if (!u) { const inner = el.querySelector('a[href],img[src],video,audio,source[src],embed[src],iframe[src],object[data]'); if (inner) u = own(inner); }
+  let url = null;
+  try { url = u ? new URL(u, document.baseURI).href : null; } catch { url = null; }
+  // Only what fetch can get: no javascript: or mailto: links
+  if (!url || !/^(https?|blob|data):/.test(url)) return { error: 'no url', tag: el.tagName.toLowerCase() };
+  return { url };
+}
+
+// download, page mode (run_script's path, so it runs in the page's main world): fetch url with the page's cookies and
+// answer its status, MIME type, final URL, Content-Disposition and the body as base64; max: the byte limit; an HTTP
+// error answers the start of a text body instead; a fetch that throws (CORS, network) answers fetchError
+export async function pageDownload(url, max) {
+  try {
+    const r = await fetch(url, { credentials: 'include' });
+    const head = { status: r.status, mime: (r.headers.get('content-type') || '').split(';')[0].trim(), url: r.url || url, disposition: r.headers.get('content-disposition') };
+    if (r.status >= 400) return { ...head, bodyStart: /^text\/|json|xml/.test(head.mime) ? (await r.text()).slice(0, 300) : '' };
+    const len = Number(r.headers.get('content-length'));
+    if (len > max) return { ...head, tooBig: len };
+    const blob = await r.blob();
+    if (blob.size > max) return { ...head, tooBig: blob.size };
+    const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+    return { ...head, bytes: blob.size, b64: data.slice(data.indexOf(',') + 1) };
+  } catch (e) {
+    return { fetchError: String(e) };
+  }
 }
 
 // wait_for probe: is the selector present (open shadow roots included) / is the text on the page?

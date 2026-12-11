@@ -61,6 +61,8 @@ browser-manage/
 │   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
 │   ├── src/keys.js            # pure key tables for CDP keyboard input
 │   ├── src/page.js            # self-contained in-page functions (serialized into tabs)
+│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits
+│   ├── src/handles.js         # named tab handles (browser_tab); src/download.js: fetch with the page's session
 │   ├── src/{actions,capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
 │   └── *.test.js / *.test.mjs # node tests, no deps

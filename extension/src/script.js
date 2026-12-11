@@ -153,10 +153,15 @@ async function stopScript(tabId, cmd) {
 }
 
 export async function runScript(tabId, code, timeoutMs, full = false) {
+  return runScriptCapped(tabId, code, clampScriptTimeout(timeoutMs), full ? SCRIPT_FULL_CAP : SCRIPT_RESULT_CAP);
+}
+
+// run_script's whole path (allowlist, frozen-tab wake, script log) with the caller's own timeout and result cap:
+// download's page mode, whose base64 answer can pass run_script's 64 MB and which may take up to 90s
+export async function runScriptCapped(tabId, code, timeoutMs, cap) {
   if (typeof tabId !== 'number' || typeof code !== 'string' || !code) {
     return { error: 'tabId (number) and code (non-empty string) required' };
   }
-  timeoutMs = clampScriptTimeout(timeoutMs);
   let tab = await chrome.tabs.get(tabId);
   // A tab opened a moment ago has no committed url yet (only pendingUrl): wait briefly instead of calling it domain ''
   for (let i = 0; i < 20 && !tab.url && tab.pendingUrl; i++) {
@@ -178,7 +183,6 @@ export async function runScript(tabId, code, timeoutMs, full = false) {
     return { error: `Domain '${host || (tab.url || tab.pendingUrl || '').slice(0, 60)}' is not in the script allowlist. Add it from the extension popup (Script allowlist).`, allowlist: scriptAllowlist };
   }
 
-  const cap = full ? SCRIPT_FULL_CAP : SCRIPT_RESULT_CAP;
   let out;
   try {
     out = await evalWithDebugger(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap);

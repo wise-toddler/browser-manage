@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 if (!existsSync(CHROME)) { console.log('SKIP page.test: Chrome not found'); process.exit(0); }
@@ -52,6 +53,47 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
   setTimeout(() => document.getElementById('spinner').remove(), 1500);
 </script></body></html>`);
 
+// Local http pages (127.0.0.1 only) for navigation: navigate takes http(s) URLs, and the test page is a file
+const HTML = (title, body) => `<!doctype html><html><head><title>${title}</title></head><body>${body}</body></html>`;
+const ROUTES = { '/a': HTML('Page A', '<h1>Alpha</h1><p>first page</p>'), '/b': HTML('Page B', '<h1>Beta</h1><h2>Second</h2><p>second page</p>'),
+  // Action reports: a dialog opener, a button that does nothing, a late status line, an alert, a checkbox, an upload
+  '/ui': HTML('UI', `<h1>UI</h1><button id="open">Download</button> <button id="noop">Nothing</button> <button id="save">Save</button>
+    <button id="al">Alert</button> <input id="cb" type="checkbox" aria-label="Agree"> <input id="up" type="file">
+    <script>
+      document.getElementById('open').onclick = () => document.body.insertAdjacentHTML('beforeend', '<div role="dialog" aria-label="Download statement"><p>Choose a format</p><button>PDF</button></div>');
+      document.getElementById('save').onclick = () => setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<p role="status">Saved</p>'), 300);
+      document.getElementById('al').onclick = () => alert('Are you sure?');
+      document.getElementById('up').onchange = e => document.body.insertAdjacentHTML('beforeend', '<p role="status">Uploaded ' + e.target.files.length + '</p>');
+    </script>`),
+  // Downloads: a link to a file that needs the session cookie, a blob: link the page made, a button with no URL
+  '/dl': HTML('Downloads', `<a id="lnk" href="/file">Statement PDF</a> <a id="bl">Blob file</a> <button id="nolink">No link</button>
+    <script>document.getElementById('bl').href = URL.createObjectURL(new Blob(['blob-bytes'], { type: 'text/plain' }));</script>`) };
+const server = http.createServer((req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  // Page A sets the session cookie; /file answers only with it (so a download proves the page's cookies went along)
+  if (path === '/a') res.setHeader('set-cookie', 'sid=abc123; Path=/');
+  if (path === '/file') {
+    if (!/\bsid=abc123\b/.test(req.headers.cookie || '')) { res.writeHead(401, { 'content-type': 'text/plain' }); res.end('no session'); return; }
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="stmt.pdf"' });
+    res.end('secret-bytes');
+    return;
+  }
+  if (path === '/forbidden') { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); res.end('Forbidden: session expired'); return; }
+  // Answers after 3s: a navigation that is still loading when its timeout_ms runs out
+  if (path === '/slow') { setTimeout(() => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(HTML('Slow', '<h1>Slow</h1>')); }, 3000).unref(); return; }
+  if (!ROUTES[path]) { res.writeHead(404); res.end('not found'); return; }
+  res.writeHead(200, { 'content-type': 'text/html' });
+  res.end(ROUTES[path]);
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+server.unref();
+const base = `http://127.0.0.1:${server.address().port}`;
+// Another port is another origin, and this one sends no CORS headers: the page's fetch of it fails
+const other = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('cross-bytes'); });
+await new Promise(r => other.listen(0, '127.0.0.1', r));
+other.unref();
+const base2 = `http://127.0.0.1:${other.address().port}`;
+
 const port = await new Promise(res => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
   // --hide-scrollbars: Linux draws classic scrollbars that take 15px from the viewport (macOS overlays them)
@@ -80,7 +122,20 @@ try {
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0; const waiting = new Map();
-  ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && waiting.has(m.id)) { const { res, rej } = waiting.get(m.id); waiting.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); } };
+  // CDP events go to the stubbed chrome.debugger.onEvent listeners (dialogs, screencast frames); the main frame's
+  // start/stop of loading is the tab's status, like chrome.tabs reports it
+  const eventListeners = [];
+  let navLoading = false, dialogOpen = false, lastTab = { url: '', title: '' };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.id && waiting.has(m.id)) { const { res, rej } = waiting.get(m.id); waiting.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); return; }
+    if (!m.method) return;
+    if (m.params?.frameId === target.id && m.method === 'Page.frameStartedLoading') navLoading = true;
+    if (m.params?.frameId === target.id && m.method === 'Page.frameStoppedLoading') navLoading = false;
+    if (m.method === 'Page.javascriptDialogOpening') dialogOpen = true;
+    if (m.method === 'Page.javascriptDialogClosed') dialogOpen = false;
+    eventListeners.forEach(fn => fn({ tabId: 1 }, m.method, m.params));
+  };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
   // A page handler can run a beat after the input command returns on a slow CI runner: poll briefly for the count
@@ -88,21 +143,33 @@ try {
   // Up to 30s for the test page itself to finish parsing: the target starts on about:blank (already 'complete'),
   // and a slow CI runner read the page half-built at 5s
   for (let i = 0; i < 300 && (await evaluate("location.protocol + document.readyState").catch(() => '')) !== 'file:complete'; i++) await new Promise(r => setTimeout(r, 100));
+  await send('Page.enable');
 
   const TAB = 1;
   let blockDebugger = false;
   const detachListeners = [];
   // Like Chrome dropping our attachment (e.g. another extension's frame appeared): cdp.js forgets the session
   const block = on => { blockDebugger = on; if (on) detachListeners.forEach(fn => fn({ tabId: TAB })); };
-  const noop = () => ({ addListener() {} });
+  const noop = () => ({ addListener() {}, removeListener() {} });
   globalThis.chrome = {
     scripting: { executeScript: async ({ func, args }) => [{ result: await evaluate(`(${func})(...${JSON.stringify(args || [])})`) }] },
     debugger: {
       attach: async () => { if (blockDebugger) throw new Error('Cannot access a chrome-extension:// URL of different extension'); },
-      detach: async () => {}, sendCommand: (_t, method, params) => send(method, params), onEvent: noop(),
+      detach: async () => {}, sendCommand: (_t, method, params) => send(method, params),
+      onEvent: { addListener: fn => eventListeners.push(fn), removeListener: fn => eventListeners.splice(eventListeners.indexOf(fn), 1) },
       onDetach: { addListener: fn => detachListeners.push(fn) },
     },
-    tabs: { get: async id => ({ id, windowId: 1, active: true, status: 'complete', url: await evaluate('location.href') }), update: async () => ({}) },
+    tabs: {
+      // While a navigation is pending the old page may not answer an evaluate until it commits, and a JS dialog blocks
+      // it: no page call then (chrome.tabs.get itself never waits on the page)
+      get: async id => ({ id, windowId: 1, active: true, ...(dialogOpen ? lastTab : navLoading ? { url: lastTab.url, title: lastTab.title, status: 'loading' }
+        : await evaluate('({ url: location.href, title: document.title, rs: document.readyState })')
+          .then(x => (lastTab = { url: x.url, title: x.title, status: x.rs === 'complete' ? 'complete' : 'loading' }), () => ({ ...lastTab, status: 'loading' }))) }),
+      // Like chrome.tabs.update: the navigation starts, the call doesn't wait for it
+      update: async (_id, props) => { if (props.url) { navLoading = true; send('Page.navigate', { url: props.url }).catch(() => {}); } return {}; },
+      goBack: async () => { await evaluate('history.back(), 1'); },
+      onCreated: noop(), onUpdated: noop(),
+    },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
     storage: { local: { get: async () => ({}), set: async () => {} } },
   };
@@ -151,11 +218,54 @@ try {
   // text inside a named node (aria-label wins the name): found through the text fallback, as its clickable ancestor
   assert.match(await top('download invoice'), /^button "Download Invoice" \[ref=\d+\]/);
 
-  // page text
-  const pt = await getPageText(TAB, 50000);
-  assert.strictEqual(pt.source, 'article');
+  // page text: the main content by default; a selector (open shadow roots too) or a ref scopes it
+  const pt = await getPageText(TAB, { maxChars: 50000 });
+  assert.strictEqual(pt.source, '<article>');
   assert(pt.text.includes('stable refs and no focus changes') && !pt.text.includes('Log in'), pt.text);
-  assert((await getPageText(TAB, 40)).truncated);
+  assert.deepStrictEqual([pt.offset, pt.returned, pt.more, pt.chars], [0, pt.chars, 0, pt.text.length]);
+  const small100 = await getPageText(TAB, { maxChars: 40 }); // clamped up to 100
+  assert.deepStrictEqual([small100.returned, small100.more, small100.truncated], [100, pt.chars - 100, true], JSON.stringify(small100));
+  r = await getPageText(TAB, { selector: 'nav' });
+  assert.deepStrictEqual([r.source, r.text], ['<nav> (selector)', 'Home Docs'], JSON.stringify(r));
+  r = await getPageText(TAB, { selector: '#s' });
+  assert.deepStrictEqual([r.source, r.text], ['<button#s> (selector)', 'Shadow Save'], JSON.stringify(r));
+  r = await getPageText(TAB, { ref: formRef });
+  assert(r.source === `<form#login> (ref ${formRef})` && r.text.includes('Email') && !r.text.includes('Test Page'), JSON.stringify(r));
+  // innerText empty (visibility:hidden here; a tab that never painted in real life), textContent not: read that
+  r = await getPageText(TAB, { selector: 'div[style="visibility:hidden"]' });
+  assert.deepStrictEqual([r.source, r.text], ['<div> (selector) (textContent)', 'Invisible'], JSON.stringify(r));
+  // Pages of 1000 chars from offset 0, 1000, ... put back together are the whole text; past the end is no error
+  await evaluate("const lg = document.createElement('div'); lg.id = 'long'; lg.textContent = Array.from({ length: 600 }, (_, i) => 'word' + i).join(' '); document.body.append(lg), 1");
+  const whole = await getPageText(TAB, { selector: '#long', maxChars: 100000 });
+  assert(whole.chars > 4000 && whole.more === 0, JSON.stringify({ ...whole, text: undefined }));
+  let joined = '', pages = 0;
+  for (let off = 0; ; off += 1000, pages++) {
+    const pg = await getPageText(TAB, { selector: '#long', maxChars: 1000, offset: off });
+    assert.deepStrictEqual([pg.offset, pg.chars, pg.more], [off, whole.chars, Math.max(0, whole.chars - off - 1000)]);
+    joined += pg.text;
+    if (!pg.more) break;
+  }
+  assert.strictEqual(joined, whole.text);
+  assert.strictEqual(pages, Math.ceil(whole.chars / 1000) - 1);
+  r = await getPageText(TAB, { selector: '#long', offset: whole.chars + 10 });
+  assert.deepStrictEqual([r.returned, r.more, r.text, r.chars], [0, 0, '', whole.chars]);
+  await evaluate("document.getElementById('long').remove(), 1");
+  assert.match((await getPageText(TAB, { selector: '#nope' })).error, new RegExp(`^selector not found: #nope \\(the page has ${pt.chars} chars without a selector\\)$`));
+  assert.match((await getPageText(TAB, { selector: 'div[' })).error, /^bad selector/);
+  assert.match((await getPageText(TAB, { ref: 99999 })).error, /ref 99999 not found/);
+
+  // pageState, the change report's snapshot: title, dialogs, notices (alerts and invalid fields before headings),
+  // the target's state, interactive elements, text length
+  const { pageState } = await import('./src/page.js');
+  let st = await evaluate(`(${pageState})('#remember')`);
+  assert.deepStrictEqual([st.title, st.target, st.dialogs.length, st.url.endsWith('page.html')], ['BM Test', { checked: true }, 1, true], JSON.stringify(st));
+  assert(st.notes.includes('heading "Test Page"') && st.elements > 10 && st.text > 100, JSON.stringify(st));
+  await evaluate(`document.body.insertAdjacentHTML('beforeend', '<div role="alert" id="al">Saved!</div><input id="bad" aria-invalid="true" aria-label="Amount" aria-describedby="bad-msg"><span id="bad-msg">Too big</span>'), 1`);
+  st = await evaluate(`(${pageState})('#team')`);
+  assert.deepStrictEqual(st.notes.slice(0, 2), ['alert "Saved!"', 'invalid "Amount: Too big"'], JSON.stringify(st.notes));
+  assert.deepStrictEqual(st.target, { value_length: 4 });
+  assert.strictEqual((await evaluate(`(${pageState})('#s')`)).target !== null, true, 'the target is found inside a shadow root');
+  await evaluate("['al', 'bad', 'bad-msg'].forEach(id => document.getElementById(id).remove()), 1");
 
   // actions by ref: CDP path (visible headless tab), shadow DOM included; click reports `at`
   r = await doAction(TAB, { action: 'click', ref: `ref_${loginRef}`, wait: 0 }, native);
@@ -275,7 +385,124 @@ try {
   r = await screenshotTab(TAB, {});
   assert(r.data && typeof r.dpr === 'number', JSON.stringify({ ...r, data: r.data && r.data.length }));
 
-  console.log('page.test OK (read_page, find, page text, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr)');
+  // Navigation waits: navigate between two local pages waits for the load and the DOM to settle, says where the tab
+  // ended up, and reports the url and title change and what the new page shows
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/a` }, native);
+  assert.deepStrictEqual([r.ok, r.action, r.tab_id, r.url, r.title, r.ready], [true, 'navigate', TAB, `${base}/a`, 'Page A', 'complete'], JSON.stringify(r));
+  assert(r.settled_ms >= 400 && r.settled_ms <= 2100 && r.painted === false, JSON.stringify(r));
+  assert.deepStrictEqual(r.changed.url, { from: `file://${page}`, to: `${base}/a` });
+  assert.deepStrictEqual(r.changed.title, { from: 'BM Test', to: 'Page A' });
+  assert.deepStrictEqual(r.changed.appeared, ['heading "Alpha"'], JSON.stringify(r.changed));
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/b` }, native);
+  assert.deepStrictEqual(r.changed, { url: { from: `${base}/a`, to: `${base}/b` }, title: { from: 'Page A', to: 'Page B' }, appeared: ['heading "Beta"', 'heading "Second"'] });
+  r = await doAction(TAB, { action: 'back' }, native);
+  assert.deepStrictEqual([r.ok, r.url, r.ready, r.changed.url], [true, `${base}/a`, 'complete', { from: `${base}/b`, to: `${base}/a` }], JSON.stringify(r));
+  // report=false: no snapshots, no changed
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/b`, report: false }, native);
+  assert.deepStrictEqual([r.ok, r.title, 'changed' in r], [true, 'Page B', false], JSON.stringify(r));
+  // A hidden tab gets screencast frames while it settles; paint=false never attaches just to paint
+  globalThis.chrome.tabs.get = async id => ({ ...(await getTab(id)), active: false });
+  try {
+    r = await doAction(TAB, { action: 'navigate', url: `${base}/a` }, native);
+    assert.deepStrictEqual([r.ok, r.title, r.painted], [true, 'Page A', true], JSON.stringify(r));
+    r = await doAction(TAB, { action: 'navigate', url: `${base}/b`, paint: false }, native);
+    assert.deepStrictEqual([r.ok, r.title, r.painted], [true, 'Page B', false], JSON.stringify(r));
+  } finally {
+    globalThis.chrome.tabs.get = getTab;
+  }
+  // Still loading when timeout_ms runs out: ready 'loading' and a warning, not an error
+  const tSlow = Date.now();
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/slow`, timeoutMs: 1000 }, native);
+  assert.deepStrictEqual([r.ok, r.ready, r.loading, /still loading/.test(r.warning), r.changed.unknown], [true, 'loading', true, true, 'the page is still loading'], JSON.stringify(r));
+  assert(Date.now() - tSlow < 2500, `slow navigate took ${Date.now() - tSlow}ms`);
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/a` }, native);
+  assert.strictEqual(r.title, 'Page A', JSON.stringify(r));
+
+  // Action reports: what a click changed, expect_*, a JS dialog ending the wait, the nothing-changed warning
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/ui` }, native);
+  assert.strictEqual(r.title, 'UI', JSON.stringify(r));
+  r = await doAction(TAB, { action: 'click', selector: '#open', wait: 0 }, native);
+  assert.deepStrictEqual([r.ok, r.action, r.title, r.ready], [true, 'click', 'UI', 'complete'], JSON.stringify(r));
+  // Focus on the clicked button itself is no news; the dialog's PDF button and its text are
+  assert.deepStrictEqual([r.changed.dialog_opened, r.changed.elements, r.changed.focus, r.changed.text > 20], [['Download statement'], 1, undefined, true], JSON.stringify(r.changed));
+  r = await doAction(TAB, { action: 'click', selector: '#cb', wait: 0 }, native);
+  assert.strictEqual(r.changed.target, 'checked false→true', JSON.stringify(r.changed));
+  r = await doAction(TAB, { action: 'click', selector: '#save', wait: 0, expectText: 'Saved' }, native);
+  assert.deepStrictEqual([r.ok, r.expect.met, r.expect.matched, r.changed.appeared], [true, true, 'text "Saved"', ['status "Saved"']], JSON.stringify(r));
+  assert(r.expect.waited_ms >= 200 && r.expect.waited_ms < 3000, JSON.stringify(r.expect));
+  // Not met: an error that says the click went through, with what changed (nothing) and what the last poll saw
+  const tNo = Date.now();
+  r = await doAction(TAB, { action: 'click', selector: '#noop', wait: 0, expectText: 'Never', timeoutMs: 1000 }, native);
+  assert.strictEqual(r.error, 'click done, but expect_text "Never" did not appear within 1000ms. The click was sent; don\'t repeat it blindly.');
+  assert.deepStrictEqual([r.changed, r.expect, r.title, r.url], [{ nothing: true }, { met: false, last: { text: false } }, 'UI', `${base}/ui`], JSON.stringify(r));
+  assert(Date.now() - tNo < 3000, `expect timeout took ${Date.now() - tNo}ms`);
+  r = await doAction(TAB, { action: 'click', selector: '#noop', wait: 0, expectSelector: '[role=dialog]', expectGone: true, timeoutMs: 1000 }, native);
+  assert.match(r.error, /^click done, but expect_selector "\[role=dialog\]" did not disappear within 1000ms/, JSON.stringify(r));
+  // A DOM-fallback click (hidden tab) that changed nothing says so, instead of the synthetic-events warning
+  globalThis.chrome.tabs.get = async id => ({ ...(await getTab(id)), active: false });
+  try {
+    r = await doAction(TAB, { action: 'click', selector: '#noop', wait: 0 }, native);
+    assert.deepStrictEqual([r.ok, r.mode, r.changed], [true, 'dom-fallback (tab hidden)', { nothing: true }], JSON.stringify(r));
+    assert.match(r.warning, /^no visible change detected: if the click should have changed the page, retry with real=true or action=visible first/);
+  } finally {
+    globalThis.chrome.tabs.get = getTab;
+  }
+  // alert(): the click returns as soon as the dialog opens (no 8s timeout), reported as js_dialog
+  const tAl = Date.now();
+  r = await doAction(TAB, { action: 'click', selector: '#al', wait: 0 }, native);
+  assert(Date.now() - tAl < 3000, `alert click took ${Date.now() - tAl}ms`);
+  assert.deepStrictEqual([r.ok, r.changed.js_dialog], [true, { type: 'alert', message: 'Are you sure?' }], JSON.stringify(r));
+  assert.match(r.warning, /opened a alert dialog \("Are you sure\?"\)/);
+  // With an expectation: an error naming the dialog, at once
+  r = await doAction(TAB, { action: 'dialog', accept: true }, native);
+  assert(r.ok && r.accepted === true && r.dialog.type === 'alert', JSON.stringify(r));
+  r = await doAction(TAB, { action: 'click', selector: '#al', wait: 0, expectText: 'Done' }, native);
+  assert.match(r.error, /^click done, but it opened a alert dialog \("Are you sure\?"\) that blocks the page/, JSON.stringify(r));
+  assert.deepStrictEqual(r.changed.js_dialog, { type: 'alert', message: 'Are you sure?' });
+  assert((await doAction(TAB, { action: 'dialog', accept: true }, native)).ok);
+  // wait_for on a hidden tab pumps a frame per poll; on the visible one it doesn't
+  r = await waitFor(TAB, { text: 'Not there', timeoutMs: 500 });
+  assert.deepStrictEqual([/timed out/.test(r.error), r.painted], [true, false], JSON.stringify(r));
+  globalThis.chrome.tabs.get = async id => ({ ...(await getTab(id)), active: false });
+  try {
+    r = await waitFor(TAB, { text: 'Not there', timeoutMs: 500 });
+    assert.deepStrictEqual([/timed out/.test(r.error), r.painted], [true, true], JSON.stringify(r));
+    r = await waitFor(TAB, { text: 'Not there', timeoutMs: 500, paint: false });
+    assert.strictEqual(r.painted, false);
+  } finally {
+    globalThis.chrome.tabs.get = getTab;
+  }
+
+  // upload: the same report and expect_*; the old keys stay
+  const { uploadReported } = await import('./src/actions.js');
+  r = await uploadReported(TAB, { selector: '#up', paths: [f1], expectText: 'Uploaded 1' });
+  assert.deepStrictEqual([r.ok, r.uploaded, r.mode, r.expect.met, r.changed.appeared], [true, 1, 'debugger', true, ['status "Uploaded 1"']], JSON.stringify(r));
+  assert.match(r.changed.target, /^value 0→\d+ chars$/);
+  assert(!('action' in r) && !('tab_id' in r), JSON.stringify(r));
+
+  // download: page mode carries the page's cookies; a selector or text finds the link; a cross-origin URL without CORS
+  // falls back to the extension's own fetch; HTTP 403 is an error with the body's start; a blob: link works
+  const { download } = await import('./src/download.js');
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/dl` }, native);
+  assert.strictEqual(r.title, 'Downloads', JSON.stringify(r));
+  const body = x => Buffer.from(x.b64, 'base64').toString();
+  for (const p of [{ url: '/file' }, { selector: '#lnk' }, { text: 'statement pdf' }]) {
+    r = await download(TAB, p);
+    assert.deepStrictEqual([r.mode, r.status, r.mime, r.url, r.disposition, r.bytes, body(r)],
+      ['page', 200, 'application/pdf', `${base}/file`, 'attachment; filename="stmt.pdf"', 12, 'secret-bytes'], JSON.stringify(p) + ' ' + JSON.stringify(r));
+  }
+  r = await download(TAB, { url: `${base2}/x` });
+  assert.deepStrictEqual([r.mode, r.status, body(r)], ['extension', 200, 'cross-bytes'], JSON.stringify(r));
+  r = await download(TAB, { url: '/forbidden' });
+  assert.deepStrictEqual(r, { error: `GET ${base}/forbidden returned 403; nothing written`, status: 403, bodyStart: 'Forbidden: session expired' });
+  r = await download(TAB, { selector: '#bl' });
+  assert.deepStrictEqual([r.mode, r.mime, body(r), /^blob:/.test(r.url)], ['page', 'text/plain', 'blob-bytes', true], JSON.stringify(r));
+  assert.match((await download(TAB, { selector: '#nolink' })).error, /^#nolink \(<button>\) has no URL to fetch .* browser_read_network request_id=/);
+  assert.match((await download(TAB, { selector: '#gone' })).error, /^selector not found: #gone/);
+  assert.match((await download(TAB, {})).error, /needs url, selector, ref or text/);
+  assert.match((await download(TAB, { url: '/file', selector: '#lnk' })).error, /exactly one of url, selector, ref, text \(got url and selector\)/);
+
+  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr, navigation waits + report, action reports + expect + js dialog, wait_for paint, upload report, download page/extension/403/blob)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;

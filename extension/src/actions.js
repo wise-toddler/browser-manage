@@ -1,19 +1,22 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
 import {
-  withDebugger, inPage, getDialog, clearDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
+  withDebugger, inPage, getDialog, clearDialog, evalValue, onDebuggerEvent, sendDebuggerCommand,
   isDebuggerUnavailable, unavailableReason, debuggerRefusal,
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
-import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete, stillLoading } from './util.js';
-import { refSelector, notFound } from './read.js';
-import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
+import { sleep, focusBlocked, isTimeout, TimeoutError, stillLoading, clampNumber, tabUrl } from './util.js';
+import { refSelector, notFound, targetSelector, waitFor, uploadFiles } from './read.js';
+import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
+import { pumpFrames, paintWhile, observeAround, waitLoaded } from './observe.js';
 
 const INPUT_ACTIONS = ['click', 'type', 'key', 'scroll'];
 const HIDDEN_KEY_TIMEOUT_MS = 3000;
 // How long type waits for its target to exist, take focus and be editable (a slow app may still be booting)
 const TYPE_READY_MS = 5000;
-const LOAD_WAIT_MS = 10000;
+// timeout_ms: the budget for a navigation's load (and settle) plus an expectation
+const ACTION_TIMEOUT_MS = 15000;
+const ACTION_TIMEOUT_MAX_MS = 60000;
 // Caller numbers that reach CDP input events or hold the call open: absurd ones are refused before anything is sent
 const MAX_COORD = 100000; // CSS px: x/y of a click, scroll deltas
 const MAX_WAIT_MS = 30000; // the settle wait after an action
@@ -45,30 +48,37 @@ const NO_INPUT_WARNING = 'no input event reached the page while typing: the text
 // DOM-fallback results say so: untrusted events fill plain forms but editors ignore them, so ok alone isn't proof
 const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs and canvas apps '
   + 'ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden tabs too)';
-
-// A hidden tab renders no frames, so requestAnimationFrame never runs and apps that apply input on the next
-// frame (Google Sheets) never do. An offscreen capture makes the renderer produce a few frames
-async function pumpFrames(cmd, n = 2) {
-  for (let i = 0; i < n; i++) {
-    // A nudge, not a step that must work: the input that follows has its own timeout guard
-    await cmd('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 }, captureBeyondViewport: true },
-      HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
-  }
-}
+// A DOM-fallback click that changed nothing: never retried by itself, since a retry could toggle something twice
+const NOTHING_CHANGED_WARNING = 'no visible change detected: if the click should have changed the page, retry with real=true or action=visible first; '
+  + 'if it toggles state, check before retrying';
 
 async function settled(tabId, p, extra = {}) {
   await sleep(p.wait ?? 400);
   // Several elements carried that text: the visible one was clicked; say so, so the caller can check `hit`
   const many = p.textMatches > 1 ? { textMatches: p.textMatches } : {};
-  return { ok: true, ...extra, ...many, url: (await chrome.tabs.get(tabId)).url };
+  const url = await tabUrl(tabId);
+  return { ok: true, ...extra, ...many, url, ...(url === null ? { tabClosed: true } : {}) };
 }
 
-// After a navigation: wait for the page to load, then say where the tab ended up, and if it hadn't finished loading
-async function afterNavigation(tabId) {
+const actionTimeout = p => clampNumber(p.timeoutMs, 1000, ACTION_TIMEOUT_MAX_MS, ACTION_TIMEOUT_MS);
+
+// After a navigation, wait_until=load (default): wait for the page to load, then for its DOM to settle (a hidden tab
+// gets screencast frames meanwhile unless paint=false), all within timeout_ms; wait_until=none returns at once. Says
+// where the tab ended up and whether it had finished loading (not finishing in time is a warning, not an error)
+async function afterNavigation(tabId, p) {
+  if (p.waitUntil === 'none') {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    return t ? { ok: true, url: t.pendingUrl || t.url, ready: t.status === 'complete' ? 'complete' : 'loading' } : { ok: true, url: null, tabClosed: true };
+  }
+  const timeoutMs = actionTimeout(p);
+  const end = Date.now() + timeoutMs;
+  // Right after the request the status can still read 'complete' for the page being left
   await sleep(300);
-  const loaded = await waitForComplete(tabId, LOAD_WAIT_MS);
-  const out = { ok: true, url: (await chrome.tabs.get(tabId)).url };
-  return loaded ? out : { ...out, ...stillLoading(LOAD_WAIT_MS) };
+  const w = await waitLoaded(tabId, { timeoutMs: end - Date.now(), paint: p.paint });
+  const url = await tabUrl(tabId);
+  if (url === null) return { ok: true, url, tabClosed: true };
+  const out = { ok: true, url, ready: w.loaded ? 'complete' : 'loading', ...(w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : {}) };
+  return w.loaded ? out : { ...out, ...stillLoading(timeoutMs) };
 }
 
 // The DOM fallback's answer ('ok', { ok, hit } or a reason) as the action's result
@@ -86,8 +96,28 @@ async function isHidden(tabId, cmd) {
   return vis !== 'visible' || !t.active || !(await chrome.windows.get(t.windowId)).focused;
 }
 
-// With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
+// A JS dialog (alert/confirm/prompt) the input raises blocks the page, and with it the input command, until someone
+// answers it: the action ends as soon as one opens (the change report has it as js_dialog) instead of timing out
+// after 8s. stop.dialog makes the rest of the input (typing after an Enter) stop, rather than go on once it's answered
 async function cdpAction(tabId, p, cmd) {
+  const stop = { dialog: null };
+  let off;
+  const opened = new Promise(res => {
+    off = onDebuggerEvent(({ tabId: t }, method, params) => {
+      if (t === tabId && method === 'Page.javascriptDialogOpening') res(stop.dialog = { type: params.type, message: params.message || '' });
+    });
+  });
+  try {
+    const first = await Promise.race([cdpActionRun(tabId, p, cmd, stop).then(r => ({ r })), opened.then(d => ({ d }))]);
+    if (first.r) return first.r;
+    return { ok: true, warning: `the ${p.action} opened a ${first.d.type} dialog ("${first.d.message.slice(0, 120)}"), which blocks the page; answer it with action=dialog accept=true|false` };
+  } finally {
+    off();
+  }
+}
+
+// With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
+async function cdpActionRun(tabId, p, cmd, stop) {
   const hidden = INPUT_ACTIONS.includes(p.action) && await isHidden(tabId, cmd);
   // Keys and text don't need a rendered frame: real CDP key events move focus and set :focus-visible on hidden
   // tabs too (Tab/Shift+Tab traversal), and Input.insertText reaches editors (Google Sheets) that ignore
@@ -104,14 +134,14 @@ async function cdpAction(tabId, p, cmd) {
   // hidden action (turning it on again is a no-op): a remembered "already on" outlived sessions we detached
   // ourselves. Best effort: plain fields take input without it, and type warns when no input reached the page
   if (hidden) await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-  const out = await cdpInput(tabId, p, cmd, hidden);
+  const out = await cdpInput(tabId, p, cmd, hidden, stop);
   if (hidden && !out.error) await pumpFrames(cmd);
   return out;
 }
 
 // The real-input half of cdpAction: focus the target, then CDP mouse/keyboard/text events
-async function cdpInput(tabId, p, cmd, hidden) {
-  const input = guardedInput(cmd, hidden);
+async function cdpInput(tabId, p, cmd, hidden, stop) {
+  const input = guardedInput(cmd, hidden, stop);
   const notReady = await focusTarget(p, cmd, hidden);
   if (notReady) return notReady;
   const point = await resolvePoint(p, cmd);
@@ -130,8 +160,9 @@ async function cdpInput(tabId, p, cmd, hidden) {
 
 // A hidden tab normally answers in ms; guard anyway, and never retry: a stuck input event stays
 // queued and fires when the tab wakes, so a retry would type it twice
-function guardedInput(cmd, hidden) {
+function guardedInput(cmd, hidden, stop) {
   return async (method, params, what) => {
+    if (stop?.dialog) throw new Error(`${what} not sent: a ${stop.dialog.type} dialog opened during the input`);
     try {
       await cmd(method, params, hidden ? HIDDEN_KEY_TIMEOUT_MS : undefined);
     } catch (e) {
@@ -292,7 +323,7 @@ async function reloadTab(tabId, p) {
       return {};
     }, { allowDialog: true });
     if (r.error) return r;
-    const out = await afterNavigation(tabId);
+    const out = await afterNavigation(tabId, p);
     return accepted ? { ...out, acceptedBeforeunload: true } : out;
   } finally {
     unsubscribe();
@@ -301,14 +332,15 @@ async function reloadTab(tabId, p) {
 
 // Keep a hidden tab painting for ms (max 15s): its page thinks it's focused and gets frames all along, so a
 // multi-step flow that runs across frames and timers (an image editor, an upload pipeline) can finish.
-// method: 'screencast' (the browser streams frames; each is acknowledged) or 'pump' (a tiny capture every ~50ms)
+// method: 'screencast' (the browser streams frames; each is acknowledged; visible mode's own stream when that is
+// on) or 'pump' (a tiny capture every ~50ms)
 async function paintFor(tabId, p) {
   const ms = Math.min(Math.max(Number(p.ms) || 3000, 100), 15000);
   return withDebugger(tabId, async cmd => {
     await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    const end = Date.now() + ms;
-    let frames = 0;
     if (p.method === 'pump') {
+      const end = Date.now() + ms;
+      let frames = 0;
       while (Date.now() < end) {
         await pumpFrames(cmd, 1);
         frames++;
@@ -316,29 +348,8 @@ async function paintFor(tabId, p) {
       }
       return { ok: true, method: 'pump', ms, frames };
     }
-    // Visible mode already streams frames for this tab through the same session's screencast: starting or stopping
-    // one here would end its stream, so the page just gets the time
-    if (isVisibleMode(tabId)) {
-      const before = visibleFrames(tabId);
-      await sleep(ms);
-      return { ok: true, method: 'visible-mode', ms, frames: Math.max(0, visibleFrames(tabId) - before) };
-    }
-    const onEvent = ({ tabId: t }, method, params) => {
-      if (t !== tabId || method !== 'Page.screencastFrame') return;
-      frames++;
-      ackFrame(tabId, params);
-    };
-    const unsubscribe = onDebuggerEvent(onEvent);
-    try {
-      await cmd('Page.enable');
-      await cmd('Page.startScreencast', SCREENCAST_TINY);
-      await sleep(Math.max(0, end - Date.now()));
-    } finally {
-      // Visible mode may have started meanwhile, on this same screencast: leave it running then
-      if (!isVisibleMode(tabId)) await cmd('Page.stopScreencast').catch(() => {});
-      unsubscribe();
-    }
-    return { ok: true, method: 'screencast', ms, frames };
+    const r = await paintWhile(tabId, () => sleep(ms), { strict: true });
+    return { ok: true, method: r.method, ms, frames: r.frames };
   });
 }
 
@@ -387,12 +398,12 @@ async function activateTab(tabId, p, ctx) {
 async function navigateTab(tabId, p) {
   if (!/^https?:\/\//.test(p.url || '')) return { error: 'navigate needs an http(s) url' };
   await chrome.tabs.update(tabId, { url: p.url });
-  return afterNavigation(tabId);
+  return afterNavigation(tabId, p);
 }
 
 async function goHistory(tabId, p) {
   await (p.action === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
-  return afterNavigation(tabId);
+  return afterNavigation(tabId, p);
 }
 
 // browser_action's sub-actions other than input (click/type/key/scroll), each with its traits. tabLevel: it acts
@@ -411,6 +422,9 @@ const SUB_ACTIONS = {
 };
 export const SUB_ACTION_NAMES = [...Object.keys(SUB_ACTIONS), ...INPUT_ACTIONS];
 export const isTabLevel = action => !!SUB_ACTIONS[action]?.tabLevel;
+const NAVIGATIONS = ['navigate', 'back', 'forward', 'reload'];
+// Sub-actions whose result says what they changed (paint, visible and activate change nothing on the page)
+const REPORTED = [...INPUT_ACTIONS, ...NAVIGATIONS, 'dialog'];
 
 export async function doAction(tabId, p, ctx) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
@@ -421,6 +435,11 @@ export async function doAction(tabId, p, ctx) {
     if (!selector) return { error: `bad ref: ${p.ref}` };
     p = { ...p, selector };
   }
+  if (!REPORTED.includes(p.action)) return runAction(tabId, p, ctx);
+  return reported(tabId, p, () => runAction(tabId, p, ctx));
+}
+
+async function runAction(tabId, p, ctx) {
   if (p.action === 'click' && p.selector == null && p.x == null) return clickByText(tabId, p);
   const sub = SUB_ACTIONS[p.action];
   if (!sub) return inputAction(tabId, p);
@@ -429,6 +448,83 @@ export async function doAction(tabId, p, ctx) {
   } catch (e) {
     return isDebuggerUnavailable(e) ? debuggerRefusal(p.action, e) : { error: e.message };
   }
+}
+
+// expect_*: the condition waited for after the action (read.js waitFor's), or null
+function expectation(p) {
+  const e = { selector: p.expectSelector || undefined, text: p.expectText || undefined, urlContains: p.expectUrl || undefined, gone: !!p.expectGone };
+  return e.selector || e.text || e.urlContains ? e : null;
+}
+
+// An expectation that failed, as the error the agent hears: the action itself went through, so it must not be
+// repeated blindly. w is waitFor's answer (last: what the final poll saw); ms the timeout_ms budget; dialog: a JS
+// dialog blocking the page
+function expectError(what, e, w, ms, dialog) {
+  const tail = `The ${what} was sent; don't repeat it blindly.`;
+  if (dialog) return `${what} done, but it opened a ${dialog.type} dialog ("${String(dialog.message || '').slice(0, 120)}") that blocks the page, so the expectation could not be checked; answer it with action=dialog. ${tail}`;
+  const last = w.last;
+  if (!last) return `${what} done, but the expectation could not be checked: ${String(w.error).replace(/No tab with id: \d+\.?/, 'the tab closed')}. ${tail}`;
+  const missed = [
+    e.text && last.text !== !e.gone && `expect_text ${JSON.stringify(e.text)} did not ${e.gone ? 'disappear' : 'appear'}`,
+    e.selector && last.selector !== !e.gone && `expect_selector ${JSON.stringify(e.selector)} did not ${e.gone ? 'disappear' : 'match'}`,
+    e.urlContains && !last.url && `expect_url ${JSON.stringify(e.urlContains)} never matched the URL`,
+  ].filter(Boolean);
+  return `${what} done, but ${missed.join(' and ') || 'the expectation was not met'} within ${ms}ms. ${tail}`;
+}
+
+// An action with its change report: the page before and after it (observe.js). A click, key, dialog answer or upload
+// that started a navigation waits for it the way navigate does; expect_* is then waited for within what is left of
+// timeout_ms (navigations count their load in it). The result starts with action, tab_id, url, title and ready
+// (actionKeys; upload keeps its own keys), then the action's own keys, then changed (none with report=false) and
+// expect. An error result is returned as it is; an expectation not met is an error that keeps changed
+async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys = true, pause = 0 } = {}) {
+  const nav = NAVIGATIONS.includes(p.action);
+  // wait_until=none on a navigation: there is no new page to look at yet
+  const report = p.report !== false && !(nav && p.waitUntil === 'none');
+  const exp = expectation(p);
+  const timeoutMs = actionTimeout(p);
+  return observeAround(tabId, { report, target }, async watch => {
+    const t0 = Date.now();
+    let out = await run();
+    if (out?.error) return out;
+    const deadline = (nav ? t0 : Date.now()) + timeoutMs;
+    if (!nav && !getDialog(tabId) && p.waitUntil !== 'none' && !out.tabClosed
+      && (watch.seen.navigated || (await chrome.tabs.get(tabId).catch(() => null))?.status === 'loading')) {
+      const { ok, url, warning, ...loaded } = await afterNavigation(tabId, { ...p, timeoutMs: deadline - Date.now() });
+      out = { ...out, ...loaded, ...(warning ? { warning: out.warning ? `${out.warning}; ${warning}` : warning } : {}) };
+    }
+    if (pause) await sleep(pause);
+    let expect, painted = out.painted;
+    if (exp) {
+      const ms = Math.max(0, deadline - Date.now());
+      const dialog = getDialog(tabId);
+      const w = dialog ? { last: null } : await waitFor(tabId, { ...exp, timeoutMs: ms, paint: p.paint });
+      expect = w.ok ? { met: true, matched: w.matched, waited_ms: w.elapsedMs } : { met: false, last: w.last ?? null };
+      if (w.painted) painted = true;
+      if (!w.ok) {
+        const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
+        return { error: expectError(p.action, exp, w, timeoutMs, dialog), ...(changed ? { changed } : {}), expect, url: tab ? tab.pendingUrl || tab.url : null, title: tab?.title };
+      }
+    }
+    const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
+    const { ok, url, ...rest } = out;
+    if (p.action === 'click' && /^dom-fallback/.test(rest.mode || '') && changed?.nothing) rest.warning = NOTHING_CHANGED_WARNING;
+    const tail = { ...(painted != null ? { painted } : {}), ...(tab ? {} : { tabClosed: true }), ...(changed ? { changed } : {}), ...(expect ? { expect } : {}) };
+    if (!actionKeys) return { ok: true, ...rest, ...tail };
+    return {
+      ok: true, action: p.action, tab_id: tabId,
+      url: tab ? tab.pendingUrl || tab.url || url : null, title: tab?.title,
+      ready: rest.ready ?? (tab ? (tab.status === 'complete' ? 'complete' : 'loading') : undefined),
+      ...rest, ...tail,
+    };
+  });
+}
+
+// browser_upload: the file input gets the files (read.js), with browser_action's change report and expect_*; the
+// page is given a moment to react before the second snapshot (a preview, a status line)
+export async function uploadReported(tabId, p = {}) {
+  if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
+  return reported(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p), { target: targetSelector(p) ?? null, actionKeys: false, pause: 400 });
 }
 
 // click text=...: mark the element with an attribute of this call's own, click it through the selector path, then

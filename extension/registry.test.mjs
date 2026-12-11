@@ -5,12 +5,14 @@ import { readFileSync } from 'node:fs';
 
 const calls = [];
 const reloaded = new Set();
-const listener = () => ({ addListener() {} });
+const listener = () => ({ addListener() {}, removeListener() {} });
 const storage = {};
 let popupListener, alarmListener;
 const ports = [];
 let tabList = [];
 const attaching = { now: 0, max: 0, tabs: [] };
+const created = new Set();
+let opensTabs = null, closed405 = false;
 globalThis.chrome = {
   runtime: {
     connectNative: () => {
@@ -25,22 +27,33 @@ globalThis.chrome = {
   storage: { local: {
     get: (k, cb) => { const r = typeof k === 'string' && k in storage ? { [k]: storage[k] } : {}; cb?.(r); return Promise.resolve(r); },
     set: async () => {},
-  } },
+  }, session: { get: async () => ({ bootId: 'boot-1' }), set: async () => {} } },
   tabs: {
-    onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(),
+    onCreated: { addListener: fn => created.add(fn), removeListener: fn => created.delete(fn) },
+    onActivated: listener(), onRemoved: listener(), onUpdated: listener(), onReplaced: listener(),
     query: (q, cb) => { cb?.(tabList); return Promise.resolve(tabList); },
-    update: async (id, props) => { calls.push(['tabs.update', id, props]); return { id, windowId: 1 }; },
+    update: async (id, props) => {
+      calls.push(['tabs.update', id, props]);
+      if (id === 405) closed405 = true; // the page closes its own tab
+      // A navigation that makes the page open tabs (one of them by another tab)
+      if (props.url && opensTabs) for (const t of opensTabs) for (const fn of [...created]) fn(t);
+      return { id, windowId: 1 };
+    },
     create: async (props) => {
       calls.push(['tabs.create', props]);
       if (props.url === 'bad:url') throw new Error('Invalid url: bad:url');
       return { id: 99 };
     },
-    get: async id => ({ id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
-      status: id === 7 && !reloaded.has(7) ? 'unloaded' : 'complete', discarded: false }),
+    get: async id => {
+      if (id === 404 || (id === 405 && closed405)) throw new Error(`No tab with id: ${id}.`);
+      return { id, windowId: 1, active: id === 9, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
+      // 8: a page that never finishes loading
+      status: id === 7 && !reloaded.has(7) ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded: false };
+    },
     reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
   },
   windows: {
-    get: async id => ({ id }),
+    get: async id => ({ id, focused: true }),
     getAll: async () => [{ id: 2, type: 'normal' }, { id: 1, focused: true, type: 'normal' }],
     update: async (id, props) => { calls.push(['windows.update', id, props]); },
   },
@@ -146,6 +159,48 @@ ACTIONS.failing = { inPage: false, run: () => { throw new Error('boom'); } };
 assert.deepStrictEqual(await fromPopup({ action: 'failing' }), { error: 'boom' });
 assert.strictEqual(await fromPopup({ action: 'ping' }), 'pong');
 
+// Navigation waits: wait_until=none returns at once, before the load; load waits up to timeout_ms, and a page still
+// loading then is a warning, not an error
+let t0 = Date.now();
+u = await dispatch('action', { tabId: 8, action: 'navigate', url: 'https://example.com/slow', waitUntil: 'none' }, native);
+assert.deepStrictEqual([u.ok, u.ready, u.action, u.tab_id, 'changed' in u, u.loading], [true, 'loading', 'navigate', 8, false, undefined], JSON.stringify(u));
+assert.ok(Date.now() - t0 < 500, `wait_until=none took ${Date.now() - t0}ms`);
+t0 = Date.now();
+u = await dispatch('action', { tabId: 8, action: 'navigate', url: 'https://example.com/slow', timeoutMs: 1000, report: false }, native);
+assert.deepStrictEqual([u.ok, u.ready, u.loading, /still loading after 1s/.test(u.warning), 'changed' in u], [true, 'loading', true, true, false], JSON.stringify(u));
+assert.ok(Date.now() - t0 >= 1000 && Date.now() - t0 < 2000, `load wait took ${Date.now() - t0}ms`);
+
+// Tabs the action opened (openerTabId = its tab) are in changed.new_tabs; one opened by another tab isn't
+opensTabs = [{ id: 77, openerTabId: 5, windowId: 1, url: '' }, { id: 78, openerTabId: 6, windowId: 1, url: '' }];
+u = await dispatch('action', { tabId: 5, action: 'navigate', url: 'https://example.com/next', timeoutMs: 1000 }, native);
+opensTabs = null;
+assert.deepStrictEqual(u.changed.new_tabs, [{ tab_id: 77, url: 'https://example.com/' }], JSON.stringify(u));
+assert.ok(/executeScript/.test(u.changed.unknown), 'no chrome.scripting here: the page snapshots failed, which never fails the action');
+assert.strictEqual(created.size, 1, 'the action stopped listening (only tracking.js is left)');
+
+// An action that closed its own tab still worked: ok with tabClosed, and the report says so (not "No tab with id")
+u = await dispatch('action', { tabId: 405, action: 'navigate', url: 'https://example.com/bye', timeoutMs: 1000 }, native);
+assert.deepStrictEqual([u.ok, u.tabClosed, u.url, u.changed?.unknown, u.gone], [true, true, null, 'the tab closed during the action', undefined], JSON.stringify(u));
+
+// wait_for pumps a frame per poll into a hidden tab (paint, default on); never into the active tab of the focused
+// window, nor with paint=false. Here the debugger refuses, so nothing gets painted, and pumping stops after 3 failures
+for (const [tabId, extra, attaches] of [[5, {}, n => n >= 1 && n <= 3], [5, { paint: false }, n => n === 0], [9, {}, n => n === 0]]) {
+  attaching.tabs.length = 0;
+  u = await dispatch('waitFor', { tabId, urlContains: 'never', timeoutMs: 1000, ...extra });
+  assert.ok(/timed out after 1000ms/.test(u.error) && u.painted === false, JSON.stringify(u));
+  assert.ok(attaches(attaching.tabs.length), `tab ${tabId} ${JSON.stringify(extra)}: ${attaching.tabs.length} attaches`);
+}
+
+// A tab that no longer exists: Chrome's bare "No tab with id" becomes what happened and how to find the tab again,
+// whether the handler threw it or caught it and answered { error }
+ACTIONS.throwsGone = { inPage: false, run: () => { throw new Error('No tab with id: 404.'); } };
+for (const [a, p] of [['throwsGone', {}], ['waitFor', { urlContains: 'x', timeoutMs: 0 }]]) {
+  u = await dispatch(a, { tabId: 404, ...p });
+  assert.strictEqual(u.gone, true, JSON.stringify(u));
+  assert.match(u.error, /^tab 404 no longer exists \(closed, or the browser restarted and renumbered its tabs\)\. Find it: browser_get_tabs_ext url_contains=.*browser_tab name=<name> url=<URL>$/, u.error);
+}
+delete ACTIONS.throwsGone;
+
 // One native port at a time: the keepalive alarm reconnecting inside the reconnect delay doesn't add a second one
 assert.strictEqual(ports.length, 1);
 ports[0].disconnect.forEach(fn => fn());
@@ -155,6 +210,7 @@ await new Promise(r => setTimeout(r, 2200)); // past the 2s reconnect delay
 assert.strictEqual(ports.length, 2, 'reconnected once');
 
 // Memory scan: never-loaded, discarded and browser-page tabs aren't attached to, and at most a few attach at once
+attaching.tabs.length = 0; // earlier actions tried to paint hidden tabs
 tabList = [
   { id: 40, windowId: 1, url: 'https://a.example/', status: 'unloaded', discarded: false },
   { id: 41, windowId: 1, url: 'https://b.example/', status: 'unloaded', discarded: true },
@@ -173,4 +229,4 @@ assert.deepStrictEqual(mem.tabs.slice(-10).map(t => t.memory_mb), Array(10).fill
 assert.deepStrictEqual([mem.total_memory_mb, mem.unmeasured_count], [0, 10]);
 tabList = [];
 
-console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, one native port, bounded memory scan)`);
+console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, gone-tab hint, one native port, bounded memory scan)`);

@@ -62,6 +62,9 @@ export async function waitForComplete(tabId, ms) {
   return false;
 }
 
+// The tab's url, or null once it's gone: an action that closed its own tab (a "close" button) still worked
+export const tabUrl = tabId => chrome.tabs.get(tabId).then(t => t.url || t.pendingUrl || '', () => null);
+
 // The fields a result gets when its page was still loading after waiting ms for it (the url may not be final yet)
 export const stillLoading = ms => ({ loading: true, warning: `the page was still loading after ${ms / 1000}s; read it again before relying on it` });
 
