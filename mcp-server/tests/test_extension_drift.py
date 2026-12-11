@@ -109,7 +109,30 @@ def check_duplicate_rule() -> None:
     print(f"PASS duplicate rule: shared.js duplicateKey is the identity, and the server's rule agrees on {len(SAME_PAGE)} URL pairs")
 
 
+# Extension actions ipc never resends after a lost answer: they act (resending could act twice), or, like waitFor and the
+# learning reads, nobody has needed a retry; every other action is in ipc.READ_ONLY_ACTIONS
+NOT_RETRIED = {"ping", "getTabMetrics", "closeTabs", "action", "runScript", "openTabs", "createGroup", "addToGroup", "previewChanges",
+          "applyChanges", "getDecisionLog", "getDomainStats", "getTabTracking", "recordCleanupResult", "reloadExtension", "waitFor",
+          "uploadFiles", "debugCapture", "readNetwork", "setViewport", "getPendingChanges", "setProfileName", "updatePendingChanges"}
+
+
+def check_action_names() -> None:
+    # The keys of main.js's ACTIONS registry (its top-level `  name:` lines)
+    block = re.search(r"^export const ACTIONS = \{\n(.*?)^\};", js("main.js"), re.S | re.M)
+    assert block, "ACTIONS not found in main.js"
+    actions = set(re.findall(r"^  (\w+):", block.group(1), re.M))
+    assert len(actions) > 30, actions
+    assert ipc.READ_ONLY_ACTIONS <= actions, f"not extension actions: {ipc.READ_ONLY_ACTIONS - actions}"
+    assert ipc.IN_PAGE_ACTIONS <= actions, f"not extension actions: {ipc.IN_PAGE_ACTIONS - actions}"
+    assert not ipc.READ_ONLY_ACTIONS & NOT_RETRIED, ipc.READ_ONLY_ACTIONS & NOT_RETRIED
+    unclassified = actions - ipc.READ_ONLY_ACTIONS - NOT_RETRIED
+    assert not unclassified, f"new extension actions {unclassified}: add each to ipc.READ_ONLY_ACTIONS (safe to resend) or to NOT_RETRIED here"
+    assert not NOT_RETRIED - actions, f"gone from main.js: {NOT_RETRIED - actions}"
+    print(f"PASS action names: READ_ONLY_ACTIONS and IN_PAGE_ACTIONS are main.js actions, and all {len(actions)} actions are classified")
+
+
 if __name__ == "__main__":
+    check_action_names()
     check_timeouts()
     check_defaults()
     check_duplicate_rule()

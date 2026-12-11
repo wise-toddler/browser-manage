@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import server
+from analysis import COLD_START_DECISIONS, HIGH_CONFIDENCE_DECISIONS
 from tools import Failed
 
 
@@ -52,17 +53,17 @@ def cmd_status(profile: str) -> None:
     print(f'Sources:   manual={len(manual)} extension={len(ext)} cleanup={len(kept)}')
     print(f'Domains:   {len(stats)} tracked')
 
-    readiness = len(log)
-    if readiness < 30:
-        print(f'\nPredictions: COLD START ({30 - readiness} more decisions needed)')
-    elif readiness < 100:
-        pct = (readiness - 30) / 70 * 100
-        print(f'\nPredictions: BLEND MODE ({pct:.0f}% data-driven)')
+    # The classifier's own tiers (analysis.predict_dispose_probability), counted over closed + kept decisions
+    readiness = len(closed) + len(kept)
+    if readiness < COLD_START_DECISIONS:
+        print(f'\nPredictions: COLD START ({COLD_START_DECISIONS - readiness} more decisions needed)')
+    elif readiness < HIGH_CONFIDENCE_DECISIONS:
+        print(f'\nPredictions: LOW CONFIDENCE ({HIGH_CONFIDENCE_DECISIONS - readiness} more decisions to high)')
     else:
-        print('\nPredictions: PURE DATA MODE')
+        print('\nPredictions: HIGH CONFIDENCE')
 
     if not kept:
-        print('\nWARNING: 0 "kept" decisions — classifier needs both closed AND kept.')
+        print('\nWARNING: 0 "kept" decisions: the kept centroid is empty, so most tabs look disposable.')
         print('Run: bm seed-kept <profile> to record kept tabs from current session.')
 
 
@@ -98,7 +99,7 @@ def cmd_predictions(profile: str) -> None:
         cold = preds[0].get('confidence', '') if preds else ''
         total = preds[0].get('total_decisions', 0) if preds else 0
         print(f'Predictions not ready: {cold} (total_decisions={total})')
-        print('Need both "closed" and "kept" decisions to compute centroids.')
+        print(f'Need {COLD_START_DECISIONS} closed + kept decisions before predicting.')
         return
 
     print(f'{"Prob":>5} {"Confidence":>10} {"Domain":<40} {"Title":<45}')

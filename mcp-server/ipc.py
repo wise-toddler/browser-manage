@@ -12,7 +12,8 @@ BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 TIMEOUT_ERROR = "timeout waiting for extension"
 # Actions that only read, so sending one again after a lost answer can't act twice (readConsole may start capture,
-# which is idempotent; readConsole with clear=true is not retried, see _after_timeout)
+# which is idempotent; readConsole with clear=true is not retried, see _after_timeout). test_extension_drift checks
+# every name is an action in extension/src/main.js, and that each new action gets classified here or there
 READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStaleTabs", "readPage", "findInPage", "getPageText",
                      "screenshot", "readConsole", "getScriptInfo"}
 PING_TIMEOUT_S = 3

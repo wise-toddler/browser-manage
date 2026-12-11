@@ -37,7 +37,7 @@ async def list_tools() -> list[Tool]:
 async def call_tool(name: str, arguments: dict) -> list:
     """Run a tool by name on a worker thread; content list (bm.py, tests and ad-hoc scripts call this directly)."""
     # Handlers block on extension IPC (up to a minute on a stuck tab): each call gets its own thread and event loop,
-    # so other calls, tools/list and cancellation are still served meanwhile
+    # so other calls and tools/list are still served meanwhile. A cancelled call only stops waiting: its thread runs to the end
     return await asyncio.to_thread(lambda: asyncio.run(dispatch(name, arguments)))
 
 

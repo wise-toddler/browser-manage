@@ -83,9 +83,10 @@ async def get_domain_stats(args: dict) -> list:
     return ext_result(send_extension_command("getDomainStats", {}, profile=args.get("profile")))
 
 
-@tool("browser_record_cleanup", "Record cleanup results for learning. Call AFTER closing tabs to train the model.", schema({
+@tool("browser_record_cleanup", "Record cleanup results for learning: call AFTER closing tabs. The kept tabs are logged as "
+      "'kept' decisions (closed tabs are already logged when they close, so `closed` is only counted).", schema({
     "kept": {"type": "array", "description": "Tabs that survived: [{tabId, domain}]", "items": {"type": "object"}},
-    "closed": {"type": "array", "description": "Tabs that were closed: [{tabId, domain}]", "items": {"type": "object"}},
+    "closed": {"type": "array", "description": "Tabs that were closed: [{tabId, domain}] (counted only)", "items": {"type": "object"}},
 }))
 async def record_cleanup(args: dict) -> list:
     payload = {"kept": args.get("kept", []), "closed": args.get("closed", [])}

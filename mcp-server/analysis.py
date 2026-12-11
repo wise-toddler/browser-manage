@@ -1,4 +1,4 @@
-"""Pure tab analysis: cleanup categories, PR status, and the nearest-centroid dispose classifier."""
+"""Tab analysis: cleanup categories, the duplicate rule, PR status (via gh, cached) and the nearest-centroid dispose classifier."""
 
 import math
 import re
@@ -216,6 +216,7 @@ def extract_features_server_side(tab: dict, tracking: dict, all_tracking: dict) 
         'hasOpener': tracking.get('openerTabId') is not None,
         'openerDomain': tracking.get('openerDomain', ''),
         'domainTabCount': domain_count,
+        # Another tab on the same domain (the decision log's name for it), not the exact-URL duplicate rule
         'isDuplicate': domain_count > 1,
         'redirectCount': tracking.get('redirectCount', 0),
         'isGrouped': tab.get('groupId', -1) != -1,

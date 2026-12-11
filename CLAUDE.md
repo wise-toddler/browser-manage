@@ -59,14 +59,14 @@ browser-manage/
 └── mcp-server/
     ├── server.py              # thin: lists/dispatches from the tool registry
     ├── ipc.py                 # profile registry + socket transport
-    ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions
+    ├── tools/                 # @tool modules: tabs, profiles, learning, script, page, capture, actions, debug, batch, record, sheets
     ├── analysis.py            # cleanup categories, PR status, dispose classifier
     └── tests/                 # plain scripts; scripts/test.sh runs them all
 ```
 
 ### Adding New Features
-1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`)
-2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place)
+1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`); an action that works inside the page also goes in `IN_PAGE` there (and in `ipc.IN_PAGE_ACTIONS`), a tab-level `browser_action` sub-action in `TAB_LEVEL_ACTIONS`
+2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept)
 3. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|py`); CI runs the same on every PR. Releases bump only `extension/manifest.json` (pyproject reads its version from there)
 4. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
 5. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate

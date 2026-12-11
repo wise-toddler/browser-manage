@@ -1,4 +1,4 @@
-"""Act in a tab with real mouse/keyboard events (click, type, key, scroll, navigate, history, activate)."""
+"""Act in a tab with real mouse/keyboard events (click, type, key, scroll) and tab-level actions (navigate, history, reload, dialog, paint, visible, activate)."""
 
 import json
 
@@ -60,7 +60,8 @@ async def browser_action(args: dict) -> list:
         return fail(err)
     payload = {k: v for k, v in args.items() if k not in ("tab_id", "profile", "screenshot", "allow_focus")}
     payload["allowFocus"] = args.get("allow_focus", False)
-    result = send_extension_command("action", {"tabId": tab_id, **payload}, timeout=ACTION_TIMEOUT_S, profile=profile)
+    # tabId last: a stray tabId in args must not override the validated tab_id
+    result = send_extension_command("action", {**payload, "tabId": tab_id}, timeout=ACTION_TIMEOUT_S, profile=profile)
     if (err := ext_error(result, dict)):
         return fail(err, result)
     out = [text(json.dumps(result))]
