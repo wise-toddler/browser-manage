@@ -58,7 +58,7 @@ def on_capture(tab_id: int, profile: str | None, result: dict, label: str, at: d
 capture.FRAME_LISTENERS.append(on_capture)
 
 
-def _render(frame, width, height, index, total, font):
+def _render(frame: dict, width: int, height: int, index: int, total: int, font: ImageFont.ImageFont | ImageFont.FreeTypeFont) -> Image.Image:
     """One GIF frame: screenshot fitted into width×height, click marker, label bar."""
     im = Image.open(frame["file"]).convert("RGB")
     scale = min(width / im.width, height / im.height, 1.0)
@@ -124,10 +124,10 @@ def _discard_all() -> None:
     "path": {"type": "string", "description": "export: output .gif path; default /tmp/tab-manager-rec-<tab_id>-<ts>-<random>.gif"},
     "fps": {"type": "number", "description": "export: frames per second (default 1.25, i.e. 0.8s per frame)"},
 }, ["tab_id", "action"]))
-async def browser_record(args):
-    tab_id, profile, action = args.get("tab_id"), args.get("profile"), args.get("action")
+async def browser_record(args: dict) -> list:
     if (err := tab_id_error(args)):
         return [text(err)]
+    tab_id, profile, action = args["tab_id"], args.get("profile"), args.get("action")
     key = _key(profile, tab_id)
     if action == "start":
         _discard(key)

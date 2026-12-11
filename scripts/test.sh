@@ -7,6 +7,8 @@ run() { echo "== $*"; "$@"; }
 
 if [[ $what == all || $what == lint ]]; then
   run uvx ruff check mcp-server native-host
+  # Settings and file list in mypy.ini at the repo root
+  run uvx mypy
   for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do node --check "$f"; done
 fi
 if [[ $what == all || $what == js ]]; then

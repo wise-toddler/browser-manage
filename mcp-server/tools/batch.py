@@ -12,7 +12,7 @@ from tools import REGISTRY, tool, schema, text, dispatch
 MAX_STEPS = 50
 
 
-def is_error(name: str, result: list) -> bool:
+def is_error(name: str | None, result: list) -> bool:
     """Whether a tool's output reports failure (error text, or a JSON object with an 'error' key)."""
     for c in result:
         if not isinstance(c, TextContent):
@@ -52,7 +52,7 @@ async def run_step(name: str, args: dict) -> list:
                 "items": {"type": "object", "properties": {"tool": {"type": "string"}, "args": {"type": "object"}}, "required": ["tool"]}},
     "stop_on_error": {"type": "boolean", "default": True},
 }, ["actions"]))
-async def browser_batch(args):
+async def browser_batch(args: dict) -> list:
     steps = args.get("actions")
     if not isinstance(steps, list) or not steps:
         return [text("Error: actions must be a non-empty list of {tool, args}")]

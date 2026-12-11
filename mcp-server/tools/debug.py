@@ -11,21 +11,21 @@ from tools import tool, schema, text, ext_error, tab_id_error, out_path_error, w
 INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
 
 
-def _clock(ms):
+def _clock(ms: float | None) -> str:
     """HH:MM:SS.mmm for an epoch-ms timestamp."""
     if not ms:
         return "--:--:--"
     return time.strftime("%H:%M:%S", time.localtime(ms / 1000)) + f".{int(ms) % 1000:03d}"
 
 
-def _size(n):
+def _size(n: int | None) -> str:
     """Compact byte count."""
     if n is None:
         return "-"
     return f"{n}B" if n < 1024 else f"{n / 1024:.1f}KB" if n < 1 << 20 else f"{n / (1 << 20):.1f}MB"
 
 
-def _header(r, noun):
+def _header(r: dict, noun: str) -> str:
     """Counts line shared by both readers."""
     h = f"{r.get('matched', 0)} of {r.get('total', 0)} {noun}"
     if r.get("dropped"):
@@ -45,7 +45,7 @@ def _header(r, noun):
     "reload": {"type": "boolean", "description": "start only: reload the tab after enabling capture", "default": False},
     "duration_ms": {"type": "integer", "description": "start only: stop automatically after this long (max 60000)"},
 }, ["tab_id"]))
-async def browser_debug(args):
+async def browser_debug(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return [text(err)]
@@ -65,7 +65,7 @@ async def browser_debug(args):
     "limit": {"type": "integer", "description": "Most recent N matches", "default": 100},
     "clear": {"type": "boolean", "description": "Empty the console buffer after reading", "default": False},
 }, ["tab_id"]))
-async def browser_read_console(args):
+async def browser_read_console(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return [text(err)]
@@ -95,7 +95,7 @@ async def browser_read_console(args):
     "request_id": {"type": "string", "description": "Return this request's response body instead of the list"},
     "out_path": {"type": "string", "description": "With request_id: absolute file path to write the full body to (no 20KB cap)"},
 }, ["tab_id"]))
-async def browser_read_network(args):
+async def browser_read_network(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return [text(err)]

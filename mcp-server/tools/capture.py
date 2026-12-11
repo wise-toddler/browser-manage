@@ -9,6 +9,8 @@ import sys
 import time
 import traceback
 
+from collections.abc import Callable
+
 from mcp.types import ImageContent
 
 from ipc import BASE_DIR, send_extension_command
@@ -16,7 +18,7 @@ from tools import tool, schema, text, ext_error, tab_id_error, write_out, new_tm
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here
-FRAME_LISTENERS = []
+FRAME_LISTENERS: list[Callable[[int, str | None, dict, str, dict | None], None]] = []
 # Full-page tiles per call: 10 × 8000px covers 80k CSS px; anything taller is a feed, not a page
 MAX_TILES = 10
 # Default-path screenshots: <SHOT_DIR>/<SHOT_PREFIX><tab>-<ts>-<random>.<ext>, pruned after SHOT_TTL_S
@@ -40,7 +42,7 @@ def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
     return result
 
 
-def _prune_shots():
+def _prune_shots() -> None:
     """Delete default-path screenshots older than a day (every action saves one, ~1MB each)."""
     cutoff = time.time() - SHOT_TTL_S
     try:
@@ -99,7 +101,7 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
             # A failing recorder must not cost the caller the screenshot it already has
             traceback.print_exc(file=sys.stderr)
     default_path = not path
-    if default_path:
+    if not path:
         _prune_shots()
         # A random part: names in a shared /tmp can't be guessed (and planted), and two shots in one second don't collide
         try:
@@ -168,14 +170,13 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
     "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg"},
     "path": {"type": "string", "description": "Where to save; default /tmp/tab-manager-shot-<tab_id>-<ts>-<random>.<ext>"},
 }, ["tab_id"]))
-async def browser_screenshot(args):
-    tab_id = args.get("tab_id")
+async def browser_screenshot(args: dict) -> list:
     if (err := tab_id_error(args)):
         return [text(err)]
     clip = args.get("clip")
     if clip is not None and not (isinstance(clip, dict) and clip.get("width") and clip.get("height")):
         return [text("Error: clip needs width and height (CSS px, viewport-relative)")]
-    return screenshot(tab_id, args.get("profile"), args.get("full_page", False), args.get("format", "jpeg"), args.get("path"),
+    return screenshot(args["tab_id"], args.get("profile"), args.get("full_page", False), args.get("format", "jpeg"), args.get("path"),
                       selector=args.get("selector"), ref=args.get("ref"), clip=clip, tile=args.get("tile", False))
 
 
@@ -189,7 +190,7 @@ async def browser_screenshot(args):
     "mobile": {"type": "boolean", "default": False},
     "reset": {"type": "boolean", "description": "Clear the override and release the debugger session", "default": False},
 }, ["tab_id"]))
-async def browser_set_viewport(args):
+async def browser_set_viewport(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return [text(err)]

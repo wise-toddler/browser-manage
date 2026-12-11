@@ -5,6 +5,7 @@ import sys
 import json
 import asyncio
 import time
+from typing import Any
 from urllib.parse import urlparse
 
 import server
@@ -18,14 +19,14 @@ PROFILES = {
 PROFILE_FEATURES = ['ageMinutes', 'idleMinutes', 'activationCount', 'totalFocusMs', 'sessionCount', 'avgGapMinutes']
 
 
-def resolve_profile(name=None):
+def resolve_profile(name: str | None = None) -> str:
     """Resolve profile alias to ID."""
     if not name:
         name = 'work'
     return PROFILES.get(name, name)
 
 
-async def call(tool, args=None):
+async def call(tool: str, args: dict | None = None) -> Any:
     """Call an MCP tool and return parsed JSON; exit with its message when the tool reports an error."""
     result = await server.call_tool(tool, args or {})
     if result[0].text.startswith('Error'):
@@ -36,7 +37,7 @@ async def call(tool, args=None):
     return data
 
 
-def cmd_status(profile):
+def cmd_status(profile: str) -> None:
     """Show data collection status."""
     log = asyncio.run(call('browser_get_decision_log', {'profile': profile}))
     stats = asyncio.run(call('browser_get_domain_stats', {'profile': profile}))
@@ -64,7 +65,7 @@ def cmd_status(profile):
         print('Run: bm seed-kept <profile> to record kept tabs from current session.')
 
 
-def cmd_domains(profile):
+def cmd_domains(profile: str) -> None:
     """Show per-domain behavior report."""
     stats = asyncio.run(call('browser_get_domain_stats', {'profile': profile}))
     if not stats:
@@ -84,7 +85,7 @@ def cmd_domains(profile):
         print(f'{dom:<50} {s.get("totalClosed",0):>5} {s.get("totalKept",0):>5} {s.get("totalOpened",0):>5} {close_rate:>8.0f}% {life_str:>8} {s.get("avgActivations",0):>6.1f}')
 
 
-def cmd_predictions(profile):
+def cmd_predictions(profile: str) -> None:
     """Show dispose predictions for current tabs."""
     preds = asyncio.run(call('browser_get_predictions', {'profile': profile}))
     if not preds:
@@ -110,7 +111,7 @@ def cmd_predictions(profile):
         print(f'{prob:>4.0%} {marker} {conf:>10} {p.get("domain",""):<40} {p.get("title","")[:45]}')
 
 
-def cmd_seed_kept(profile):
+def cmd_seed_kept(profile: str) -> None:
     """Record current open tabs as 'kept' to seed the classifier."""
     tabs = asyncio.run(call('browser_get_tabs_ext', {'profile': profile}))
     kept_items = []
@@ -132,7 +133,7 @@ def cmd_seed_kept(profile):
     print(json.dumps(result, indent=2))
 
 
-def cmd_log(profile, n=20):
+def cmd_log(profile: str, n: int = 20) -> None:
     """Show recent decision log entries."""
     log = asyncio.run(call('browser_get_decision_log', {'profile': profile}))
     entries = log[-n:]
@@ -149,7 +150,7 @@ def cmd_log(profile, n=20):
         print(f'{ago_str:>8} {d.get("outcome",""):>8} {d.get("source",""):>10} {d.get("domain",""):<40} {f.get("ageMinutes",0):>5.0f}m {f.get("idleMinutes",0):>5.0f}m {f.get("activationCount",0):>4} {focus_str:>8}')
 
 
-def cmd_insights(profile):
+def cmd_insights(profile: str) -> None:
     """Show behavioral insights from collected data."""
     log = asyncio.run(call('browser_get_decision_log', {'profile': profile}))
     stats = asyncio.run(call('browser_get_domain_stats', {'profile': profile}))
@@ -189,12 +190,12 @@ def cmd_insights(profile):
             print(f'  {dom}')
 
 
-def _domain(url):
+def _domain(url: str) -> str:
     """Host of a URL without a leading www."""
     return (urlparse(url).hostname or '').removeprefix('www.')
 
 
-def _print_profile(title, decisions):
+def _print_profile(title: str, decisions: list[dict]) -> None:
     """Avg/min/max of each PROFILE_FEATURES value over some decisions."""
     print(title)
     for feat in PROFILE_FEATURES:
@@ -205,7 +206,7 @@ def _print_profile(title, decisions):
         print(f'  {feat:<25} avg={avg:>10.1f}{unit}  min={mn:>10.1f}  max={mx:>10.1f}')
 
 
-def cmd_tabs(profile):
+def cmd_tabs(profile: str) -> None:
     """Show current tabs with tracking data."""
     tabs = asyncio.run(call('browser_get_tabs_ext', {'profile': profile}))
 
@@ -232,7 +233,7 @@ COMMANDS = {
 }
 
 
-def main():
+def main() -> None:
     """Entry point."""
     args = sys.argv[1:]
     if not args or args[0] in ('-h', '--help', 'help'):

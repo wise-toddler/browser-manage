@@ -23,7 +23,7 @@ from tools import tool, schema, text, as_json, ext_result, out_path_error, write
     "out_path": {"type": "string", "description": "Absolute file path: write the full result there (a string result as-is, anything else as JSON) and return only a summary"},
     "out_encoding": {"type": "string", "enum": ["text", "base64"], "description": "With out_path: base64 decodes a base64 string result into bytes", "default": "text"},
 }, ["tab_id", "code"]))
-async def run_script(args):
+async def run_script(args: dict) -> list:
     tab_id, code = args.get("tab_id"), args.get("code")
     if not isinstance(tab_id, int) or not isinstance(code, str) or not code:
         return [text("Error: tab_id (integer) and code (non-empty string) are required")]
@@ -60,5 +60,5 @@ def _write_result(result: dict, path: str, encoding: str) -> str:
 
 
 @tool("browser_script_info", "Read-only: the script allowlist and the last 20 script runs (url, code, ok/error).", schema())
-async def script_info(args):
+async def script_info(args: dict) -> list:
     return ext_result(send_extension_command("getScriptInfo", {}, profile=args.get("profile")))

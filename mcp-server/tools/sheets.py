@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import re
+from typing import Any
 
 from ipc import send_extension_command
 from tools import tool, schema, text, ext_error, tab_id_error, tab_list, TAB_ID
@@ -36,7 +37,7 @@ ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true,
 return ed.innerText;"""
 
 
-def _act(tab_id: int, profile: str, **p):
+def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | None]:
     """One type/key step in the tab: (its 'Error: ...' text or None, its warning or None)."""
     r = send_extension_command("action", {"tabId": tab_id, "wait": 200, **p}, timeout=60, profile=profile)
     if (err := ext_error(r, dict)):
@@ -44,26 +45,26 @@ def _act(tab_id: int, profile: str, **p):
     return None, r.get("warning")
 
 
-def _dialog(tab_id: int, profile: str, accept_warning: bool):
+def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> dict | None:
     """A Sheets dialog that came up (closed or accepted here), as {text, warning, accepted}, else None."""
     r = send_extension_command("runScript", {"tabId": tab_id, "code": DIALOG_JS % ("true" if accept_warning else "false")}, timeout=30, profile=profile)
     return r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else None
 
 
-def _js(tab_id: int, profile: str, code: str):
+def _js(tab_id: int, profile: str | None, code: str) -> Any:
     """Run a small read-only snippet in the tab; its result, else None."""
     r = send_extension_command("runScript", {"tabId": tab_id, "code": code}, timeout=30, profile=profile)
     return r.get("result") if isinstance(r, dict) else None
 
 
-def _norm(ref) -> str:
+def _norm(ref: object) -> str:
     """Cell ref as the name box shows it (F3 for $f$3)."""
     return str(ref or "").replace("$", "").upper()
 
 
-def _write_cell(tab_id: int, profile: str, ref: str, value: str, accept: bool):
+def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: bool) -> dict | None:
     """Select ref via the name box, verified before and after Enter, then type value; why it stopped (dict), else None."""
-    def name_box():
+    def name_box() -> str:
         return _norm(_js(tab_id, profile, "return document.querySelector('#t-name-box').value"))
     # Cancel any cell edit left open (it would carry its text into the next cell)
     if (err := _act(tab_id, profile, action="key", key="Escape")[0]):
@@ -110,7 +111,7 @@ def _first_cell(csv_text: str) -> str:
     return rows[0][0] if rows and rows[0] else ""
 
 
-def _read(tab_id: int, profile: str, sheet_id: str, gid: str, refs: list):
+def _read(tab_id: int, profile: str | None, sheet_id: str, gid: str | None, refs: list) -> dict | str:
     """Current values of refs via the gviz CSV endpoint, fetched inside the tab so it uses the user's session."""
     gid_q = f"&gid={gid}" if gid else ""
     code = (f"const out = {{}}; for (const ref of {json.dumps(refs)}) {{ const r = await fetch('/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&headers=0{gid_q}"
@@ -151,7 +152,7 @@ def _landed(expected: str, got: str) -> bool:
                                   "description": "Click OK on Sheets' 'edit anyway?' warning for a warning-only protected range "
                                                  "(the owner set it on purpose; only when the user asked)"},
 }, ["tab_id", "cells"]))
-async def browser_sheets_write(args):
+async def browser_sheets_write(args: dict) -> list:
     if (err := tab_id_error(args)):
         return [text(err)]
     tab_id, profile, cells = args["tab_id"], args.get("profile"), args.get("cells") or {}

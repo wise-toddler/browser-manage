@@ -230,8 +230,9 @@ class Host:
         if not self.identity:
             return
         # Only remove our own entry: a newer host for the same profile may already have replaced it
+        key = f"{self.identity['browser']}-{self.identity['profile']}"
+
         def drop(r: dict) -> None:
-            key = f"{self.identity['browser']}-{self.identity['profile']}"
             if r.get(key, {}).get('pid') == os.getpid():
                 r.pop(key, None)
         with contextlib.suppress(OSError):
@@ -346,7 +347,9 @@ class Host:
     def handle_extension_message(self, message: dict) -> None:
         """Route one message from the extension: identify, rename, pong, or a reply to a socket client."""
         mid = message.get('id')
-        payload = message.get('payload') if isinstance(message.get('payload'), dict) else {}
+        payload = message.get('payload')
+        if not isinstance(payload, dict):
+            payload = {}
         if message.get('action') == 'identify':
             self.name = profile_name(payload.get('name'))
             self.set_ipc_paths(payload.get('browser', 'unknown'), payload.get('profile', 'default'))

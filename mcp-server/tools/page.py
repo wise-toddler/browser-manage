@@ -23,7 +23,7 @@ UPLOAD_FALLBACK_MAX = 700 * 1024
     "max_chars": {"type": "integer", "default": 30000, "description": "Truncate the tree at a line boundary past this size"},
     "ref": {**REF_PROP["ref"], "description": "Only read this element's subtree"},
 }, ["tab_id"]))
-async def browser_read_page(args):
+async def browser_read_page(args: dict) -> list:
     if (err := tab_id_error(args)):
         return [text(err)]
     r = send_extension_command("readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
@@ -43,7 +43,7 @@ async def browser_read_page(args):
     **TAB_ID,
     "query": {"type": "string"},
 }, ["tab_id", "query"]))
-async def browser_find(args):
+async def browser_find(args: dict) -> list:
     if (err := tab_id_error(args)):
         return [text(err)]
     if not args.get("query"):
@@ -63,7 +63,7 @@ async def browser_find(args):
     **TAB_ID,
     "max_chars": {"type": "integer", "default": 50000},
 }, ["tab_id"]))
-async def browser_get_page_text(args):
+async def browser_get_page_text(args: dict) -> list:
     if (err := tab_id_error(args)):
         return [text(err)]
     r = send_extension_command("getPageText", {"tabId": args["tab_id"], "maxChars": args.get("max_chars", 50000)}, profile=args.get("profile"))
@@ -84,7 +84,7 @@ async def browser_get_page_text(args):
     "gone": {"type": "boolean", "default": False, "description": "Wait for the selector/ref/text to disappear instead"},
     "timeout_ms": {"type": "integer", "default": 10000, "description": "Max 60000"},
 }, ["tab_id"]))
-async def browser_wait_for(args):
+async def browser_wait_for(args: dict) -> list:
     if (err := tab_id_error(args)):
         return [text(err)]
     if not any(args.get(k) is not None for k in ("selector", "ref", "text", "url_contains")):
@@ -98,7 +98,7 @@ async def browser_wait_for(args):
     return [text(json.dumps(r))]
 
 
-def _upload_files(paths: list):
+def _upload_files(paths: list) -> tuple[list[str], list[dict] | None]:
     """Validated absolute paths plus base64 payloads for the in-page fallback (None when over the size cap)."""
     resolved = []
     for p in paths:
@@ -126,7 +126,7 @@ def _upload_files(paths: list):
     **REF_PROP,
     "selector": {"type": "string"},
 }, ["tab_id", "paths"]))
-async def browser_upload(args):
+async def browser_upload(args: dict) -> list:
     if (err := tab_id_error(args)):
         return [text(err)]
     paths = args.get("paths")

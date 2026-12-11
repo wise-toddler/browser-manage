@@ -4,11 +4,12 @@
 import asyncio
 import sys
 import traceback
+from typing import Any
 
 import jsonschema
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import CallToolResult, ListToolsResult
+from mcp.types import CallToolResult, ListToolsResult, Tool
 
 # Import order = order tools are listed to clients
 import tools.tabs  # noqa: F401
@@ -28,7 +29,7 @@ from ipc import send_extension_command, get_active_profiles  # noqa: F401
 from analysis import categorize_tabs, check_pr_status, predict_dispose_probability, extract_features_server_side  # noqa: F401
 
 
-async def list_tools():
+async def list_tools() -> list[Tool]:
     """Every registered tool, in registration order."""
     return [entry.tool for entry in REGISTRY.values()]
 
@@ -40,12 +41,12 @@ async def call_tool(name: str, arguments: dict) -> list:
     return await asyncio.to_thread(lambda: asyncio.run(dispatch(name, arguments)))
 
 
-async def _on_list_tools(ctx, params):
+async def _on_list_tools(ctx: Any, params: Any) -> ListToolsResult:
     """MCP tools/list handler."""
     return ListToolsResult(tools=await list_tools())
 
 
-async def _on_call_tool(ctx, params):
+async def _on_call_tool(ctx: Any, params: Any) -> CallToolResult:
     """MCP tools/call handler: unknown tools, schema errors and exceptions become error results, as mcp 1.x did for us."""
     arguments = params.arguments or {}
     entry = REGISTRY.get(params.name)

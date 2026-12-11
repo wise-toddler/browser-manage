@@ -4,6 +4,7 @@ import math
 import re
 import subprocess
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
@@ -23,10 +24,10 @@ NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:bla
 
 
 PR_STATE_TTL_S = 600
-_pr_state_cache = {}  # 'owner/repo/pull/N' -> (state, fetched_at); merged/closed are final, open is rechecked after the TTL
+_pr_state_cache: dict[str, tuple[str, float]] = {}  # 'owner/repo/pull/N' -> (state, fetched_at); merged/closed are final, open is rechecked after the TTL
 
 
-def _pr_slug(url: str):
+def _pr_slug(url: str) -> str | None:
     """'owner/repo/pull/N' for a GitHub PR URL, else None."""
     match = re.search(r'github\.com/([^/]+/[^/]+)/pull/(\d+)', url)
     return f"{match.group(1)}/pull/{match.group(2)}" if match else None
@@ -54,7 +55,7 @@ def check_pr_status(url: str) -> str:
     return state
 
 
-def prefetch_pr_statuses(urls) -> None:
+def prefetch_pr_statuses(urls: Iterable[str]) -> None:
     """Warm the PR state cache: one gh call per unique PR, in parallel (sequential gh calls are ~0.7s each)."""
     slugs = {s: u for u in urls if (s := _pr_slug(u))}
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -199,7 +200,7 @@ def extract_features_server_side(tab: dict, tracking: dict, all_tracking: dict) 
 
 def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
     """Categorize tabs into actionable groups."""
-    categories = {
+    categories: dict[str, list[dict]] = {
         'merged_prs': [],      # safe to close
         'closed_prs': [],      # safe to close
         'open_prs': [],        # keep

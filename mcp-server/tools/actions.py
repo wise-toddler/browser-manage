@@ -54,7 +54,7 @@ from tools.capture import screenshot
     "screenshot": {"type": "boolean", "default": True},
     "allow_focus": {"type": "boolean", "description": "Permit stealing the user's window focus (activate); refused by the extension otherwise", "default": False},
 }, ["tab_id", "action"]))
-async def browser_action(args):
+async def browser_action(args: dict) -> list:
     tab_id, profile = args.get("tab_id"), args.get("profile")
     if (err := tab_id_error(args)):
         return [text(err)]
@@ -65,11 +65,11 @@ async def browser_action(args):
         return [text(err)]
     out = [text(json.dumps(result))]
     if args.get("screenshot", True) and args["action"] != "activate":
-        out = screenshot(tab_id, profile, label=_label(args), at=result.get("at")) + out
+        out = screenshot(args["tab_id"], profile, label=_label(args), at=result.get("at")) + out
     return out
 
 
-def _label(args) -> str:
+def _label(args: dict) -> str:
     """Short caption for a recorded frame, e.g. 'click ref 12', "type 'hello'", 'key Enter'."""
     a = args.get("action", "")
     if args.get("ref") is not None:

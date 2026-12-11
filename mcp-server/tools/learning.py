@@ -1,11 +1,14 @@
 """Cleanup categorization and the learning loop: decision log, domain stats, dispose predictions."""
 
+from collections.abc import Iterator
+from typing import Any
+
 from analysis import categorize_tabs, extract_features_server_side, predict_dispose_probability
 from ipc import send_extension_command
 from tools import tool, schema, text, as_json, ext_result, ext_error, tab_list, unwrap
 
 
-def learning_data(profile):
+def learning_data(profile: str | None) -> tuple[list[dict], dict, dict]:
     """Decision log, domain stats and tab tracking for a profile, unwrapped from the extension's {data: ...}."""
     decisions = unwrap(send_extension_command("getDecisionLog", {}, profile=profile), list)
     return (
@@ -15,7 +18,7 @@ def learning_data(profile):
     )
 
 
-def predict_tabs(tabs, decision_log, domain_stats, tab_tracking):
+def predict_tabs(tabs: list[dict], decision_log: list[dict], domain_stats: dict, tab_tracking: dict) -> Iterator[tuple[dict, dict, dict]]:
     """Yield (tab, features, prediction) for each tab."""
     for t in tabs:
         tracking = tab_tracking.get(str(t.get('id')))
@@ -28,7 +31,7 @@ def predict_tabs(tabs, decision_log, domain_stats, tab_tracking):
       "sign-in pages, search results, one-time tabs. Returns categorized report with tab IDs ready for closing.", schema({
     "check_prs": {"type": "boolean", "description": "Check GitHub PR statuses via gh CLI (slower but accurate)", "default": True},
 }))
-async def smart_cleanup(args):
+async def smart_cleanup(args: dict) -> list:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
@@ -38,7 +41,7 @@ async def smart_cleanup(args):
     cats = categorize_tabs(tabs, check_prs=args.get("check_prs", True))
     # Build summary with IDs for easy closing
     safe_to_close = []
-    report = {"total": len(tabs)}
+    report: dict[str, Any] = {"total": len(tabs)}
     for cat in ['merged_prs', 'closed_prs', 'signin_pages', 'new_tabs', 'search_results', 'one_time', 'duplicates']:
         items = cats[cat]
         if items:
@@ -69,12 +72,12 @@ async def smart_cleanup(args):
 
 
 @tool("browser_get_decision_log", "Get raw decision log (last 500 tab close/keep decisions with features).", schema())
-async def get_decision_log(args):
+async def get_decision_log(args: dict) -> list:
     return ext_result(send_extension_command("getDecisionLog", {}, profile=args.get("profile")))
 
 
 @tool("browser_get_domain_stats", "Get per-domain aggregates: close rate, avg lifespan, avg activations.", schema())
-async def get_domain_stats(args):
+async def get_domain_stats(args: dict) -> list:
     return ext_result(send_extension_command("getDomainStats", {}, profile=args.get("profile")))
 
 
@@ -82,13 +85,13 @@ async def get_domain_stats(args):
     "kept": {"type": "array", "description": "Tabs that survived: [{tabId, domain}]", "items": {"type": "object"}},
     "closed": {"type": "array", "description": "Tabs that were closed: [{tabId, domain}]", "items": {"type": "object"}},
 }))
-async def record_cleanup(args):
+async def record_cleanup(args: dict) -> list:
     payload = {"kept": args.get("kept", []), "closed": args.get("closed", [])}
     return ext_result(send_extension_command("recordCleanupResult", payload, profile=args.get("profile")))
 
 
 @tool("browser_get_predictions", "Get dispose probability for all current tabs. Shows which tabs the model predicts you'll close.", schema())
-async def get_predictions(args):
+async def get_predictions(args: dict) -> list:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):

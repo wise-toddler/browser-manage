@@ -25,6 +25,8 @@ jobs:
           node-version: 24
       - name: ruff (rules in ruff.toml at the repo root)
         run: uvx ruff@0.17.7 check mcp-server native-host
+      - name: mypy (settings and file list in mypy.ini at the repo root)
+        run: uvx mypy@2.4.1
       - name: JS syntax
         run: for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do node --check "$f"; done
       - name: shellcheck
