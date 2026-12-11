@@ -55,19 +55,21 @@ browser-manage/
 │   ├── src/{actions,capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
 │   └── *.test.js / *.test.mjs # node tests, no deps
-├── native-host/host.py        # native messaging <-> Unix socket (/tmp/tab-manager-<profile>.sock)
-└── mcp-server/
-    ├── server.py              # thin: lists/dispatches from the tool registry
-    ├── ipc.py                 # profile registry + socket transport
-    ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions
-    ├── analysis.py            # cleanup categories, PR status, dispose classifier
-    └── tests/                 # plain scripts; scripts/test.sh runs them all
+├── native-host/host.py        # native messaging <-> Unix socket (/tmp/tab-manager-<browser>-<profile-id>.sock); must stay Python 3.9-safe
+├── mcp-server/
+│   ├── server.py              # thin: lists/dispatches from the tool registry
+│   ├── ipc.py                 # profile registry + socket transport
+│   ├── tools/                 # @tool modules: tabs, profiles, learning, page, actions, capture, script, sheets, debug, batch, record
+│   ├── analysis.py            # cleanup categories, PR status, dispose classifier
+│   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
+│   └── tests/                 # plain scripts; scripts/test.sh runs them all
+└── scripts/test.sh            # every check, by target; CI runs the same targets
 ```
 
 ### Adding New Features
 1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`)
-2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place)
-3. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|py`); CI runs the same on every PR. Releases bump only `extension/manifest.json` (pyproject reads its version from there)
+2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place), and list it in README's tool table (`tests/test_contract.py` checks the names, the count, and that every action Python sends is in `ACTIONS`)
+3. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|py|py39`). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself. Releases bump only `extension/manifest.json` (pyproject reads its version from there)
 4. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
 5. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate
 
