@@ -8,7 +8,7 @@ from ipc import CDP_S, TRANSFER_S, send_extension_command
 from tools import tool, schema, text, fail, as_json, ext_result, out_path_error, write_out, TAB_ID
 
 # Default and range of a script's run time; the extension clamps the same way (script.js)
-SCRIPT_TIMEOUT_MS = 8000
+SCRIPT_TIMEOUT_MS = 20000
 SCRIPT_TIMEOUT_MIN_MS = 1000
 SCRIPT_TIMEOUT_MAX_MS = 60000
 

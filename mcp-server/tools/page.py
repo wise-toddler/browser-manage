@@ -14,7 +14,7 @@ from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, pa
 UPLOAD_FALLBACK_MAX = 700 * 1024
 # Defaults and caps the extension applies too (read.js; test_extension_drift checks they agree)
 READ_PAGE_MAX_CHARS = 30000
-PAGE_TEXT_MAX_CHARS = 50000
+PAGE_TEXT_MAX_CHARS = 8000
 WAIT_TIMEOUT_MS = 10000
 WAIT_MAX_MS = 60000
 

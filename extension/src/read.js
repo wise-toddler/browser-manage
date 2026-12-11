@@ -37,7 +37,9 @@ export async function findInPage(tabId, query) {
   return r ?? { error: NOT_SCRIPTABLE };
 }
 
-export async function getPageText(tabId, maxChars = 50000) {
+const PAGE_TEXT_MAX_CHARS = 8000;
+
+export async function getPageText(tabId, maxChars = PAGE_TEXT_MAX_CHARS) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const r = await isolated(tabId, pageText, [maxChars]);
   return r ?? { error: NOT_SCRIPTABLE };

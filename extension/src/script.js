@@ -5,7 +5,7 @@ import { withDebugger, inPage, evalValue, sendDebuggerCommand, isDebuggerUnavail
 import { pageEval } from './page.js';
 import { withTimeout, isTimeout, TimeoutError, sleep } from './util.js';
 
-const SCRIPT_TIMEOUT_MS = 8000;
+const SCRIPT_TIMEOUT_MS = 20000;
 const SCRIPT_TIMEOUT_MAX_MS = 60000;
 const SCRIPT_RESULT_CAP = 20000;
 // With full=true (run_script out_path) the result goes to a file instead of the chat: native messaging takes up to 4 GB
