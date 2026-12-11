@@ -1,6 +1,6 @@
 // --- Tab listing, open/close/group, memory ---
 import { withDebugger, HAS_DEBUGGER, noDebuggerResult, isDebuggerUnavailable, unavailableReason } from './cdp.js';
-import { editTabs, isBrowserPage, waitForComplete } from './util.js';
+import { editTabs, isBrowserPage, waitForComplete, clampNumber } from './util.js';
 import { markExtensionClosing, unmarkExtensionClosing } from './tracking.js';
 import { hogReason } from './shared.js';
 
@@ -148,10 +148,16 @@ export async function closeTabs(tabIds) {
   return { closed: ids.length, alreadyClosed };
 }
 
+// open_tabs wait_until=load: how long the tabs may take to load, all of them together
+const OPEN_TIMEOUT_MS = 20000;
+const OPEN_TIMEOUT_MAX_MS = 60000;
+
 // Open URLs in the focused normal window (else any normal one), in the background unless active is set (callers gate focus).
 // A URL the browser refuses doesn't stop the rest: it's listed under failed, and the tabs that did open are still
-// reported (the caller has to know them to use or close them); error only when none opened
-export async function openTabs(urls, active) {
+// reported (the caller has to know them to use or close them); error only when none opened.
+// waitUntil 'load' (default): the tabs load in parallel, within timeoutMs in all (no painting: there can be many);
+// 'none' returns at once. Each row says ready ('complete' or 'loading') and its title
+export async function openTabs(urls, active, { waitUntil = 'load', timeoutMs } = {}) {
   if (!urls || urls.length === 0) return { error: 'No URLs provided' };
   const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
   const win = windows.find(w => w.focused) || windows[0];
@@ -168,6 +174,14 @@ export async function openTabs(urls, active) {
   }
   const out = { opened: tabIds.length, tabIds, tabs, ...(failed.length ? { failed } : {}) };
   if (!tabIds.length) return { ...out, error: `no tab opened: ${failed.map(f => `${f.url}: ${f.error}`).join('; ')}` };
+  if (waitUntil !== 'none') {
+    const ms = clampNumber(timeoutMs, 1000, OPEN_TIMEOUT_MAX_MS, OPEN_TIMEOUT_MS);
+    await Promise.all(tabIds.map(id => waitForComplete(id, ms)));
+  }
+  for (const row of tabs) {
+    const t = await chrome.tabs.get(row.tabId).catch(() => null);
+    Object.assign(row, { ready: t?.status === 'complete' ? 'complete' : 'loading', title: t?.title || '' });
+  }
   if (active) await editTabs(() => chrome.tabs.update(tabIds[0], { active: true }));
   return out;
 }

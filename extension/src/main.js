@@ -40,7 +40,10 @@ export const ACTIONS = {
   screenshot: { inPage: true, run: p => screenshotTab(p.tabId, p) },
   runScript: { inPage: true, run: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full) }, // full: no result cap (out_path)
   getScriptInfo: { inPage: false, run: () => getScriptInfo() },
-  openTabs: { inPage: false, run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active) },
+  openTabs: {
+    inPage: false,
+    run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active, { waitUntil: p.waitUntil, timeoutMs: p.timeoutMs }),
+  },
   createGroup: { inPage: false, run: p => createGroup(p.name, p.color, p.tabIds) },
   addToGroup: { inPage: false, run: p => addToGroup(p.groupId, p.tabIds) },
   getTabActivity: { inPage: false, run: async () => getTabActivity(await getTabs()) },
