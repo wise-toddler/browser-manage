@@ -199,6 +199,19 @@ export async function createGroup(name, color, tabIds) {
   return { groupId, name, tabIds, success: true };
 }
 
+// Put a tab in the group titled `title` in its window, made (with color) when there is none: reused by title, so the
+// tabs browser_tab opens into "agent" share one group. Resolves the group id
+export async function joinGroupByTitle(tabId, windowId, title, color = 'blue') {
+  const [g] = await chrome.tabGroups.query({ title, windowId });
+  if (g) {
+    await editTabs(() => chrome.tabs.group({ groupId: g.id, tabIds: [tabId] }));
+    return g.id;
+  }
+  const groupId = await editTabs(() => chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId } }));
+  await editTabs(() => chrome.tabGroups.update(groupId, { title, color }));
+  return groupId;
+}
+
 export async function addToGroup(groupId, tabIds) {
   await editTabs(() => chrome.tabs.group({ groupId, tabIds }));
   return { groupId, added: tabIds.length };

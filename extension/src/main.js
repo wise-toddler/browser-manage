@@ -13,6 +13,7 @@ import {
 import { debugCapture, readConsole, readNetwork } from './debug.js';
 import { readPage, findInPage, getPageText, waitFor } from './read.js';
 import { setViewport } from './viewport.js';
+import { tabHandle, resolveTab, addHandles } from './handles.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
 let port = null;
@@ -29,7 +30,8 @@ let reconnectDelay = RECONNECT_MIN_MS;
 export const ACTIONS = {
   // native + popup
   ping: { inPage: false, run: () => 'pong' },
-  getTabs: { inPage: false, run: () => getTabs() },
+  // rows carry the name of the tab's handle (browser_tab), or null
+  getTabs: { inPage: false, run: async () => addHandles(await getTabs()) },
   // Attaches to tabs itself, skipping browser pages and never-loaded tabs
   getTabsWithMemory: { inPage: false, run: () => getTabsWithMemory() },
   // getTabMetrics has no caller in the popup or the MCP server any more; kept for older callers (registry.test locks it in)
@@ -74,9 +76,10 @@ export const ACTIONS = {
   readNetwork: { inPage: true, run: p => readNetwork(p.tabId, p) },
   // viewport / device emulation
   setViewport: { inPage: true, run: p => setViewport(p.tabId, p) },
-  // round 3 contract stubs: named tab handles and download (filled in by their own modules)
-  tabHandle: { inPage: false, run: () => ({ error: 'not implemented' }) },
-  resolveTab: { inPage: false, run: () => ({ error: 'not implemented' }) },
+  // named tab handles (handles.js): browser_tab, and a name in another tool's tab_id
+  tabHandle: { inPage: false, run: p => tabHandle(p) },
+  resolveTab: { inPage: false, run: p => resolveTab(p) },
+  // round 3 contract stub: download (filled in by its own module)
   download: { inPage: true, run: () => ({ error: 'not implemented' }) },
 
   // popup / extension pages

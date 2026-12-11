@@ -5,7 +5,7 @@
 // mid-navigation) never fails the action: the report says unknown instead
 import { withDebugger, inPage, getDialog, onDebuggerEvent, SCREENCAST_TINY, ackFrame, HAS_DEBUGGER } from './cdp.js';
 import { pageState, domSize } from './page.js';
-import { sleep, isTimeout, isBrowserPage } from './util.js';
+import { sleep, isTimeout, isBrowserPage, waitForComplete } from './util.js';
 import { isVisibleMode, visibleFrames } from './visible.js';
 
 // One snapshot or settle probe: a page that takes longer is frozen or busy, and the action doesn't wait on it
@@ -222,10 +222,12 @@ export async function settle(tabId, { budgetMs = SETTLE_MAX_MS, paint = false } 
   if (!tab || isBrowserPage(tab.url)) return { settled_ms: 0, painted: false };
   const quiet = async () => {
     const t0 = Date.now();
-    let last = null, since = t0;
+    let last = null, since = t0, failures = 0;
     while (Date.now() - t0 < maxMs) {
-      // A failed probe (still navigating, not scriptable) counts as a change
+      // A failed probe (still navigating) counts as a change; three in a row: the page takes no scripts, stop
       const size = await inPage(tabId, domSize, [], SNAPSHOT_MS, 'ISOLATED').then(s => (Array.isArray(s) ? s.join(',') : null), () => null);
+      failures = size === null ? failures + 1 : 0;
+      if (failures >= 3) break;
       if (size === null || size !== last) {
         last = size;
         since = Date.now();
@@ -237,4 +239,15 @@ export async function settle(tabId, { budgetMs = SETTLE_MAX_MS, paint = false } 
   if (!paint) return { settled_ms: await quiet(), painted: false };
   const r = await paintWhile(tabId, quiet);
   return { settled_ms: r.value, painted: r.frames > 0 };
+}
+
+// Wait for a tab's page to load within timeoutMs, then for its DOM to settle in what is left of it (a hidden tab gets
+// screencast frames while it settles, unless paint=false). Resolves { loaded, settled_ms, painted } (the last two
+// once loaded)
+export async function waitLoaded(tabId, { timeoutMs, paint }) {
+  const end = Date.now() + timeoutMs;
+  const loaded = await waitForComplete(tabId, timeoutMs);
+  if (!loaded) return { loaded };
+  const frames = paint !== false && await needsFrames(tabId).catch(() => false);
+  return { loaded, ...(await settle(tabId, { budgetMs: end - Date.now(), paint: frames })) };
 }

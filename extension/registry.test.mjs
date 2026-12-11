@@ -27,10 +27,10 @@ globalThis.chrome = {
   storage: { local: {
     get: (k, cb) => { const r = typeof k === 'string' && k in storage ? { [k]: storage[k] } : {}; cb?.(r); return Promise.resolve(r); },
     set: async () => {},
-  } },
+  }, session: { get: async () => ({ bootId: 'boot-1' }), set: async () => {} } },
   tabs: {
     onCreated: { addListener: fn => created.add(fn), removeListener: fn => created.delete(fn) },
-    onActivated: listener(), onRemoved: listener(), onUpdated: listener(),
+    onActivated: listener(), onRemoved: listener(), onUpdated: listener(), onReplaced: listener(),
     query: (q, cb) => { cb?.(tabList); return Promise.resolve(tabList); },
     update: async (id, props) => {
       calls.push(['tabs.update', id, props]);

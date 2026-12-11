@@ -289,8 +289,8 @@ const NO_DEBUGGER = `
   const scripted = [];
   globalThis.chrome = {
     runtime: { connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },
-    storage: { local: { get: async () => ({}), set: async () => {} } },
-    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), query: async () => [],
+    storage: { local: { get: async () => ({}), set: async () => {} }, session: { get: async () => ({}), set: async () => {} } },
+    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), onReplaced: listener(), query: async () => [],
       get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}) },
     windows: { get: async id => ({ id, focused: true, state: 'normal' }), getAll: async () => [] },
     tabGroups: { query: async () => [] },
@@ -337,8 +337,8 @@ const RECONCILE = `
   const log = [];
   globalThis.chrome = {
     runtime: { id: 'self', connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },
-    storage: { local: { get: async () => ({}), set: async () => {} } },
-    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), query: async () => [],
+    storage: { local: { get: async () => ({}), set: async () => {} }, session: { get: async () => ({}), set: async () => {} } },
+    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), onReplaced: listener(), query: async () => [],
       get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}) },
     windows: { get: async id => ({ id, focused: true, state: 'normal' }), getAll: async () => [] },
     tabGroups: { query: async () => [] },

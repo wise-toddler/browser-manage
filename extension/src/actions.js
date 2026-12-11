@@ -4,11 +4,11 @@ import {
   isDebuggerUnavailable, unavailableReason, debuggerRefusal,
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
-import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete, stillLoading, clampNumber, tabUrl } from './util.js';
+import { sleep, focusBlocked, isTimeout, TimeoutError, stillLoading, clampNumber, tabUrl } from './util.js';
 import { refSelector, notFound, targetSelector, waitFor, uploadFiles } from './read.js';
 import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
-import { pumpFrames, paintWhile, observeAround, settle, needsFrames } from './observe.js';
+import { pumpFrames, paintWhile, observeAround, waitLoaded } from './observe.js';
 
 const INPUT_ACTIONS = ['click', 'type', 'key', 'scroll'];
 const HIDDEN_KEY_TIMEOUT_MS = 3000;
@@ -74,13 +74,11 @@ async function afterNavigation(tabId, p) {
   const end = Date.now() + timeoutMs;
   // Right after the request the status can still read 'complete' for the page being left
   await sleep(300);
-  const loaded = await waitForComplete(tabId, end - Date.now());
-  const paint = loaded && p.paint !== false && await needsFrames(tabId).catch(() => false);
-  const s = loaded ? await settle(tabId, { budgetMs: end - Date.now(), paint }) : null;
+  const w = await waitLoaded(tabId, { timeoutMs: end - Date.now(), paint: p.paint });
   const url = await tabUrl(tabId);
   if (url === null) return { ok: true, url, tabClosed: true };
-  const out = { ok: true, url, ready: loaded ? 'complete' : 'loading', ...(s ? { settled_ms: s.settled_ms, painted: s.painted } : {}) };
-  return loaded ? out : { ...out, ...stillLoading(timeoutMs) };
+  const out = { ok: true, url, ready: w.loaded ? 'complete' : 'loading', ...(w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : {}) };
+  return w.loaded ? out : { ...out, ...stillLoading(timeoutMs) };
 }
 
 // The DOM fallback's answer ('ok', { ok, hit } or a reason) as the action's result
