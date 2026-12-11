@@ -1,7 +1,7 @@
 // --- Viewport / device emulation for a tab (works on background tabs, no focus change) ---
 // Emulation lives in the debugger session: the override disappears the moment it detaches, so a tab
 // with an override keeps its session pinned until reset (the debugging infobar stays up meanwhile)
-import { withDebugger, pin, unpin } from './cdp.js';
+import { withDebugger, pin, unpin, evalValue } from './cdp.js';
 import { isForeignFrameError, serialByKey } from './util.js';
 
 const overrides = new Map(); // tabId -> { width, height, dpr, mobile }
@@ -15,9 +15,7 @@ chrome.debugger.onDetach.addListener(({ tabId }) => overrides.delete(tabId));
 
 const MEASURE = '({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, touch: navigator.maxTouchPoints > 0 })';
 
-async function measure(cmd) {
-  return (await cmd('Runtime.evaluate', { expression: MEASURE, returnByValue: true })).result.value;
-}
+const measure = cmd => evalValue(cmd, MEASURE);
 
 // p: { width, height, dpr=1, mobile=false } sets; { reset: true } clears; neither reports the current state
 export async function setViewport(tabId, p = {}) {

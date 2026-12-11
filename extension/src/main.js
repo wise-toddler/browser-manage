@@ -80,9 +80,11 @@ const IN_PAGE = new Set(['screenshot', 'action', 'runScript', 'readPage', 'findI
   'debugCapture', 'readConsole', 'readNetwork', 'setViewport']);
 const TAB_LEVEL_ACTIONS = new Set(['navigate', 'back', 'forward', 'activate', 'reload', 'dialog', 'paint']);
 
+// An action that works inside a tab's page (browser_action's tab-level ones, like navigate, don't)
+const inPageCall = (action, p) => IN_PAGE.has(action) && typeof p.tabId === 'number' && !(action === 'action' && TAB_LEVEL_ACTIONS.has(p.action));
+
 async function browserPageError(action, payload) {
-  if (!IN_PAGE.has(action) || typeof payload.tabId !== 'number') return null;
-  if (action === 'action' && TAB_LEVEL_ACTIONS.has(payload.action)) return null;
+  if (!inPageCall(action, payload)) return null;
   const tab = await chrome.tabs.get(payload.tabId).catch(() => null);
   const url = tab && (tab.url || tab.pendingUrl);
   if (!isBrowserPage(url)) return null;
@@ -95,8 +97,7 @@ export async function dispatch(action, payload = {}, ctx = { source: 'native' })
   try {
     const blocked = await browserPageError(action, payload);
     if (blocked) return blocked;
-    const loaded = IN_PAGE.has(action) && typeof payload.tabId === 'number' && !(action === 'action' && TAB_LEVEL_ACTIONS.has(payload.action))
-      ? await ensureLoaded(payload.tabId) : null;
+    const loaded = inPageCall(action, payload) ? await ensureLoaded(payload.tabId) : null;
     const out = await handler(payload, ctx);
     return loaded && out && typeof out === 'object' && !Array.isArray(out) ? { ...out, loaded } : out;
   } catch (err) {

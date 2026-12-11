@@ -219,10 +219,14 @@ function renderStatsLoading() {
   $('stat-stale').textContent = '-';
 }
 
+// Memory hogs as measured, or before memory is measured the URL-pattern guess
+function hogTabs() {
+  if (memoryData?.tabs) return memoryData.tabs.filter(t => t.hog);
+  return allTabs.filter(t => HOG_URL_PATTERNS.some(p => t.url.includes(p)));
+}
+
 function updateTabCounts() {
-  // Before memory is measured, the URL-pattern guess (same as the Hogs view shows)
-  const hogs = memoryData?.tabs ? memoryData.tabs.filter(t => t.hog).length : allTabs.filter(t => HOG_URL_PATTERNS.some(p => t.url.includes(p))).length;
-  const counts = { all: allTabs.length, hogs, stale: staleData.length, disposable: disposableData.length };
+  const counts = { all: allTabs.length, hogs: hogTabs().length, stale: staleData.length, disposable: disposableData.length };
   document.querySelectorAll('.tab-btn').forEach(btn => {
     const count = counts[btn.dataset.view] || 0;
     const countEl = btn.querySelector('.count');
@@ -253,10 +257,7 @@ function renderPending() {
 
 function tabsForView(view) {
   switch (view) {
-    case 'hogs':
-      if (memoryData && memoryData.tabs) return memoryData.tabs.filter(t => t.hog);
-      // Fallback before memory loads: match known heavy URL patterns
-      return allTabs.filter(t => HOG_URL_PATTERNS.some(p => t.url.includes(p)));
+    case 'hogs': return hogTabs();
     case 'stale': return staleData;
     case 'disposable': return disposableData;
     default: return allTabs;
@@ -461,12 +462,16 @@ async function renderScriptAllowlist() {
   el.innerHTML = scriptAllowlist.map(d =>
     `<div class="tab-item"><div class="info"><div class="title">${escapeHtml(d)}</div></div><button class="btn-close-tab" data-domain="${escapeHtml(d)}" title="Remove">&times;</button></div>`
   ).join('') || '<div class="empty">No domains allowed — scripts are blocked everywhere</div>';
-  el.querySelectorAll('[data-domain]').forEach(btn => btn.addEventListener('click', async () => {
-    const cur = await getScriptAllowlist();
-    await chrome.storage.local.set({ scriptAllowlist: cur.filter(x => x !== btn.dataset.domain) });
-    renderScriptAllowlist();
-  }));
 }
+
+// Remove buttons: one delegated handler, like the tab list (the list is re-rendered on every change)
+$('script-allow-list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-domain]');
+  if (!btn) return;
+  const cur = await getScriptAllowlist();
+  await chrome.storage.local.set({ scriptAllowlist: cur.filter(x => x !== btn.dataset.domain) });
+  renderScriptAllowlist();
+});
 
 $('script-allow-add').addEventListener('click', async () => {
   const input = $('script-allow-input');

@@ -1,9 +1,9 @@
 // --- Script execution (console-like), gated by a human-managed domain allowlist ---
 // Default allowlist is ['*'] (all sites). To lock down, remove '*' in the popup and add domains;
 // the list is only editable from the popup, so the MCP side cannot widen it again.
-import { withDebugger, inPage } from './cdp.js';
+import { withDebugger, inPage, evalValue } from './cdp.js';
 import { pageEval } from './page.js';
-import { isForeignFrameError, withTimeout, isTimeout, TimeoutError } from './util.js';
+import { isForeignFrameError, withTimeout, isTimeout, TimeoutError, sleep } from './util.js';
 
 const SCRIPT_TIMEOUT_MS = 8000;
 const SCRIPT_TIMEOUT_MAX_MS = 60000;
@@ -73,8 +73,7 @@ async function evalInPage(tabId, code, timeoutMs, allowed, cap = SCRIPT_RESULT_C
 async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RESULT_CAP) {
   return withDebugger(tabId, async (cmd) => {
     // Re-check after attach: the tab may have navigated since the URL check in runScript
-    const live = await cmd('Runtime.evaluate', { expression: 'location.hostname', returnByValue: true });
-    if (!allowed(live.result?.value || '')) throw new Error('tab navigated to a non-allowlisted domain');
+    if (!allowed((await evalValue(cmd, 'location.hostname')) || '')) throw new Error('tab navigated to a non-allowlisted domain');
 
     // Raced outside cmd(): a probe timeout is an answer, and must not drop the session the way cmd timeouts do
     const probe = async () => {
@@ -133,7 +132,10 @@ export async function runScript(tabId, code, timeoutMs, full = false) {
   timeoutMs = clampScriptTimeout(timeoutMs);
   let tab = await chrome.tabs.get(tabId);
   // A tab opened a moment ago has no committed url yet (only pendingUrl): wait briefly instead of calling it domain ''
-  for (let i = 0; i < 20 && !tab.url && tab.pendingUrl; i++) { await new Promise(r => setTimeout(r, 150)); tab = await chrome.tabs.get(tabId); }
+  for (let i = 0; i < 20 && !tab.url && tab.pendingUrl; i++) {
+    await sleep(150);
+    tab = await chrome.tabs.get(tabId);
+  }
   if (tab.discarded) {
     // Attaching would reload it; a reload is a navigation the caller should choose, not a side effect
     return { error: 'Tab is discarded (the browser unloaded it to save memory), so its page is not running. Reloading it is a navigation: use browser_action action=navigate with its URL, then retry.', discarded: true };

@@ -212,7 +212,8 @@ export async function applyChanges() {
   const results = { closed: 0, groupsCreated: 0 };
 
   if (toClose && toClose.length > 0) {
-    await editTabs(() => chrome.tabs.remove(toClose));
+    // Logged as the extension's close (the changes were proposed to the user), like every other close we make
+    await closeTabs(toClose);
     results.closed = toClose.length;
     // Gone now: if a group below fails, a retry must not try to close them again
     pendingChanges.toClose = [];
@@ -221,11 +222,7 @@ export async function applyChanges() {
   if (groups) {
     for (const [name, config] of Object.entries(groups)) {
       if (config.tabIds && config.tabIds.length > 0) {
-        const groupId = await editTabs(() => chrome.tabs.group({ tabIds: config.tabIds }));
-        await editTabs(() => chrome.tabGroups.update(groupId, {
-          title: name,
-          color: config.color || 'blue'
-        }));
+        await createGroup(name, config.color, config.tabIds);
         results.groupsCreated++;
       }
     }
