@@ -192,6 +192,24 @@ with tempfile.TemporaryDirectory() as d:
         assert "inside ~/Library" in (path_policy_error(os.path.join(real_home, "Library", "LaunchAgents", "x.plist")) or "")
     finally:
         os.environ["HOME"] = saved_home
+    # Linux: XDG config/data/state dirs moved to non-hidden folders are guarded too (autostart, systemd user units),
+    # also through a symlink; one pointed at the home itself is ignored rather than refusing everything
+    cfg = os.path.join(d, "cfg")
+    os.makedirs(os.path.join(cfg, "autostart"))
+    os.symlink(cfg, os.path.join(d, "cfg-link"))
+    saved_xdg = {k: os.environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME")}
+    try:
+        os.environ["XDG_CONFIG_HOME"], os.environ["XDG_DATA_HOME"] = cfg, saved_home
+        for p in (os.path.join(cfg, "autostart", "evil.desktop"), os.path.join(d, "cfg-link", "autostart", "evil.desktop")):
+            assert "inside $XDG_CONFIG_HOME" in (path_policy_error(p) or ""), p
+            assert "inside $XDG_CONFIG_HOME" in run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": p, "overwrite": True}), p
+        assert path_policy_error(os.path.join(d, "fine.txt")) is None
+    finally:
+        for k, v in saved_xdg.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
     # Elsewhere is fine, as before; and files the server makes in its own run dir are exempt even under a hidden dir
     ok = os.path.join(d, "out.txt")
     assert json.loads(run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": ok}))["path"] == ok and read(ok) == b"page data"
