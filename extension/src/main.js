@@ -4,8 +4,7 @@ import { doAction } from './actions.js';
 import { screenshotTab } from './capture.js';
 import { runScript, getScriptInfo } from './script.js';
 import {
-  getTabs, getTabsWithMemory, getTabMemoryViaDebugger, closeTabs, openTabs, createGroup, addToGroup,
-  previewChanges, applyChanges, getPendingChanges, setPendingChanges, ensureLoaded,
+  getTabs, getTabsWithMemory, getTabMemoryViaDebugger, closeTabs, openTabs, createGroup, addToGroup, ensureLoaded,
 } from './tabs.js';
 import {
   getTabTracking, getTabActivity, getStaleTabs, getDecisionLog, getDomainStats, recordCleanupResult, runCheckpoint,
@@ -25,8 +24,7 @@ export const ACTIONS = {
   ping: () => 'pong',
   getTabs: () => getTabs(),
   getTabsWithMemory: () => getTabsWithMemory(),
-  // getTabMetrics, previewChanges and updatePendingChanges have no caller in the popup or the MCP server any more;
-  // kept for older callers (registry.test locks them in)
+  // getTabMetrics has no caller in the popup or the MCP server any more; kept for older callers (registry.test locks it in)
   getTabMetrics: p => getTabMemoryViaDebugger(p.tabId, true),
   closeTabs: p => closeTabs(p.tabIds),
   action: (p, ctx) => doAction(p.tabId, p, ctx),
@@ -36,8 +34,6 @@ export const ACTIONS = {
   openTabs: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active),
   createGroup: p => createGroup(p.name, p.color, p.tabIds),
   addToGroup: p => addToGroup(p.groupId, p.tabIds),
-  previewChanges: p => previewChanges(p),
-  applyChanges: () => applyChanges(),
   getTabActivity: () => getTabActivity(),
   getStaleTabs: p => getStaleTabs(p.thresholdHours || 2),
   getDecisionLog: async () => ({ data: await getDecisionLog() }),
@@ -64,7 +60,6 @@ export const ACTIONS = {
   setViewport: p => setViewport(p.tabId, p),
 
   // popup / extension pages
-  getPendingChanges: () => getPendingChanges(),
   // Popup: name this profile; the host puts it in the registry so --profile=<name> finds it
   setProfileName: async p => {
     const name = String(p.name || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
@@ -72,7 +67,6 @@ export const ACTIONS = {
     if (port) port.postMessage({ action: 'rename', payload: { name: name || null } });
     return { ok: true, name: name || null };
   },
-  updatePendingChanges: p => { setPendingChanges(p.changes); return { ok: true }; },
 };
 
 // Actions that work inside the page; on a browser page they'd only hit the browser's refusal (or hang)

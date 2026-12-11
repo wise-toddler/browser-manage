@@ -56,12 +56,13 @@ globalThis.chrome = {
 
 const { ACTIONS, dispatch } = await import('./src/main.js');
 
-// Every action the old background.js handled (native switch + popup listener)
+// Every action the old background.js handled (native switch + popup listener), minus the pending-changes preview
+// (previewChanges, applyChanges, getPendingChanges, updatePendingChanges): nothing could fill it, so it was removed
 const OLD_NATIVE = ['ping', 'getTabs', 'getTabsWithMemory', 'getTabMetrics', 'closeTabs', 'action', 'reloadExtension',
-  'screenshot', 'runScript', 'getScriptInfo', 'openTabs', 'createGroup', 'addToGroup', 'previewChanges', 'applyChanges',
+  'screenshot', 'runScript', 'getScriptInfo', 'openTabs', 'createGroup', 'addToGroup',
   'getTabActivity', 'getStaleTabs', 'getDecisionLog', 'getDomainStats', 'getTabTracking', 'recordCleanupResult'];
-const OLD_POPUP = ['getPendingChanges', 'updatePendingChanges', 'applyChanges', 'getTabs', 'getTabsWithMemory',
-  'getDecisionLog', 'getDomainStats', 'getTabTracking'];
+const OLD_POPUP = ['getTabs', 'getTabsWithMemory', 'getDecisionLog', 'getDomainStats', 'getTabTracking'];
+for (const a of ['previewChanges', 'applyChanges', 'getPendingChanges', 'updatePendingChanges']) assert(!(a in ACTIONS), `${a} is gone`);
 for (const a of new Set([...OLD_NATIVE, ...OLD_POPUP])) assert(typeof ACTIONS[a] === 'function', `missing action ${a}`);
 assert.deepStrictEqual(await dispatch('ping'), 'pong');
 assert.match((await dispatch('nope')).error, /Unknown action: nope/);

@@ -1,4 +1,4 @@
-// --- Tab listing, open/close/group, memory, and the popup's pending-changes preview ---
+// --- Tab listing, open/close/group, memory ---
 import { withDebugger, HAS_DEBUGGER, noDebuggerResult, isDebuggerUnavailable, unavailableReason } from './cdp.js';
 import { editTabs, isBrowserPage, waitForComplete } from './util.js';
 import { markExtensionClosing, unmarkExtensionClosing } from './tracking.js';
@@ -173,48 +173,4 @@ export async function createGroup(name, color, tabIds) {
 export async function addToGroup(groupId, tabIds) {
   await editTabs(() => chrome.tabs.group({ groupId, tabIds }));
   return { groupId, added: tabIds.length };
-}
-
-// --- Pending changes previewed in the popup before applying ---
-let pendingChanges = null;
-
-export const getPendingChanges = () => pendingChanges;
-
-export function setPendingChanges(changes) {
-  pendingChanges = changes;
-}
-
-export async function previewChanges(changes) {
-  pendingChanges = changes;
-  await chrome.action.openPopup();
-  return { status: 'preview_opened' };
-}
-
-export async function applyChanges() {
-  if (!pendingChanges) {
-    return { error: 'No pending changes' };
-  }
-
-  const { toClose, groups } = pendingChanges;
-  const results = { closed: 0, groupsCreated: 0 };
-
-  if (toClose && toClose.length > 0) {
-    // Logged as the extension's close (the changes were proposed to the user), like every other close we make
-    await closeTabs(toClose);
-    results.closed = toClose.length;
-    // Gone now: if a group below fails, a retry must not try to close them again
-    pendingChanges.toClose = [];
-  }
-
-  if (groups) {
-    for (const [name, config] of Object.entries(groups)) {
-      if (config.tabIds && config.tabIds.length > 0) {
-        await createGroup(name, config.color, config.tabIds);
-        results.groupsCreated++;
-      }
-    }
-  }
-
-  pendingChanges = null;
-  return results;
 }

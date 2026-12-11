@@ -7,7 +7,6 @@ let allTabs = [];
 let memoryData = null;
 let staleData = [];
 let disposableData = [];
-let pendingChanges = null;
 let tabTrackingData = {};
 let currentView = 'all';
 let toastTimer = null;
@@ -28,10 +27,7 @@ const asList = r => (Array.isArray(r) ? r : []);
 
 async function init() {
   try {
-    // Load tabs and pending changes in parallel
-    const [tabs, pending] = await Promise.all([send('getTabs'), send('getPendingChanges')]);
-    allTabs = asList(tabs);
-    pendingChanges = pending?.error ? null : pending;
+    allTabs = asList(await send('getTabs'));
 
     // Set profile badge
     const data = await chrome.storage.local.get(['profileId', 'profileName']);
@@ -41,7 +37,6 @@ async function init() {
 
     renderStats();
     renderStatsLoading();
-    renderPending();
     renderTabs();
     updateTabCounts();
 
@@ -203,18 +198,6 @@ function rerender() {
   renderStaleStat();
   updateTabCounts();
   renderTabs();
-}
-
-function renderPending() {
-  const banner = $('pending-banner');
-  const closeCount = pendingChanges?.toClose?.length || 0;
-  const groupCount = Object.keys(pendingChanges?.groups || {}).length;
-  if (!closeCount && !groupCount) {
-    banner.style.display = 'none';
-    return;
-  }
-  $('pending-text').textContent = `${closeCount} to close, ${groupCount} groups to create`;
-  banner.style.display = 'flex';
 }
 
 function tabsForView(view) {
@@ -391,21 +374,6 @@ $('btn-refresh').addEventListener('click', async () => {
   $('tab-list').innerHTML = '<div class="loading"><div class="spinner"></div>Refreshing...</div>';
   await reloadTabs();
   showToast('Refreshed');
-});
-
-// Apply pending changes
-$('apply-btn').addEventListener('click', async () => {
-  const result = await send('applyChanges');
-  if (result?.error) {
-    showToast('Error: ' + result.error);
-    return;
-  }
-  dropTabs(pendingChanges?.toClose || []);
-  pendingChanges = null;
-  renderPending();
-  allTabs = asList(await send('getTabs'));
-  rerender();
-  showToast('Changes applied');
 });
 
 // --- Script allowlist: the only place it can be edited (deliberately not exposed over MCP) ---
