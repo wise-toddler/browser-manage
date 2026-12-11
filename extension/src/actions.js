@@ -14,6 +14,9 @@ const HIDDEN_KEY_TIMEOUT_MS = 3000;
 // How long type waits for its target to exist, take focus and be editable (a slow app may still be booting)
 const TYPE_READY_MS = 5000;
 const LOAD_WAIT_MS = 10000;
+// Caller numbers that reach CDP input events or hold the call open: absurd ones are refused before anything is sent
+const MAX_COORD = 100000; // CSS px: x/y of a click, scroll deltas
+const MAX_WAIT_MS = 30000; // the settle wait after an action
 
 // In-page snippets, evaluated as strings: built here from shared parts, each still one self-contained expression
 // The focused element, followed into open shadow roots, as `a`
@@ -364,8 +367,19 @@ async function handleDialog(tabId, p) {
   }, { allowDialog: true });
 }
 
+// What's wrong with the numbers an action was given, or null
+function badNumbers(p) {
+  const num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi; // false for NaN too
+  for (const k of ['x', 'y']) if (p[k] != null && !num(p[k], 0, MAX_COORD)) return `${k} must be a number of CSS px in 0..${MAX_COORD}`;
+  for (const k of ['deltaX', 'deltaY']) if (p[k] != null && !num(p[k], -MAX_COORD, MAX_COORD)) return `${k} must be a number of px within ±${MAX_COORD}`;
+  if (p.wait != null && !num(p.wait, 0, MAX_WAIT_MS)) return `wait must be 0..${MAX_WAIT_MS} ms`;
+  return null;
+}
+
 export async function doAction(tabId, p, ctx) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
+  const bad = badNumbers(p);
+  if (bad) return { error: bad };
   if (p.ref != null) {
     const selector = refSelector(p.ref);
     if (!selector) return { error: `bad ref: ${p.ref}` };

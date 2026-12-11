@@ -17,6 +17,12 @@ export async function editTabs(fn, tries = 10) {
 
 export const CDP_TIMEOUT_MS = 8000;
 
+// A caller's number clamped into min..max; dflt when it's missing or not a finite number (NaN, Infinity, a string)
+export function clampNumber(v, min, max, dflt) {
+  const n = typeof v === 'number' ? v : NaN;
+  return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : dflt;
+}
+
 // What withTimeout rejects with. Checked by class, not message text: callers that re-word a timeout throw one too,
 // so the debugger session still gets dropped (cdp.js)
 export class TimeoutError extends Error {}

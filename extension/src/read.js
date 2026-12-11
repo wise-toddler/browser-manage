@@ -3,7 +3,7 @@
 // tabs, on tabs where another extension's frame blocks the debugger, and never flashes the infobar.
 import { withDebugger, inPage, isDebuggerUnavailable, unavailableReason } from './cdp.js';
 import { snapshotPage, pageText, waitProbe, uploadTarget, describeUploadTarget, setInputFiles } from './page.js';
-import { sleep, CDP_TIMEOUT_MS } from './util.js';
+import { sleep, clampNumber, CDP_TIMEOUT_MS } from './util.js';
 
 const WAIT_POLL_MS = 200;
 const WAIT_MAX_MS = 60000;
@@ -51,7 +51,8 @@ export async function waitFor(tabId, p = {}) {
   const { text, urlContains } = p;
   if (!selector && !text && !urlContains) return { error: 'wait_for needs selector, ref, text or url_contains' };
   const gone = !!p.gone;
-  const timeout = Math.min(p.timeoutMs ?? 10000, WAIT_MAX_MS);
+  // A timeout that isn't a number (NaN would never be reached, so the poll ran forever) gets the default
+  const timeout = clampNumber(p.timeoutMs, 0, WAIT_MAX_MS, 10000);
   const want = [selector && `selector ${selector}`, text && `text "${text}"`, urlContains && `url containing "${urlContains}"`].filter(Boolean).join(' and ');
   const t0 = Date.now();
   let last = {};

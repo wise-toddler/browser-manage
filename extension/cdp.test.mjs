@@ -18,6 +18,7 @@ const failing = new Set(); // CDP methods that fail
 const failMessage = new Map(); // method -> the error text it fails with (default "<method> failed")
 const sent = []; // [tabId, method, params]
 const evalHooks = new Map(); // tabId -> params => the page's answer to a Runtime.evaluate (a promise), or undefined for the default
+const answers = new Map(); // method -> params => its answer (a promise), for every tab
 const listener = () => ({ addListener() {} });
 globalThis.chrome = {
   debugger: {
@@ -32,7 +33,7 @@ globalThis.chrome = {
       if (method === 'Hang') return new Promise(() => {});
       if (notOurs.has(tabId)) return Promise.reject(new Error(`Debugger is not attached to the tab with id: ${tabId}.`));
       if (failing.has(method)) return Promise.reject(new Error(failMessage.get(method) || `${method} failed`));
-      const hooked = method === 'Runtime.evaluate' && evalHooks.get(tabId)?.(params);
+      const hooked = (method === 'Runtime.evaluate' && evalHooks.get(tabId)?.(params)) || answers.get(method)?.(params);
       if (hooked) return hooked;
       if (method === 'Runtime.evaluate') return Promise.resolve({ result: { value: params?.expression?.includes('__bmVisible.off') ? 'off' : 'on' } });
       if (method === 'Page.addScriptToEvaluateOnNewDocument') return Promise.resolve({ identifier: 'spoof-1' });
@@ -189,6 +190,45 @@ evalHooks.set(24, ({ expression }) => expression === 'boom()' && Promise.resolve
   exceptionDetails: { text: 'Uncaught', exception: { description: 'ReferenceError: boom is not defined\n    at <anonymous>:1:1' } } }));
 await assert.rejects(withDebugger(24, cmd => evalValue(cmd, 'boom()')), e => e.message === 'page script failed: ReferenceError: boom is not defined');
 assert.strictEqual(await withDebugger(24, cmd => evalValue(cmd, 'fine')), 'on');
+
+// Oversized sizes never reach the browser (a 40000px viewport plus a screenshot crashed Edge): set_viewport, a
+// screenshot clip and input numbers are refused before any CDP call, a crop or viewport too big for one image is
+// refused before the capture, and a very wide page's full-page tile is cut to what one image holds
+const { screenshotTab } = await import('./src/capture.js');
+const untouched = tab => assert.deepStrictEqual([count('attach', tab), methods(tab)], [0, []], `tab ${tab} got CDP calls`);
+for (const v of [{ width: 40000, height: 40000 }, { width: 400.5, height: 400 }, { width: 7680, height: 7680, dpr: 4 }, { width: 400, height: 400, dpr: 9 }, { width: 400, height: '400' }]) {
+  assert.match((await setViewport(60, v)).error, /must be|must stay within/, JSON.stringify(v));
+}
+assert.ok((await setViewport(60, { width: 7680, height: 4320 })).ok, '8K at dpr 1 is fine');
+await setViewport(60, { reset: true });
+untouched(61);
+for (const [p, re] of [[{ clip: { x: 0, y: 0, width: 40000, height: 100 } }, /too large for one image/], [{ clip: { x: 0, y: 0, width: 16000, height: 16000 } }, /too large/],
+  [{ clip: { width: 0, height: 10 } }, /width and height > 0/], [{ clip: { x: NaN, width: 10, height: 10 } }, /x and y must be numbers/],
+  [{ clip: { x: 0, y: 1e9, width: 10, height: 10 } }, /x and y/], [{ format: 'bmp' }, /format must be/]]) {
+  assert.match((await screenshotTab(61, p)).error, re, JSON.stringify(p));
+}
+for (const p of [{ action: 'click', x: 1e9, y: 5 }, { action: 'click', x: -1, y: 5 }, { action: 'scroll', deltaY: Infinity }, { action: 'scroll', deltaY: 1e7 },
+  { action: 'click', x: 5, y: 5, wait: 1e9 }, { action: 'click', x: '5', y: 5 }]) {
+  assert.match((await doAction(61, p, { source: 'native' })).error, /must be/, JSON.stringify(p));
+}
+untouched(61);
+// In the page: a 2x screen, a 40000x100000 CSS px page, an element as big as the page
+evalHooks.set(62, ({ expression }) => (expression.includes('devicePixelRatio, iw') ? Promise.resolve({ result: { value: { vis: 'hidden', dpr: 2, iw: 1200, ih: 800 } } })
+  : expression.includes('cropBox') || expression.includes('function cropBox') ? Promise.resolve({ result: { value: { x: 0, y: 0, width: 40000, height: 100000, sx: 0, sy: 0, inView: false } } })
+    : undefined));
+answers.set('Page.getLayoutMetrics', () => Promise.resolve({ cssContentSize: { width: 40000, height: 100000 }, cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1200, clientHeight: 800 } }));
+answers.set('Page.captureScreenshot', () => Promise.resolve({ data: 'AAAA' }));
+assert.match((await screenshotTab(62, { selector: '#everything' })).error, /capture area 40000x100000 CSS px at dpr 2 is too large/);
+assert.ok(!methods(62).includes('Page.captureScreenshot'), 'refused before the capture');
+const tile = await screenshotTab(62, { fullPage: true });
+const shotClip = sent.filter(([t, m]) => t === 62 && m === 'Page.captureScreenshot').pop()[2].clip;
+assert.deepStrictEqual([shotClip.width, shotClip.height], [8192, 2048], JSON.stringify(shotClip)); // 16384 device px wide, 64M px in all
+assert.deepStrictEqual([tile.tileHeight, tile.truncated, tile.truncatedWidth, /40000 CSS px wide/.test(tile.warning)], [2048, true, true, true], JSON.stringify(tile));
+evalHooks.set(62, ({ expression }) => (expression.includes('devicePixelRatio, iw') ? Promise.resolve({ result: { value: { vis: 'hidden', dpr: 1, iw: 40000, ih: 40000 } } }) : undefined));
+const captures62 = methods(62).filter(m => m === 'Page.captureScreenshot').length;
+assert.match((await screenshotTab(62, {})).error, /capture area 40000x40000 CSS px at dpr 1 is too large/, 'an emulated 40000px viewport is not captured');
+assert.strictEqual(methods(62).filter(m => m === 'Page.captureScreenshot').length, captures62);
+answers.clear();
 
 // Owned pins: an unpin only ends its own owner's pin. Viewport and capture on one tab: resetting the viewport keeps
 // the capture's session; an owner that holds no pin (or whose pin went with an earlier, detached session) unpinning
