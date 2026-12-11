@@ -90,10 +90,10 @@ async function cdpAction(tabId, p, cmd) {
     hidden = vis !== 'visible' || !t.active || !(await chrome.windows.get(t.windowId)).focused;
     // Keys and text don't need a rendered frame: real CDP key events move focus and set :focus-visible on hidden
     // tabs too (Tab/Shift+Tab traversal), and Input.insertText reaches editors (Google Sheets) that ignore
-    // synthetic events. Only mouse actions need hit-testing on a frame, so click/scroll take the DOM path there
+    // synthetic events. Only mouse actions need hit-testing on a frame, so click/scroll take the DOM path there.
     // real=true asks for real CDP mouse input on a hidden tab anyway (some controls ignore synthetic clicks); it's
-    // guarded like hidden keys and gets frames pumped around it
-    // Visible mode streams frames for the tab, so its clicks and scrolls go in as real input (isTrusted) instead
+    // guarded like hidden keys and gets frames pumped around it.
+    // Visible mode streams frames for the tab, so its clicks and scrolls go in as real input (isTrusted) instead.
     if (hidden && !isVisibleMode(tabId) && (p.action === 'scroll' || (p.action === 'click' && !p.real))) {
       const mode = 'dom-fallback (tab hidden)';
       const r = (await cmd('Runtime.evaluate', { expression: `(${domAction})(${JSON.stringify(p)})`, returnByValue: true, userGesture: true })).result.value;

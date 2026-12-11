@@ -12,6 +12,9 @@ const DURATION_MAX_MS = 60000;
 // tabId -> capture. A stopped capture keeps its buffers (active=false) so it can still be read after the
 // session is released and the infobar is gone; it's replaced by the next start, dropped when the tab closes
 const captures = new Map();
+const STARTED_NOTE = 'Capture started just now: only what was logged before this (console) is here. Reproduce, then read again.';
+const STARTED_NOTE_NETWORK = 'Capture started just now: only what was logged before this (nothing for network) is here. Reproduce, then read again.';
+const STOPPED_NOTE = 'Capture is stopped: showing what it recorded. browser_debug action=start begins a new one.';
 // Start and stop run one at a time per tab: two starts racing past the "already on" check would both pin, and
 // the single stop leaves one pin behind (infobar forever, no idle detach)
 const serial = serialByKey();
@@ -216,15 +219,11 @@ async function ensure(tabId) {
   return { cap: captures.get(tabId), started: true };
 }
 
-const STOPPED_NOTE = 'Capture is stopped: showing what it recorded. browser_debug action=start begins a new one.';
-
 function matcher(pattern) {
   if (!pattern) return () => true;
   try { const re = new RegExp(pattern, 'i'); return s => re.test(s || ''); }
   catch { const p = pattern.toLowerCase(); return s => (s || '').toLowerCase().includes(p); }
 }
-
-const STARTED_NOTE = 'Capture started just now: only what was logged before this (console) is here. Reproduce, then read again.';
 
 export async function readConsole(tabId, { pattern, onlyErrors = false, limit = 100, clear = false, pageOnly = true } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
@@ -259,8 +258,8 @@ export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit
     try {
       const r = await withDebugger(tabId, cmd => cmd('Network.getResponseBody', { requestId }));
       const { body, base64 } = decodeBody(r.body, r.base64Encoded, e?.mime);
-      const cap = full ? BODY_FULL_CAP : BODY_CAP;
-      return { requestId, url: e?.url, status: e?.status, mime: e?.mime, base64: !!base64, length: body.length, truncated: body.length > cap, body: body.slice(0, cap) };
+      const bodyCap = full ? BODY_FULL_CAP : BODY_CAP;
+      return { requestId, url: e?.url, status: e?.status, mime: e?.mime, base64: !!base64, length: body.length, truncated: body.length > bodyCap, body: body.slice(0, bodyCap) };
     } catch (err) {
       return { error: `no body for ${requestId}: ${err.message}` };
     }
@@ -268,7 +267,7 @@ export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit
   const all = [...cap.network.values()];
   const hits = all.filter(e => (!urlPattern || (e.url || '').includes(urlPattern)) && (!onlyFailed || e.error || e.status >= 400));
   const out = { total: all.length, matched: hits.length, dropped: cap.dropped.network, requests: hits.slice(-limit).map(({ _t0, ...e }) => e) };
-  if (started) out.note = STARTED_NOTE.replace('(console)', '(nothing for network)');
+  if (started) out.note = STARTED_NOTE_NETWORK;
   else if (!cap.active) out.note = STOPPED_NOTE + ' Response bodies are only available while capture is on.';
   if (clear) cap.network.clear();
   return out;

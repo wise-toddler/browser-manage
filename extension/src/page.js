@@ -1,8 +1,6 @@
 // Functions that run INSIDE the page, serialized via `(${fn})(args)` into CDP Runtime.evaluate or passed
 // to chrome.scripting.executeScript. They must be self-contained: no closures, no imports, no helpers.
 
-// DOM-level input, used when real CDP input can't run: hidden tabs (Input.dispatch* waits for a frame
-// background tabs never produce) and tabs where the debugger is refused
 // type's target: focus it and report whether it really holds focus and takes text (self-contained: runs in the page)
 export function focusForTyping(sel) {
   // Every match (open shadow roots included). With several, the one a user would hit: visible, on top at its
@@ -32,6 +30,9 @@ export function focusForTyping(sel) {
   return { found: true, focused: a === el || el.contains(a), editable, active: a ? a.tagName.toLowerCase() + (a.id ? '#' + a.id : '') : null };
 }
 
+// DOM-level input (synthetic events), used where real CDP input can't run: click/scroll on hidden tabs (mouse input
+// needs hit-testing on a frame, which background tabs never produce; keys and text go in as real CDP input there),
+// every input action on tabs where the debugger is refused, and key's focus-by-selector step
 export function domAction(p) {
   // Every match (open shadow roots included). With several, the one a user would hit: visible, on top at its
   // centre (a modal over the page), inside an open dialog; the hidden inline copy of a widget loses
@@ -99,7 +100,6 @@ export function domAction(p) {
   return 'unsupported';
 }
 
-// Center of the element matching sel (open shadow roots included) after scrolling it into view, or null if absent
 // click text=...: the element a user means by that visible text, i.e. the nearest clickable ancestor of the best
 // match (Angular/React put the handler on a div around a <p>), marked with a one-off attribute so the normal
 // selector path clicks it. textContent, not innerText: a background tab that never painted can report empty innerText
@@ -163,6 +163,7 @@ export function markByText(text) {
   return { selector: `[${MARK}="1"]`, matches: targets.length };
 }
 
+// Center of the element matching sel (open shadow roots included) after scrolling it into view, or null if absent
 export function selectorCenter(sel) {
   // Every match (open shadow roots included). With several, the one a user would hit: visible, on top at its
   // centre (a modal over the page), inside an open dialog; the hidden inline copy of a widget loses
@@ -416,12 +417,13 @@ export function snapshotPage(opts) {
 
 // get_page_text: readable text of the main content (article/main when substantial, else body)
 export function pageText(maxChars) {
-  const clean = t => (t || '').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // Keeps line breaks (unlike the whitespace-collapsing `clean` of the other in-page functions)
+  const tidy = t => (t || '').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   const candidates = [document.querySelector('article'), document.querySelector('main'), document.querySelector('[role=main]')].filter(Boolean);
-  const body = clean(document.body ? document.body.innerText : '');
+  const body = tidy(document.body ? document.body.innerText : '');
   let root = 'body', text = body;
   for (const c of candidates) {
-    const t = clean(c.innerText);
+    const t = tidy(c.innerText);
     if (t.length > 200 || t.length > body.length * 0.25) { root = c.tagName.toLowerCase(); text = t; break; }
   }
   return { url: location.href, title: document.title, source: root, chars: text.length, truncated: text.length > maxChars, text: text.slice(0, maxChars) };

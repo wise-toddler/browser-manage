@@ -46,7 +46,7 @@ async function init() {
     renderTabs();
     updateTabCounts();
 
-    // Load memory and stale data in background
+    // Tracking-derived views (stale, disposable) in the background; memory is measured only on demand
     loadExtendedData();
   } catch (e) {
     renderListMessage(`Error: ${e.message}`);
@@ -64,10 +64,9 @@ async function reloadTabs() {
   if (currentView === 'hogs') await loadMemory();
 }
 
+// Stale and disposable views, read straight from the tracking data and decision log in storage
 async function loadExtendedData() {
-  // These use the background script's internal functions via message passing
   try {
-    // Get tab tracking data and decision log from storage
     const store = await chrome.storage.local.get(['tabTracking', 'decisionLog']);
     tabTrackingData = store.tabTracking || {};
     const decisionLog = store.decisionLog || [];

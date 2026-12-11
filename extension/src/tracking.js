@@ -78,7 +78,7 @@ function enqueue(op) {
 }
 
 // Apply everything queued; serialized so two flushes never interleave their read-modify-writes
-export function flushDecisions() {
+function flushDecisions() {
   clearTimeout(state.flushTimer);
   state.flushTimer = null;
   state.flushChain = state.flushChain.then(async () => {
@@ -126,10 +126,8 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
     }
     entry.focusStartedAt = now;
   } else {
-    state.tabTracking[activeInfo.tabId] = newTrackingEntry({ id: activeInfo.tabId, url: '' });
-    state.tabTracking[activeInfo.tabId].focusStartedAt = now;
-    state.tabTracking[activeInfo.tabId].activationCount = 1;
-    state.tabTracking[activeInfo.tabId].activationTimestamps = [now];
+    const fresh = newTrackingEntry({ id: activeInfo.tabId, url: '' });
+    state.tabTracking[activeInfo.tabId] = { ...fresh, focusStartedAt: now, activationCount: 1, activationTimestamps: [now] };
   }
   state.activeTabId = activeInfo.tabId;
   persistTracking();
@@ -174,18 +172,9 @@ async function initTracking() {
     if (!state.tabTracking[tab.id]) {
       state.tabTracking[tab.id] = newTrackingEntry(tab);
     } else {
-      // Migrate old entries
+      // Migrate old entries: fields added since they were stored get a new entry's defaults
       const e = state.tabTracking[tab.id];
-      if (e.totalFocusMs === undefined) e.totalFocusMs = 0;
-      if (e.focusStartedAt === undefined) e.focusStartedAt = null;
-      if (e.activationCount === undefined) e.activationCount = 0;
-      if (e.activationTimestamps === undefined) e.activationTimestamps = [];
-      if (e.sessionCount === undefined) e.sessionCount = 1;
-      if (e.domain === undefined) e.domain = getDomainFromUrl(tab.url || '');
-      if (e.openerTabId === undefined) e.openerTabId = null;
-      if (e.openerDomain === undefined) e.openerDomain = '';
-      if (e.redirectCount === undefined) e.redirectCount = 0;
-      if (e.redirectedFrom === undefined) e.redirectedFrom = '';
+      for (const [k, v] of Object.entries(newTrackingEntry(tab))) if (e[k] === undefined) e[k] = v;
     }
   }
   persistTracking();

@@ -9,7 +9,7 @@ import { isVisibleMode } from './visible.js';
 const OFFSCREEN_SHOT_TIMEOUT_MS = 20000;
 // Past ~8k CSS px (16k device px at 2x) the GPU texture limit makes capture fail, and the image is 10MB+ anyway;
 // taller pages are captured in tiles via tileY
-export const FULL_PAGE_MAX_HEIGHT = 8000;
+const FULL_PAGE_MAX_HEIGHT = 8000;
 
 // Self-contained (serialized into the page): the crop box in viewport CSS px plus the scroll offsets to turn it
 // into page coordinates. With scroll=true an element hidden by a scrolling ancestor (app-shell containers) is

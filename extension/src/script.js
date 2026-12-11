@@ -25,7 +25,8 @@ const THROTTLE_HINT = ' Pass timeout_ms (up to 60000) for slow work such as fetc
 const asFunctionBody = code => `(async () => {\n${code}\n})()`;
 const isIllegalReturn = msg => /Illegal return statement/.test(msg || '');
 
-export function clampScriptTimeout(ms) {
+// Same clamp as tools/script.py: keep the two in step
+function clampScriptTimeout(ms) {
   const n = Number(ms);
   return Number.isFinite(n) && n > 0 ? Math.min(Math.max(n, 1000), SCRIPT_TIMEOUT_MAX_MS) : SCRIPT_TIMEOUT_MS;
 }
