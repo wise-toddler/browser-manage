@@ -1,6 +1,7 @@
 [project]
 name = "browser-tabs-mcp"
-version = "2.0.4"
+# The version lives only in extension/manifest.json (Chrome needs it there); hatch reads it from there
+dynamic = ["version"]
 description = "MCP server for browser tab management"
 requires-python = ">=3.10"
 dependencies = [
@@ -18,3 +19,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["."]
+
+[tool.hatch.version]
+path = "../extension/manifest.json"
+pattern = '"version":\s*"(?P<version>[^"]+)"'
+
+[tool.uv]
+# Rebuild the installed package when the manifest version changes
+cache-keys = [{ file = "pyproject.toml" }, { file = "../extension/manifest.json" }]

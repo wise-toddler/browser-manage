@@ -11,7 +11,7 @@ HOST_PATH="$SCRIPT_DIR/host.py"
 chmod +x "$HOST_PATH"
 
 # Get extension ID (you need to update this after loading the extension)
-read -p "Enter the extension ID (from chrome://extensions or edge://extensions): " EXT_ID
+read -r -p "Enter the extension ID (from chrome://extensions or edge://extensions): " EXT_ID
 
 if [ -z "$EXT_ID" ]; then
     echo "Extension ID is required"

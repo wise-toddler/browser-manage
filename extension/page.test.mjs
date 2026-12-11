@@ -54,7 +54,8 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
 
 const port = await new Promise(res => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
-  '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+  // --hide-scrollbars: Linux draws classic scrollbars that take 15px from the viewport (macOS overlays them)
+  '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
 let ws;
 let cleaned = false;
 const cleanup = () => {
@@ -68,17 +69,23 @@ process.on('exit', cleanup);
 
 try {
   let target;
-  for (let i = 0; i < 50 && !target; i++) {
+  // Chrome can take several seconds to open its DevTools port (CI runners, a busy machine)
+  for (let i = 0; i < 300 && !target; i++) {
     try { target = await (await fetch(`http://127.0.0.1:${port}/json/new?file://${page}`, { method: 'PUT' })).json(); }
     catch { await new Promise(r => setTimeout(r, 100)); }
   }
+  if (!target?.webSocketDebuggerUrl) throw new Error(`Chrome never opened its DevTools port ${port} (CHROME=${CHROME})`);
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0; const waiting = new Map();
   ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && waiting.has(m.id)) { const { res, rej } = waiting.get(m.id); waiting.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); } };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
-  for (let i = 0; i < 50 && (await evaluate('document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 100));
+  // A page handler can run a beat after the input command returns on a slow CI runner: poll briefly for the count
+  const settles = async (expr, want) => { let v; for (let i = 0; i < 20 && (v = await evaluate(expr)) !== want; i++) await new Promise(r => setTimeout(r, 100)); return v; };
+  // Up to 30s for the test page itself to finish parsing: the target starts on about:blank (already 'complete'),
+  // and a slow CI runner read the page half-built at 5s
+  for (let i = 0; i < 300 && (await evaluate("location.protocol + document.readyState").catch(() => '')) !== 'file:complete'; i++) await new Promise(r => setTimeout(r, 100));
 
   const TAB = 1;
   let blockDebugger = false;
@@ -150,25 +157,25 @@ try {
   // actions by ref: CDP path (visible headless tab), shadow DOM included; click reports `at`
   r = await doAction(TAB, { action: 'click', ref: `ref_${loginRef}`, wait: 0 }, native);
   assert(r.ok && r.at && typeof r.at.x === 'number', JSON.stringify(r));
-  assert.strictEqual(await evaluate('window.clicks'), 1);
+  assert.strictEqual(await settles('window.clicks', 1), 1);
   const shadowRef = refFor(t, 'button "Shadow Save"');
   r = await doAction(TAB, { action: 'click', ref: Number(shadowRef), wait: 0 }, native);
-  assert(r.ok, JSON.stringify(r)); assert.strictEqual(await evaluate('window.shadowClicks'), 1);
+  assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.shadowClicks', 1), 1);
   r = await doAction(TAB, { action: 'type', ref: refFor(t, 'textbox "Email"'), text: 'a@b.co', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await evaluate("document.getElementById('email').value"), 'a@b.co');
   assert.match((await doAction(TAB, { action: 'click', ref: 424242, wait: 0 }, native)).error, /ref 424242 not found/);
   // click by visible text: text split across nodes, handler on a pointer-cursor div two levels up
   r = await doAction(TAB, { action: 'click', text: 'view statement', wait: 0 }, native);
-  assert(r.ok, JSON.stringify(r)); assert.strictEqual(await evaluate('window.stmtClicks'), 1);
+  assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.stmtClicks', 1), 1);
   assert.match((await doAction(TAB, { action: 'click', text: 'no such words here', wait: 0 }, native)).error, /no element with text/);
   // no target at all, or one that resolves to <body>: refused instead of an ok for nothing
   assert.match((await doAction(TAB, { action: 'click', wait: 0 }, native)).error, /click needs a target/);
   assert.match(await evaluate(`document.activeElement.blur(), (${domAction})(${JSON.stringify({ action: 'click', x: 1, y: 2000 })})`), /no element|nothing clickable/);
   // DOM fallback (hidden tabs / blocked debugger) resolves refs inside shadow roots too
   assert.deepStrictEqual(await evaluate(`(${domAction})(${JSON.stringify({ action: 'click', selector: `[data-bm-ref="${shadowRef}"]` })})`), { ok: true, hit: 'button#s' });
-  assert.strictEqual(await evaluate('window.shadowClicks'), 2);
+  assert.strictEqual(await settles('window.shadowClicks', 2), 2);
   r = await (async () => { block(true); try { return await doAction(TAB, { action: 'click', ref: loginRef, wait: 0 }, native); } finally { block(false); } })();
-  assert(r.ok && /debugger blocked/.test(r.mode), JSON.stringify(r)); assert.strictEqual(await evaluate('window.clicks'), 2);
+  assert(r.ok && /debugger blocked/.test(r.mode), JSON.stringify(r)); assert.strictEqual(await settles('window.clicks', 2), 2);
 
   // upload: debugger path with real paths, then the in-page fallback with base64 when the debugger is blocked
   const fileRef = refFor(t, 'fileinput');

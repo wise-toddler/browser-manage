@@ -24,12 +24,19 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_get_tabs_ext` | Get tabs with Chrome IDs, filter by `group` / `url_contains` (supports `--profile`) | Extension |
 | `browser_close_duplicates` | Close all duplicate tabs + new tab pages | Extension |
 | `browser_create_group` | Create named/colored tab groups | Extension |
+| `browser_close_by_ids` | Close specific tabs by ID | Extension |
+| `browser_smart_cleanup` | Categorize tabs: merged/closed PRs, exact-URL duplicates, sign-in/search/new-tab pages; returns ids safe to close | Extension |
 | `browser_close_group` | Close every tab in a named group | Extension |
 | **Memory** | | |
 | `browser_get_memory` | Per-tab JS heap via Debugger API + hog detection | Extension |
 | **Time Tracking** | | |
 | `browser_get_tab_activity` | Open duration, last visited, idle time per tab | Extension |
 | `browser_get_stale_tabs` | Find tabs idle longer than threshold | Extension |
+| **Learning** (what you close vs keep) | | |
+| `browser_record_cleanup` | Record which suggested tabs were closed or kept, to train the predictions | Extension |
+| `browser_get_predictions` | Dispose probability for every open tab | Extension |
+| `browser_get_decision_log` | Last 500 close/keep decisions with their features | Extension |
+| `browser_get_domain_stats` | Per-domain close rate, lifespan, activations | Extension |
 | **Multi-Profile** | | |
 | `browser_list_profiles` | List all connected browser profiles | Registry |
 | `browser_search_all_tabs` | Search tabs across all profiles | Extension |
@@ -41,6 +48,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_wait_for` | Wait for selector/ref/text/URL (or gone) | Extension |
 | `browser_upload` | Set files on `<input type=file>` | Extension |
 | `browser_sheets_write` | Write Google Sheets cells in a background tab, verified by read-back (ok only if every cell landed) | Server |
+| `browser_script_info` | Script allowlist and the last 20 runs | Extension |
 | `browser_run_script` | JS in page context, logged: last expression, top-level `await`/`return`, promise results awaited, `timeout_ms` (8s default, 60s max), wakes sleeping tabs | Extension |
 | `browser_screenshot` | Viewport, element crop (`selector`/`ref`), `clip` box, or full page in 8000px tiles; hidden tabs too | Extension |
 | `browser_set_viewport` | Emulate width/height/dpr/mobile (stays until `reset=true`) | Extension |

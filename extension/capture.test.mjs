@@ -48,7 +48,9 @@ writeFileSync(page, `<!doctype html><html><head><title>Capture</title><style>
 
 const port = await new Promise(res => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
 const chromeProc = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
-  '--no-first-run', '--no-default-browser-check', '--window-size=800,600', 'about:blank'], { stdio: 'ignore' });
+  // A hidden tab's renderer gets the lowest CPU priority (macOS): on a busy machine its CDP calls took seconds and the
+  // test failed at random hidden-tab steps. The tab stays hidden, so hidden-tab behaviour is still what's tested
+  '--no-first-run', '--no-default-browser-check', '--disable-renderer-backgrounding', '--hide-scrollbars', '--window-size=800,600', 'about:blank'], { stdio: 'ignore' });
 let ws, cleaned = false;
 const cleanup = () => {
   if (cleaned) return; cleaned = true;
@@ -57,14 +59,18 @@ const cleanup = () => {
   try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
 };
 process.on('exit', cleanup);
+// Killed by a timeout: still take Chrome and its temp profile down
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
 
 const png = b64 => { const b = Buffer.from(b64, 'base64'); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; };
 
 try {
   let ver;
-  for (let i = 0; i < 50 && !ver; i++) {
+  // Chrome can take several seconds to open its DevTools port (CI runners, a busy machine)
+  for (let i = 0; i < 300 && !ver; i++) {
     try { ver = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); } catch { await new Promise(r => setTimeout(r, 100)); }
   }
+  if (!ver?.webSocketDebuggerUrl) throw new Error(`Chrome never opened its DevTools port ${port} (CHROME=${CHROME})`);
   ws = new WebSocket(ver.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0; const waiting = new Map();
@@ -88,7 +94,8 @@ try {
     await send('Runtime.enable', {}, sessions[tab]);
   }
   const evaluate = (tab, expr) => send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessions[tab]).then(r => r.result.value);
-  for (const tab of [1, 2]) for (let i = 0; i < 50 && (await evaluate(tab, 'document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 100));
+  // Up to 30s for each page to finish parsing (slow CI runners)
+  for (const tab of [1, 2]) for (let i = 0; i < 300 && (await evaluate(tab, "location.protocol + document.readyState").catch(() => '')) !== 'file:complete'; i++) await new Promise(r => setTimeout(r, 100));
   assert.strictEqual(await evaluate(1, 'document.visibilityState'), 'visible');
   assert.strictEqual(await evaluate(2, 'document.visibilityState'), 'hidden', 'background target must be hidden for this test to mean anything');
 
