@@ -6,7 +6,10 @@ import json
 import os
 import re
 import sys
+import tempfile
 
+# Must be set before ipc/tools import: default screenshot and recording files land here, never in the live dir
+os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-tools-")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import analysis  # noqa: E402
