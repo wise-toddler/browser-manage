@@ -96,12 +96,12 @@ def profile_key(p: dict) -> str:
     return f"{p.get('browser')}-{p.get('profile')}"
 
 
-def match_profiles(profile: str) -> list[dict]:
-    """Active entries `profile` names: popup name (e.g. 'work'), else the exact key, else every key containing it."""
+def match_profiles(profile: str, active: list[dict] | None = None) -> list[dict]:
+    """Active entries (or those of `active`) `profile` names: popup name (e.g. 'work'), else the exact key, else every key containing it."""
     needle = profile.strip().lower()
     if not needle:
         return []
-    active = get_active_profiles()
+    active = get_active_profiles() if active is None else active
     named = [p for p in active if p.get('name') == needle]
     if named:
         return named

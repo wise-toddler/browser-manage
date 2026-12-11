@@ -5,14 +5,17 @@ import traceback
 
 import jsonschema
 
-from tools import REGISTRY, Failed, tool, schema, text, fail, dispatch
+from tools import REGISTRY, Failed, tool, schema, text, fail, dispatch, prepare, unknown_tool_error
 
 MAX_STEPS = 50
 
 
 async def run_step(name: str, args: dict) -> list:
-    """One step, schema-checked like a direct call; a bad arg or an exception becomes an 'Error: ...' result, not a lost batch."""
+    """One step, checked and coerced like a direct call; a bad arg or an exception becomes an 'Error: ...' result, not a lost batch."""
     try:
+        args, err = prepare(name, args)
+        if err:
+            return fail(err)
         jsonschema.validate(instance=args, schema=REGISTRY[name].tool.input_schema)
         return await dispatch(name, args)
     except jsonschema.ValidationError as e:
@@ -46,7 +49,7 @@ async def browser_batch(args: dict) -> list:
         if name == "browser_batch":
             result = fail("Error: browser_batch cannot be nested")
         elif name not in REGISTRY:
-            result = fail(f"Error: unknown tool {name!r}")
+            result = fail(unknown_tool_error(str(name)))
         else:
             if profile and "profile" not in step_args and "profile" in REGISTRY[name].tool.input_schema.get("properties", {}):
                 step_args["profile"] = profile

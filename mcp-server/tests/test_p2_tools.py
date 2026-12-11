@@ -116,11 +116,11 @@ def test_batch():
     # Steps get the schema check a direct call gets, and a step that raises fails alone instead of losing the batch
     with contextlib.redirect_stderr(io.StringIO()) as err:
         out = run("browser_batch", {"stop_on_error": False, "actions": [
-            {"tool": "browser_screenshot", "args": {"tab_id": "1"}}, {"tool": "browser_read_console", "args": {"tab_id": 99}},
+            {"tool": "browser_screenshot", "args": {"tab_id": 1, "full_page": "maybe"}}, {"tool": "browser_read_console", "args": {"tab_id": 99}},
             {"tool": "browser_screenshot", "args": {"tab_id": 1}}]})
     assert "RuntimeError: extension exploded" in err.getvalue()  # the traceback is logged to stderr
     t = texts(out)
-    assert "[0] browser_screenshot FAILED" in t and "Error: input validation error: '1' is not of type 'integer'" in t, t
+    assert "[0] browser_screenshot FAILED" in t and "Error: input validation error: 'maybe' is not of type 'boolean'" in t, t
     assert "[1] browser_read_console FAILED" in t and "Error: RuntimeError: extension exploded" in t, t
     assert "[2] browser_screenshot" in t and len(images(out)) == 1, t
 
