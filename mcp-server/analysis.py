@@ -15,6 +15,9 @@ ONE_TIME_PATTERNS = [
     'mail.google.com',         # email opened in browser
 ]
 
+# New-tab pages, matched as URL prefixes; tools/tabs.py uses this list and the popup keeps the same one (extension/src/shared.js)
+NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']
+
 
 PR_STATE_TTL_S = 600
 _pr_state_cache = {}  # 'owner/repo/pull/N' -> (state, fetched_at); merged/closed are final, open is rechecked after the TTL
@@ -210,7 +213,7 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
         # Ungrouped PR tabs are the ones the loop below checks; fetch them all up front
         prefetch_pr_statuses(t.get('url', '') for t in tabs if t.get('groupId', -1) == -1 and '/pull/' in t.get('url', ''))
 
-    seen_urls = {}
+    seen_urls = set()
     for t in tabs:
         url = t.get('url', '')
         title = t.get('title', '')
@@ -242,7 +245,7 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
             continue
 
         # New tabs
-        if any(p in url for p in ['edge://newtab', 'chrome://newtab', 'about:blank']):
+        if url.startswith(tuple(NEW_TAB_URLS)):
             categories['new_tabs'].append(t)
             continue
 
@@ -256,12 +259,12 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
             categories['one_time'].append(t)
             continue
 
-        # Duplicate detection
-        clean_url = url.split('?')[0].split('#')[0]
-        if clean_url in seen_urls:
+        # Duplicates: the exact full URL, as browser_close_duplicates and the popup count them
+        # (GCP console tabs for ?project=a and ?project=b are different pages)
+        if url in seen_urls:
             categories['duplicates'].append(t)
             continue
-        seen_urls[clean_url] = t
+        seen_urls.add(url)
 
         categories['keep'].append(t)
 

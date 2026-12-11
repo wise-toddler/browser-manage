@@ -2,6 +2,7 @@
 
 import json
 
+from analysis import NEW_TAB_URLS
 from ipc import send_extension_command
 from tools import tool, schema, dispatch, text, as_json, ext_result, ext_error, TAB_IDS
 
@@ -83,9 +84,8 @@ async def close_duplicates(args):
     for tab in tabs:
         url_to_tabs.setdefault(tab.get('url', ''), []).append(tab)
     to_close = []
-    new_tab_urls = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']
     for url, tab_list in url_to_tabs.items():
-        if any(url.startswith(nt) for nt in new_tab_urls):
+        if url.startswith(tuple(NEW_TAB_URLS)):
             to_close.extend([t['id'] for t in tab_list])
         elif len(tab_list) > 1:
             to_close.extend([t['id'] for t in tab_list[1:]])
