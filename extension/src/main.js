@@ -1,7 +1,7 @@
 // Service worker entry: native port, one action registry shared by the native host and the popup, alarms
 import { focusBlocked, isBrowserPage } from './util.js';
 import { isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
-import { doAction, isTabLevel } from './actions.js';
+import { doAction, isTabLevel, uploadReported } from './actions.js';
 import { screenshotTab } from './capture.js';
 import { runScript, getScriptInfo } from './script.js';
 import {
@@ -11,7 +11,7 @@ import {
   getTabTracking, getTabActivity, getStaleTabs, getDecisionLog, getDomainStats, recordCleanupResult, runCheckpoint,
 } from './tracking.js';
 import { debugCapture, readConsole, readNetwork } from './debug.js';
-import { readPage, findInPage, getPageText, waitFor, uploadFiles } from './read.js';
+import { readPage, findInPage, getPageText, waitFor } from './read.js';
 import { setViewport } from './viewport.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
@@ -63,7 +63,8 @@ export const ACTIONS = {
   findInPage: { inPage: true, run: p => findInPage(p.tabId, p.query) },
   getPageText: { inPage: true, run: p => getPageText(p.tabId, p) },
   waitFor: { inPage: true, run: p => waitFor(p.tabId, p) },
-  uploadFiles: { inPage: true, run: p => uploadFiles(p.tabId, p) },
+  // with browser_action's change report and expect_* (actions.js)
+  uploadFiles: { inPage: true, run: p => uploadReported(p.tabId, p) },
   // console/network capture
   debugCapture: { inPage: true, run: p => debugCapture(p.tabId, p) },
   readConsole: { inPage: true, run: p => readConsole(p.tabId, p) },

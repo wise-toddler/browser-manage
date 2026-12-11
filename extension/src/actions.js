@@ -5,7 +5,7 @@ import {
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
 import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete, stillLoading, clampNumber, tabUrl } from './util.js';
-import { refSelector, notFound } from './read.js';
+import { refSelector, notFound, targetSelector, waitFor, uploadFiles } from './read.js';
 import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
 import { pumpFrames, paintWhile, observeAround, settle, needsFrames } from './observe.js';
@@ -48,6 +48,9 @@ const NO_INPUT_WARNING = 'no input event reached the page while typing: the text
 // DOM-fallback results say so: untrusted events fill plain forms but editors ignore them, so ok alone isn't proof
 const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs and canvas apps '
   + 'ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden tabs too)';
+// A DOM-fallback click that changed nothing: never retried by itself, since a retry could toggle something twice
+const NOTHING_CHANGED_WARNING = 'no visible change detected: if the click should have changed the page, retry with real=true or action=visible first; '
+  + 'if it toggles state, check before retrying';
 
 async function settled(tabId, p, extra = {}) {
   await sleep(p.wait ?? 400);
@@ -95,8 +98,28 @@ async function isHidden(tabId, cmd) {
   return vis !== 'visible' || !t.active || !(await chrome.windows.get(t.windowId)).focused;
 }
 
-// With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
+// A JS dialog (alert/confirm/prompt) the input raises blocks the page, and with it the input command, until someone
+// answers it: the action ends as soon as one opens (the change report has it as js_dialog) instead of timing out
+// after 8s. stop.dialog makes the rest of the input (typing after an Enter) stop, rather than go on once it's answered
 async function cdpAction(tabId, p, cmd) {
+  const stop = { dialog: null };
+  let off;
+  const opened = new Promise(res => {
+    off = onDebuggerEvent(({ tabId: t }, method, params) => {
+      if (t === tabId && method === 'Page.javascriptDialogOpening') res(stop.dialog = { type: params.type, message: params.message || '' });
+    });
+  });
+  try {
+    const first = await Promise.race([cdpActionRun(tabId, p, cmd, stop).then(r => ({ r })), opened.then(d => ({ d }))]);
+    if (first.r) return first.r;
+    return { ok: true, warning: `the ${p.action} opened a ${first.d.type} dialog ("${first.d.message.slice(0, 120)}"), which blocks the page; answer it with action=dialog accept=true|false` };
+  } finally {
+    off();
+  }
+}
+
+// With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
+async function cdpActionRun(tabId, p, cmd, stop) {
   const hidden = INPUT_ACTIONS.includes(p.action) && await isHidden(tabId, cmd);
   // Keys and text don't need a rendered frame: real CDP key events move focus and set :focus-visible on hidden
   // tabs too (Tab/Shift+Tab traversal), and Input.insertText reaches editors (Google Sheets) that ignore
@@ -113,14 +136,14 @@ async function cdpAction(tabId, p, cmd) {
   // hidden action (turning it on again is a no-op): a remembered "already on" outlived sessions we detached
   // ourselves. Best effort: plain fields take input without it, and type warns when no input reached the page
   if (hidden) await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-  const out = await cdpInput(tabId, p, cmd, hidden);
+  const out = await cdpInput(tabId, p, cmd, hidden, stop);
   if (hidden && !out.error) await pumpFrames(cmd);
   return out;
 }
 
 // The real-input half of cdpAction: focus the target, then CDP mouse/keyboard/text events
-async function cdpInput(tabId, p, cmd, hidden) {
-  const input = guardedInput(cmd, hidden);
+async function cdpInput(tabId, p, cmd, hidden, stop) {
+  const input = guardedInput(cmd, hidden, stop);
   const notReady = await focusTarget(p, cmd, hidden);
   if (notReady) return notReady;
   const point = await resolvePoint(p, cmd);
@@ -139,8 +162,9 @@ async function cdpInput(tabId, p, cmd, hidden) {
 
 // A hidden tab normally answers in ms; guard anyway, and never retry: a stuck input event stays
 // queued and fires when the tab wakes, so a retry would type it twice
-function guardedInput(cmd, hidden) {
+function guardedInput(cmd, hidden, stop) {
   return async (method, params, what) => {
+    if (stop?.dialog) throw new Error(`${what} not sent: a ${stop.dialog.type} dialog opened during the input`);
     try {
       await cmd(method, params, hidden ? HIDDEN_KEY_TIMEOUT_MS : undefined);
     } catch (e) {
@@ -428,24 +452,81 @@ async function runAction(tabId, p, ctx) {
   }
 }
 
-// An action with its change report: the page before and after it (observe.js), in a result that starts with action,
-// tab_id, url, title and ready, then the action's own keys, then changed (none with report=false). An error result
-// is returned as it is
-async function reported(tabId, p, run) {
+// expect_*: the condition waited for after the action (read.js waitFor's), or null
+function expectation(p) {
+  const e = { selector: p.expectSelector || undefined, text: p.expectText || undefined, urlContains: p.expectUrl || undefined, gone: !!p.expectGone };
+  return e.selector || e.text || e.urlContains ? e : null;
+}
+
+// An expectation that failed, as the error the agent hears: the action itself went through, so it must not be
+// repeated blindly. w is waitFor's answer (last: what the final poll saw); ms the timeout_ms budget; dialog: a JS
+// dialog blocking the page
+function expectError(what, e, w, ms, dialog) {
+  const tail = `The ${what} was sent; don't repeat it blindly.`;
+  if (dialog) return `${what} done, but it opened a ${dialog.type} dialog ("${String(dialog.message || '').slice(0, 120)}") that blocks the page, so the expectation could not be checked; answer it with action=dialog. ${tail}`;
+  const last = w.last;
+  if (!last) return `${what} done, but the expectation could not be checked: ${String(w.error).replace(/No tab with id: \d+\.?/, 'the tab closed')}. ${tail}`;
+  const missed = [
+    e.text && last.text !== !e.gone && `expect_text ${JSON.stringify(e.text)} did not ${e.gone ? 'disappear' : 'appear'}`,
+    e.selector && last.selector !== !e.gone && `expect_selector ${JSON.stringify(e.selector)} did not ${e.gone ? 'disappear' : 'match'}`,
+    e.urlContains && !last.url && `expect_url ${JSON.stringify(e.urlContains)} never matched the URL`,
+  ].filter(Boolean);
+  return `${what} done, but ${missed.join(' and ') || 'the expectation was not met'} within ${ms}ms. ${tail}`;
+}
+
+// An action with its change report: the page before and after it (observe.js). A click, key, dialog answer or upload
+// that started a navigation waits for it the way navigate does; expect_* is then waited for within what is left of
+// timeout_ms (navigations count their load in it). The result starts with action, tab_id, url, title and ready
+// (actionKeys; upload keeps its own keys), then the action's own keys, then changed (none with report=false) and
+// expect. An error result is returned as it is; an expectation not met is an error that keeps changed
+async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys = true, pause = 0 } = {}) {
+  const nav = NAVIGATIONS.includes(p.action);
   // wait_until=none on a navigation: there is no new page to look at yet
-  const report = p.report !== false && !(NAVIGATIONS.includes(p.action) && p.waitUntil === 'none');
-  return observeAround(tabId, { report, target: p.selector ?? null }, async watch => {
-    const out = await run();
+  const report = p.report !== false && !(nav && p.waitUntil === 'none');
+  const exp = expectation(p);
+  const timeoutMs = actionTimeout(p);
+  return observeAround(tabId, { report, target }, async watch => {
+    const t0 = Date.now();
+    let out = await run();
     if (out?.error) return out;
+    const deadline = (nav ? t0 : Date.now()) + timeoutMs;
+    if (!nav && !getDialog(tabId) && p.waitUntil !== 'none' && !out.tabClosed
+      && (watch.seen.navigated || (await chrome.tabs.get(tabId).catch(() => null))?.status === 'loading')) {
+      const { ok, url, warning, ...loaded } = await afterNavigation(tabId, { ...p, timeoutMs: deadline - Date.now() });
+      out = { ...out, ...loaded, ...(warning ? { warning: out.warning ? `${out.warning}; ${warning}` : warning } : {}) };
+    }
+    if (pause) await sleep(pause);
+    let expect, painted = out.painted;
+    if (exp) {
+      const ms = Math.max(0, deadline - Date.now());
+      const dialog = getDialog(tabId);
+      const w = dialog ? { last: null } : await waitFor(tabId, { ...exp, timeoutMs: ms, paint: p.paint });
+      expect = w.ok ? { met: true, matched: w.matched, waited_ms: w.elapsedMs } : { met: false, last: w.last ?? null };
+      if (w.painted) painted = true;
+      if (!w.ok) {
+        const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
+        return { error: expectError(p.action, exp, w, timeoutMs, dialog), ...(changed ? { changed } : {}), expect, url: tab ? tab.pendingUrl || tab.url : null, title: tab?.title };
+      }
+    }
     const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
     const { ok, url, ...rest } = out;
+    if (p.action === 'click' && /^dom-fallback/.test(rest.mode || '') && changed?.nothing) rest.warning = NOTHING_CHANGED_WARNING;
+    const tail = { ...(painted != null ? { painted } : {}), ...(tab ? {} : { tabClosed: true }), ...(changed ? { changed } : {}), ...(expect ? { expect } : {}) };
+    if (!actionKeys) return { ok: true, ...rest, ...tail };
     return {
       ok: true, action: p.action, tab_id: tabId,
       url: tab ? tab.pendingUrl || tab.url || url : null, title: tab?.title,
       ready: rest.ready ?? (tab ? (tab.status === 'complete' ? 'complete' : 'loading') : undefined),
-      ...rest, ...(tab ? {} : { tabClosed: true }), ...(changed ? { changed } : {}),
+      ...rest, ...tail,
     };
   });
+}
+
+// browser_upload: the file input gets the files (read.js), with browser_action's change report and expect_*; the
+// page is given a moment to react before the second snapshot (a preview, a status line)
+export async function uploadReported(tabId, p = {}) {
+  if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
+  return reported(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p), { target: targetSelector(p) ?? null, actionKeys: false, pause: 400 });
 }
 
 // click text=...: mark the element with an attribute of this call's own, click it through the selector path, then

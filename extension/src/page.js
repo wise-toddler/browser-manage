@@ -559,10 +559,10 @@ export function pageState(targetSel) {
     for (const e of all('[role=alert],[role=status],[aria-live]:not([aria-live=off])')) if (shown(e)) add(e.getAttribute('role') === 'alert' ? 'alert' : 'status', textOf(e));
     for (const e of all('[aria-invalid=true]')) if (shown(e)) add('invalid', [fieldName(e), byIds(e, 'aria-errormessage') || byIds(e, 'aria-describedby')].filter(Boolean).join(': '));
     for (const e of all('h1,h2,h3,[role=heading][aria-level="1"],[role=heading][aria-level="2"],[role=heading][aria-level="3"]')) if (shown(e)) add('heading', textOf(e));
-    let target = null;
+    let target = null, targetEl = null;
     if (targetSel) {
-      let el = null;
-      try { for (const r of roots) if ((el = r.querySelector(targetSel))) break; } catch { el = null; }
+      try { for (const r of roots) if ((targetEl = r.querySelector(targetSel))) break; } catch { targetEl = null; }
+      const el = targetEl;
       if (el) {
         target = {};
         for (const a of ['aria-expanded', 'aria-pressed', 'aria-checked', 'aria-selected']) if (el.hasAttribute(a)) target[a] = el.getAttribute(a);
@@ -570,8 +570,10 @@ export function pageState(targetSel) {
         else if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) target.value_length = String(el.value).length;
       }
     }
+    // Focus on the target itself (the clicked button, the field typed into) is no news
     let a = document.activeElement;
     while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    if (a && a === targetEl) a = null;
     const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],'
       + '[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[role=textbox],[role=combobox],[contenteditable=""],[contenteditable=true]';
     return {

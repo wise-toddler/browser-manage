@@ -55,7 +55,16 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
 
 // Local http pages (127.0.0.1 only) for navigation: navigate takes http(s) URLs, and the test page is a file
 const HTML = (title, body) => `<!doctype html><html><head><title>${title}</title></head><body>${body}</body></html>`;
-const ROUTES = { '/a': HTML('Page A', '<h1>Alpha</h1><p>first page</p>'), '/b': HTML('Page B', '<h1>Beta</h1><h2>Second</h2><p>second page</p>') };
+const ROUTES = { '/a': HTML('Page A', '<h1>Alpha</h1><p>first page</p>'), '/b': HTML('Page B', '<h1>Beta</h1><h2>Second</h2><p>second page</p>'),
+  // Action reports: a dialog opener, a button that does nothing, a late status line, an alert, a checkbox, an upload
+  '/ui': HTML('UI', `<h1>UI</h1><button id="open">Download</button> <button id="noop">Nothing</button> <button id="save">Save</button>
+    <button id="al">Alert</button> <input id="cb" type="checkbox" aria-label="Agree"> <input id="up" type="file">
+    <script>
+      document.getElementById('open').onclick = () => document.body.insertAdjacentHTML('beforeend', '<div role="dialog" aria-label="Download statement"><p>Choose a format</p><button>PDF</button></div>');
+      document.getElementById('save').onclick = () => setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<p role="status">Saved</p>'), 300);
+      document.getElementById('al').onclick = () => alert('Are you sure?');
+      document.getElementById('up').onchange = e => document.body.insertAdjacentHTML('beforeend', '<p role="status">Uploaded ' + e.target.files.length + '</p>');
+    </script>`) };
 const server = http.createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   // Answers after 3s: a navigation that is still loading when its timeout_ms runs out
@@ -99,13 +108,15 @@ try {
   // CDP events go to the stubbed chrome.debugger.onEvent listeners (dialogs, screencast frames); the main frame's
   // start/stop of loading is the tab's status, like chrome.tabs reports it
   const eventListeners = [];
-  let navLoading = false, lastTab = { url: '', title: '' };
+  let navLoading = false, dialogOpen = false, lastTab = { url: '', title: '' };
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.id && waiting.has(m.id)) { const { res, rej } = waiting.get(m.id); waiting.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); return; }
     if (!m.method) return;
     if (m.params?.frameId === target.id && m.method === 'Page.frameStartedLoading') navLoading = true;
     if (m.params?.frameId === target.id && m.method === 'Page.frameStoppedLoading') navLoading = false;
+    if (m.method === 'Page.javascriptDialogOpening') dialogOpen = true;
+    if (m.method === 'Page.javascriptDialogClosed') dialogOpen = false;
     eventListeners.forEach(fn => fn({ tabId: 1 }, m.method, m.params));
   };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
@@ -132,8 +143,9 @@ try {
       onDetach: { addListener: fn => detachListeners.push(fn) },
     },
     tabs: {
-      // While a navigation is pending the old page may not answer an evaluate until it commits: no page call then
-      get: async id => ({ id, windowId: 1, active: true, ...(navLoading ? { url: lastTab.url, title: lastTab.title, status: 'loading' }
+      // While a navigation is pending the old page may not answer an evaluate until it commits, and a JS dialog blocks
+      // it: no page call then (chrome.tabs.get itself never waits on the page)
+      get: async id => ({ id, windowId: 1, active: true, ...(dialogOpen ? lastTab : navLoading ? { url: lastTab.url, title: lastTab.title, status: 'loading' }
         : await evaluate('({ url: location.href, title: document.title, rs: document.readyState })')
           .then(x => (lastTab = { url: x.url, title: x.title, status: x.rs === 'complete' ? 'complete' : 'loading' }), () => ({ ...lastTab, status: 'loading' }))) }),
       // Like chrome.tabs.update: the navigation starts, the call doesn't wait for it
@@ -389,7 +401,56 @@ try {
   r = await doAction(TAB, { action: 'navigate', url: `${base}/a` }, native);
   assert.strictEqual(r.title, 'Page A', JSON.stringify(r));
 
-  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr, navigation waits + report)');
+  // Action reports: what a click changed, expect_*, a JS dialog ending the wait, the nothing-changed warning
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/ui` }, native);
+  assert.strictEqual(r.title, 'UI', JSON.stringify(r));
+  r = await doAction(TAB, { action: 'click', selector: '#open', wait: 0 }, native);
+  assert.deepStrictEqual([r.ok, r.action, r.title, r.ready], [true, 'click', 'UI', 'complete'], JSON.stringify(r));
+  // Focus on the clicked button itself is no news; the dialog's PDF button and its text are
+  assert.deepStrictEqual([r.changed.dialog_opened, r.changed.elements, r.changed.focus, r.changed.text > 20], [['Download statement'], 1, undefined, true], JSON.stringify(r.changed));
+  r = await doAction(TAB, { action: 'click', selector: '#cb', wait: 0 }, native);
+  assert.strictEqual(r.changed.target, 'checked false→true', JSON.stringify(r.changed));
+  r = await doAction(TAB, { action: 'click', selector: '#save', wait: 0, expectText: 'Saved' }, native);
+  assert.deepStrictEqual([r.ok, r.expect.met, r.expect.matched, r.changed.appeared], [true, true, 'text "Saved"', ['status "Saved"']], JSON.stringify(r));
+  assert(r.expect.waited_ms >= 200 && r.expect.waited_ms < 3000, JSON.stringify(r.expect));
+  // Not met: an error that says the click went through, with what changed (nothing) and what the last poll saw
+  const tNo = Date.now();
+  r = await doAction(TAB, { action: 'click', selector: '#noop', wait: 0, expectText: 'Never', timeoutMs: 1000 }, native);
+  assert.strictEqual(r.error, 'click done, but expect_text "Never" did not appear within 1000ms. The click was sent; don\'t repeat it blindly.');
+  assert.deepStrictEqual([r.changed, r.expect, r.title, r.url], [{ nothing: true }, { met: false, last: { text: false } }, 'UI', `${base}/ui`], JSON.stringify(r));
+  assert(Date.now() - tNo < 3000, `expect timeout took ${Date.now() - tNo}ms`);
+  r = await doAction(TAB, { action: 'click', selector: '#noop', wait: 0, expectSelector: '[role=dialog]', expectGone: true, timeoutMs: 1000 }, native);
+  assert.match(r.error, /^click done, but expect_selector "\[role=dialog\]" did not disappear within 1000ms/, JSON.stringify(r));
+  // A DOM-fallback click (hidden tab) that changed nothing says so, instead of the synthetic-events warning
+  globalThis.chrome.tabs.get = async id => ({ ...(await getTab(id)), active: false });
+  try {
+    r = await doAction(TAB, { action: 'click', selector: '#noop', wait: 0 }, native);
+    assert.deepStrictEqual([r.ok, r.mode, r.changed], [true, 'dom-fallback (tab hidden)', { nothing: true }], JSON.stringify(r));
+    assert.match(r.warning, /^no visible change detected: if the click should have changed the page, retry with real=true or action=visible first/);
+  } finally {
+    globalThis.chrome.tabs.get = getTab;
+  }
+  // alert(): the click returns as soon as the dialog opens (no 8s timeout), reported as js_dialog
+  const tAl = Date.now();
+  r = await doAction(TAB, { action: 'click', selector: '#al', wait: 0 }, native);
+  assert(Date.now() - tAl < 3000, `alert click took ${Date.now() - tAl}ms`);
+  assert.deepStrictEqual([r.ok, r.changed.js_dialog], [true, { type: 'alert', message: 'Are you sure?' }], JSON.stringify(r));
+  assert.match(r.warning, /opened a alert dialog \("Are you sure\?"\)/);
+  // With an expectation: an error naming the dialog, at once
+  r = await doAction(TAB, { action: 'dialog', accept: true }, native);
+  assert(r.ok && r.accepted === true && r.dialog.type === 'alert', JSON.stringify(r));
+  r = await doAction(TAB, { action: 'click', selector: '#al', wait: 0, expectText: 'Done' }, native);
+  assert.match(r.error, /^click done, but it opened a alert dialog \("Are you sure\?"\) that blocks the page/, JSON.stringify(r));
+  assert.deepStrictEqual(r.changed.js_dialog, { type: 'alert', message: 'Are you sure?' });
+  assert((await doAction(TAB, { action: 'dialog', accept: true }, native)).ok);
+  // upload: the same report and expect_*; the old keys stay
+  const { uploadReported } = await import('./src/actions.js');
+  r = await uploadReported(TAB, { selector: '#up', paths: [f1], expectText: 'Uploaded 1' });
+  assert.deepStrictEqual([r.ok, r.uploaded, r.mode, r.expect.met, r.changed.appeared], [true, 1, 'debugger', true, ['status "Uploaded 1"']], JSON.stringify(r));
+  assert.match(r.changed.target, /^value 0→\d+ chars$/);
+  assert(!('action' in r) && !('tab_id' in r), JSON.stringify(r));
+
+  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr, navigation waits + report, action reports + expect + js dialog, upload report)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;

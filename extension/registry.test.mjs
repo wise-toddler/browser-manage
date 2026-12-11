@@ -11,6 +11,8 @@ let popupListener, alarmListener;
 const ports = [];
 let tabList = [];
 const attaching = { now: 0, max: 0, tabs: [] };
+const created = new Set();
+let opensTabs = null, closed405 = false;
 globalThis.chrome = {
   runtime: {
     connectNative: () => {
@@ -27,16 +29,23 @@ globalThis.chrome = {
     set: async () => {},
   } },
   tabs: {
-    onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(),
+    onCreated: { addListener: fn => created.add(fn), removeListener: fn => created.delete(fn) },
+    onActivated: listener(), onRemoved: listener(), onUpdated: listener(),
     query: (q, cb) => { cb?.(tabList); return Promise.resolve(tabList); },
-    update: async (id, props) => { calls.push(['tabs.update', id, props]); return { id, windowId: 1 }; },
+    update: async (id, props) => {
+      calls.push(['tabs.update', id, props]);
+      if (id === 405) closed405 = true; // the page closes its own tab
+      // A navigation that makes the page open tabs (one of them by another tab)
+      if (props.url && opensTabs) for (const t of opensTabs) for (const fn of [...created]) fn(t);
+      return { id, windowId: 1 };
+    },
     create: async (props) => {
       calls.push(['tabs.create', props]);
       if (props.url === 'bad:url') throw new Error('Invalid url: bad:url');
       return { id: 99 };
     },
     get: async id => {
-      if (id === 404) throw new Error('No tab with id: 404.');
+      if (id === 404 || (id === 405 && closed405)) throw new Error(`No tab with id: ${id}.`);
       return { id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
       // 8: a page that never finishes loading
       status: id === 7 && !reloaded.has(7) ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded: false };
@@ -161,6 +170,18 @@ u = await dispatch('action', { tabId: 8, action: 'navigate', url: 'https://examp
 assert.deepStrictEqual([u.ok, u.ready, u.loading, /still loading after 1s/.test(u.warning), 'changed' in u], [true, 'loading', true, true, false], JSON.stringify(u));
 assert.ok(Date.now() - t0 >= 1000 && Date.now() - t0 < 2000, `load wait took ${Date.now() - t0}ms`);
 
+// Tabs the action opened (openerTabId = its tab) are in changed.new_tabs; one opened by another tab isn't
+opensTabs = [{ id: 77, openerTabId: 5, windowId: 1, url: '' }, { id: 78, openerTabId: 6, windowId: 1, url: '' }];
+u = await dispatch('action', { tabId: 5, action: 'navigate', url: 'https://example.com/next', timeoutMs: 1000 }, native);
+opensTabs = null;
+assert.deepStrictEqual(u.changed.new_tabs, [{ tab_id: 77, url: 'https://example.com/' }], JSON.stringify(u));
+assert.ok(/executeScript/.test(u.changed.unknown), 'no chrome.scripting here: the page snapshots failed, which never fails the action');
+assert.strictEqual(created.size, 1, 'the action stopped listening (only tracking.js is left)');
+
+// An action that closed its own tab still worked: ok with tabClosed, and the report says so (not "No tab with id")
+u = await dispatch('action', { tabId: 405, action: 'navigate', url: 'https://example.com/bye', timeoutMs: 1000 }, native);
+assert.deepStrictEqual([u.ok, u.tabClosed, u.url, u.changed?.unknown, u.gone], [true, true, null, 'the tab closed during the action', undefined], JSON.stringify(u));
+
 // A tab that no longer exists: Chrome's bare "No tab with id" becomes what happened and how to find the tab again,
 // whether the handler threw it or caught it and answered { error }
 ACTIONS.throwsGone = { inPage: false, run: () => { throw new Error('No tab with id: 404.'); } };
@@ -180,6 +201,7 @@ await new Promise(r => setTimeout(r, 2200)); // past the 2s reconnect delay
 assert.strictEqual(ports.length, 2, 'reconnected once');
 
 // Memory scan: never-loaded, discarded and browser-page tabs aren't attached to, and at most a few attach at once
+attaching.tabs.length = 0; // earlier actions tried to paint hidden tabs
 tabList = [
   { id: 40, windowId: 1, url: 'https://a.example/', status: 'unloaded', discarded: false },
   { id: 41, windowId: 1, url: 'https://b.example/', status: 'unloaded', discarded: true },

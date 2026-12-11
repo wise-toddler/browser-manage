@@ -94,7 +94,7 @@ async function snapshot(tabId, tab, target) {
   const base = { url: tab.url || tab.pendingUrl || '', title: tab.title || '' };
   if (isBrowserPage(base.url)) return { ...base, ...EMPTY };
   // An open JS dialog blocks the page: a script would only time out behind it
-  if (getDialog(tabId)) return { ...base, failed: 'a JS dialog blocks the page' };
+  if (getDialog(tabId)) return { ...base, failed: 'a JS dialog blocked the page' };
   try {
     const s = await inPage(tabId, pageState, [target ?? null], SNAPSHOT_MS, 'ISOLATED');
     if (s && typeof s === 'object' && !s.error) return s;
