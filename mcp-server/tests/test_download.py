@@ -142,7 +142,7 @@ def check_answers():
     r = json.loads(run({"url": "https://bank.test/doc/abc.pdf", "out_path": d})[0].text)
     assert r["warning"] == dl.HTML_WARNING and r["path"] == os.path.join(d, "login.html"), r
     # HTTP errors: nothing written, the start of a text body in the message (either answer shape)
-    for a in ({"error": "GET https://bank.test/doc/abc.pdf returned 403", "status": 403, "url": "https://bank.test/doc/abc.pdf",
+    for a in ({"error": "GET https://bank.test/doc/abc.pdf returned 403; nothing written", "status": 403, "url": "https://bank.test/doc/abc.pdf",
                "bodyStart": "Forbidden: session expired " + "x" * 400, "mode": "page"},
               ok(data=b"Forbidden: session expired", mime="text/plain", status=403)):
         answer.clear()

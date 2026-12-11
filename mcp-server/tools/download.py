@@ -84,7 +84,8 @@ def _http_error(r: dict, url: str | None) -> list:
             body = base64.b64decode(r["b64"][:600], validate=False).decode("utf-8", "replace")
         except (binascii.Error, ValueError):
             body = None
-    msg = f"Error: GET {r.get('url') or url} returned {r.get('status')}; nothing written"
+    # The extension's own text names the URL it fetched (unknown here for selector/ref/text targets)
+    msg = f"Error: {r['error']}" if isinstance(r.get("error"), str) and r["error"] else f"Error: GET {r.get('url') or url} returned {r.get('status')}; nothing written"
     if isinstance(body, str) and body.strip():
         msg += f": {body.strip()[:300]}"
     return fail(msg, {k: v for k, v in r.items() if k in ("status", "mime", "url", "mode")})
