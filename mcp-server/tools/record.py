@@ -125,7 +125,7 @@ def _discard_all() -> None:
                                               "private runtime dir (~/Library/Application Support/tab-manager on macOS); not a hidden path or under ~/Library"},
     "overwrite": {"type": "boolean", "description": "export: replace an existing file at path (refused otherwise)", "default": False},
     "fps": {"type": "number", "description": "export: frames per second (default 1.25, i.e. 0.8s per frame)"},
-}, ["tab_id", "action"]))
+}, ["tab_id", "action"]), hidden=True)
 async def browser_record(args: dict) -> list:
     if (err := tab_id_error(args)):
         return fail(err)

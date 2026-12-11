@@ -55,6 +55,16 @@ def py_calls():
     return calls
 
 
+# Payload keys of the round 3 contract (spec §4) that this branch's extension handlers (old ones or stubs) don't read yet;
+# Workstream A's handlers read them. TODO: delete once the extension side is merged
+CONTRACT_KEYS = {
+    "getPageText": {"selector", "ref", "offset", "timeoutMs"},
+    "tabHandle": {"op", "name", "url", "match", "group", "color", "tabId", "open", "waitUntil", "timeoutMs"},
+    "resolveTab": {"name"},
+    "download": {"tabId", "url", "selector", "ref", "text", "timeoutMs"},
+}
+
+
 def main():
     actions = js_actions()
     assert len(actions) >= 25 and "ping" in actions and "getTabs" in actions, sorted(actions)
@@ -72,7 +82,7 @@ def main():
         body = actions[action].split("=>", 1)[-1]
         if keys is None or re.search(r"\bp\b(?!\.)", body):
             continue
-        reads = set(re.findall(r"\bp\.(\w+)", body))
+        reads = set(re.findall(r"\bp\.(\w+)", body)) | CONTRACT_KEYS.get(action, set())
         assert keys <= reads, f"{where}: {action} payload keys {sorted(keys - reads)} aren't read by the handler (it reads {sorted(reads)})"
         checked += 1
     assert checked >= 15, checked
@@ -94,7 +104,11 @@ def main():
     assert not undocumented, f"tools missing from README.md: {undocumented}"
     m = re.search(r"^## Available MCP Tools \((\d+)\)$", readme, re.M)
     assert m and int(m.group(1)) == len(names), f"README says {m and m.group(1)} tools, the registry has {len(names)}"
-    print(f"PASS README lists all {len(names)} tools and says so")
+    # Only listed tools have a row in the table; hidden ones are named once below it
+    rows = "\n".join(line for line in readme.splitlines() if line.startswith("| `browser_"))
+    hidden = [n for n, e in server.REGISTRY.items() if e.hidden]
+    assert hidden and not [n for n in hidden if f"`{n}`" in rows], f"hidden tools in the README table: {[n for n in hidden if f'`{n}`' in rows]}"
+    print(f"PASS README's table lists all {len(names)} listed tools and says so, none of the {len(hidden)} hidden ones")
 
     # One version: extension/manifest.json. pyproject has none of its own and reads it from there (what the old CI
     # "Versions agree" step meant to guard), and the installed package carries it

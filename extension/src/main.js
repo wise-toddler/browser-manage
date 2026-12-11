@@ -69,6 +69,10 @@ export const ACTIONS = {
   readNetwork: { inPage: true, run: p => readNetwork(p.tabId, p) },
   // viewport / device emulation
   setViewport: { inPage: true, run: p => setViewport(p.tabId, p) },
+  // round 3 contract stubs: named tab handles and download (filled in by their own modules)
+  tabHandle: { inPage: false, run: () => ({ error: 'not implemented' }) },
+  resolveTab: { inPage: false, run: () => ({ error: 'not implemented' }) },
+  download: { inPage: true, run: () => ({ error: 'not implemented' }) },
 
   // popup / extension pages
   // Popup: name this profile; the host puts it in the registry so --profile=<name> finds it

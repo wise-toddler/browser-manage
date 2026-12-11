@@ -15,23 +15,25 @@ from mcp.types import CallToolResult, ListToolsResult, Tool
 import tools.tabs  # noqa: F401
 import tools.profiles  # noqa: F401
 import tools.learning  # noqa: F401
+import tools.report  # noqa: F401
 import tools.script  # noqa: F401
 import tools.page  # noqa: F401
+import tools.download  # noqa: F401
 import tools.capture  # noqa: F401
 import tools.actions  # noqa: F401
 import tools.debug  # noqa: F401
 import tools.batch  # noqa: F401
 import tools.record  # noqa: F401
 import tools.sheets  # noqa: F401
-from tools import REGISTRY, Failed, dispatch, text
+from tools import REGISTRY, Failed, dispatch, prepare, text, unknown_tool_error
 # Re-exported for ad-hoc scripts that `import server` (bm.py and the tests only need call_tool / list_tools)
 from ipc import send_extension_command, get_active_profiles  # noqa: F401
 from analysis import categorize_tabs, check_pr_status, predict_dispose_probability, extract_features_server_side  # noqa: F401
 
 
 async def list_tools() -> list[Tool]:
-    """Every registered tool, in registration order."""
-    return [entry.tool for entry in REGISTRY.values()]
+    """Every listed tool, in registration order (hidden ones stay callable)."""
+    return [entry.tool for entry in REGISTRY.values() if not entry.hidden]
 
 
 async def call_tool(name: str, arguments: dict) -> list:
@@ -47,11 +49,14 @@ async def _on_list_tools(ctx: Any, params: Any) -> ListToolsResult:
 
 
 async def _on_call_tool(ctx: Any, params: Any) -> CallToolResult:
-    """MCP tools/call handler: failed calls, unknown tools, schema errors and exceptions become error results."""
-    arguments = params.arguments or {}
+    """MCP tools/call handler: failed calls, unknown tools and arguments, schema errors and exceptions become error results."""
     entry = REGISTRY.get(params.name)
     if not entry:
-        return CallToolResult(content=[text(f"Error: unknown tool: {params.name}")], is_error=True)
+        return CallToolResult(content=[text(unknown_tool_error(params.name))], is_error=True)
+    # Unknown arguments are refused and shell-typed values coerced (5551234 for a string, "12" for an integer) before the schema check
+    arguments, err = prepare(params.name, params.arguments or {})
+    if err:
+        return CallToolResult(content=[text(err)], is_error=True)
     try:
         jsonschema.validate(instance=arguments, schema=entry.tool.input_schema)
         content = await call_tool(params.name, arguments)

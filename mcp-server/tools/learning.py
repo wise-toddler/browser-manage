@@ -31,7 +31,7 @@ def predict_tabs(tabs: list[dict], decision_log: list[dict], domain_stats: dict,
 @tool("browser_smart_cleanup", "Auto-categorize tabs: checks GitHub PR merge status, finds duplicates, "
       "sign-in pages, search results, one-time tabs. Returns categorized report with tab IDs ready for closing.", schema({
     "check_prs": {"type": "boolean", "description": "Check GitHub PR statuses via gh CLI (slower but accurate)", "default": True},
-}))
+}), hidden=True)
 async def smart_cleanup(args: dict) -> list:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
@@ -73,12 +73,12 @@ async def smart_cleanup(args: dict) -> list:
     return as_json(report)
 
 
-@tool("browser_get_decision_log", "Get raw decision log (last 500 tab close/keep decisions with features).", schema())
+@tool("browser_get_decision_log", "Get raw decision log (last 500 tab close/keep decisions with features).", schema(), hidden=True)
 async def get_decision_log(args: dict) -> list:
     return ext_result(send_extension_command("getDecisionLog", {}, profile=args.get("profile")))
 
 
-@tool("browser_get_domain_stats", "Get per-domain aggregates: close rate, avg lifespan, avg activations.", schema())
+@tool("browser_get_domain_stats", "Get per-domain aggregates: close rate, avg lifespan, avg activations.", schema(), hidden=True)
 async def get_domain_stats(args: dict) -> list:
     return ext_result(send_extension_command("getDomainStats", {}, profile=args.get("profile")))
 
@@ -87,13 +87,13 @@ async def get_domain_stats(args: dict) -> list:
       "'kept' decisions (closed tabs are already logged when they close, so `closed` is only counted).", schema({
     "kept": {"type": "array", "description": "Tabs that survived: [{tabId, domain}]", "items": {"type": "object"}},
     "closed": {"type": "array", "description": "Tabs that were closed: [{tabId, domain}] (counted only)", "items": {"type": "object"}},
-}))
+}), hidden=True)
 async def record_cleanup(args: dict) -> list:
     payload = {"kept": args.get("kept", []), "closed": args.get("closed", [])}
     return ext_result(send_extension_command("recordCleanupResult", payload, profile=args.get("profile")))
 
 
-@tool("browser_get_predictions", "Get dispose probability for all current tabs. Shows which tabs the model predicts you'll close.", schema())
+@tool("browser_get_predictions", "Get dispose probability for all current tabs. Shows which tabs the model predicts you'll close.", schema(), hidden=True)
 async def get_predictions(args: dict) -> list:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)

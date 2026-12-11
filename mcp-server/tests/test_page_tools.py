@@ -27,7 +27,7 @@ def fake_send(action, payload, timeout=10, profile=None):
         "readPage": {"url": "https://x.test/", "title": "X", "scroll": {"y": 0, "height": 900, "viewport": 900}, "nodes": 2,
                      "chars": 40, "truncated": False, "tree": 'button "Go" [ref=1]\nlink "Home" [ref=2] href="/"'},
         "findInPage": {"url": "https://x.test/", "matches": 1, "lines": ['button "Go" [ref=1]']},
-        "getPageText": {"url": "https://x.test/", "title": "X", "source": "main", "chars": 5, "truncated": False, "text": "hello"},
+        "getPageText": {"url": "https://x.test/", "title": "X", "source": "main", "chars": 5, "offset": 0, "returned": 5, "more": 0, "text": "hello"},
         "waitFor": {"ok": True, "matched": "selector #a", "elapsedMs": 12},
         "uploadFiles": {"ok": True, "uploaded": 1, "mode": "debugger"},
     }[action]
@@ -64,17 +64,132 @@ assert 'button "Go" [ref=1]' in out and "url: https://x.test/" in out, out
 assert sent[-1][:2] == ("readPage", {"tabId": 5, "filter": "all", "maxChars": 30000, "ref": "ref_3"}), sent[-1]
 assert 'button "Go"' in run("browser_find", {"tab_id": 5, "query": "go"})
 assert "hello" in run("browser_get_page_text", {"tab_id": 5})
-assert run("browser_read_page", {"tab_id": "5"}).startswith("Error: tab_id")
+assert run("browser_read_page", {"tab_id": 5.5}).startswith("Error: tab_id")
+assert "hello" in run("browser_get_page_text", {"tab_id": "5"}) and sent[-1][1]["tabId"] == 5  # a numeric string is an id
 assert run("browser_find", {"tab_id": 5}).startswith("Error: query")
 print("PASS read_page/find/page_text")
 
-# wait_for: needs a condition; IPC timeout outlives the wait
+# get_page_text: header with the part shown, the text, and where the rest starts; scope and paging go to the extension
+answer = {"url": "https://bank.test/statements", "title": "Statements", "source": "div#results (selector)", "chars": 23412,
+          "offset": 0, "returned": 8000, "more": 15412, "text": "t" * 8000}
+page.send_extension_command = lambda a, p, timeout=10, profile=None: (sent.append((a, p, timeout)), answer)[1]
+out = run("browser_get_page_text", {"tab_id": 5, "selector": "#results"})
+assert out == ("url: https://bank.test/statements\ntitle: Statements\nsource: <div#results> (selector) · chars 0-8000 of 23412\n\n"
+               + "t" * 8000 + "\n\n[15412 more chars: offset=8000]"), out[:200] + out[-80:]
+assert sent[-1][1] == {"tabId": 5, "selector": "#results", "ref": None, "offset": 0, "maxChars": 8000, "timeoutMs": 15000}, sent[-1][1]
+assert sent[-1][2] == 25, sent[-1][2]  # DEFAULT_TIMEOUT_S + timeout_ms
+answer.update(source="main (textContent)", offset=16000, returned=7412, more=0, text="end")
+out = run("browser_get_page_text", {"tab_id": 5, "offset": 16000, "max_chars": 50, "timeout_ms": 999999})
+assert out.splitlines()[2] == "source: <main> (textContent) · chars 16000-23412 of 23412" and out.endswith("\n\nend"), out
+assert sent[-1][1]["maxChars"] == 100 and sent[-1][1]["timeoutMs"] == 60000 and sent[-1][1]["offset"] == 16000, sent[-1][1]
+answer.update(source="article", offset=30000, returned=0, text="")
+out = run("browser_get_page_text", {"tab_id": 5, "offset": 30000})
+assert out.endswith("\n\n[offset 30000 is past the end: 23412 chars]") and "source: <article> · chars 30000-30000" in out, out
+answer.clear()
+answer.update(error="selector not found: #nope (the page has 23412 chars without a selector)")
+assert run("browser_get_page_text", {"tab_id": 5, "selector": "#nope"}).startswith("Error: selector not found: #nope")
+assert run("browser_get_page_text", {"tab_id": 5, "selector": "#a", "ref": 3}).startswith("Error: give selector or ref")
+page.send_extension_command = fake_send
+print("PASS get_page_text: header + part + offset of the rest, textContent source, clamps, past-end note, errors")
+
+# wait_for: needs a condition; IPC timeout outlives each slice
 assert run("browser_wait_for", {"tab_id": 5}).startswith("Error: give at least one")
 out = run("browser_wait_for", {"tab_id": 5, "selector": "#a", "timeout_ms": 90000})
 action, payload, timeout = sent[-1]
-assert payload["timeoutMs"] == 60000 and timeout > 60, (payload, timeout)
+assert payload["timeoutMs"] == 50000 and payload["paint"] is True and timeout > 50, (payload, timeout)
 assert json.loads(out)["ok"]
-print("PASS wait_for")
+run("browser_wait_for", {"tab_id": 5, "text": "x", "paint": False})
+assert sent[-1][1]["paint"] is False and sent[-1][1]["timeoutMs"] == 10000, sent[-1][1]
+
+# A long wait: slices of at most 50s that together cover the whole budget, then one timeout error over the total
+slices = []
+
+
+def slow_page(action, payload, timeout=10, profile=None):
+    """waitFor that never matches: each slice times out like the extension does."""
+    slices.append((payload["timeoutMs"], timeout))
+    return {"error": f"timed out after {payload['timeoutMs']}ms waiting for text \"Done\"", "last": {"text": False}, "elapsedMs": payload["timeoutMs"]}
+
+
+page.send_extension_command = slow_page
+out = asyncio.run(dispatch("browser_wait_for", {"tab_id": 5, "text": "Done", "timeout_ms": 120000}))
+assert [s for s, _ in slices] == [50000, 50000, 20000] and all(t <= 60 for _, t in slices), slices
+assert isinstance(out, Failed) and out[0].text == 'Error: timed out after 120000ms waiting for text "Done"', out[0].text
+assert json.loads(out[1].text) == {"last": {"text": False}, "elapsedMs": 120000}, out[1].text
+slices.clear()
+asyncio.run(dispatch("browser_wait_for", {"tab_id": 5, "text": "Done", "timeout_ms": 10 ** 7}))
+assert sum(s for s, _ in slices) == page.WAIT_TOTAL_MAX_MS == 600000 and len(slices) == 12, slices
+# Matched in the second slice: elapsedMs counts the first one too
+answers = iter([{"error": "timed out after 50000ms waiting for x", "last": {}, "elapsedMs": 50000}, {"ok": True, "matched": "x", "elapsedMs": 700}])
+page.send_extension_command = lambda a, p, timeout=10, profile=None: next(answers)
+assert json.loads(run("browser_wait_for", {"tab_id": 5, "text": "x", "timeout_ms": 200000})) == {"ok": True, "matched": "x", "elapsedMs": 50700}
+# Any other error ends the wait at once
+answers = iter([{"error": "No tab with id: 5"}])
+assert run("browser_wait_for", {"tab_id": 5, "text": "x", "timeout_ms": 200000}) == "Error: No tab with id: 5"
+page.send_extension_command = fake_send
+print("PASS wait_for: paint flag, 50s slices covering up to 600s, one timeout error over the total, elapsed across slices")
+
+# Tab handles: a name in tab_id / tab_ids is resolved once per call via resolveTab, then the handler sees an int
+import tools  # noqa: E402
+import tools.tabs as tabs_tools  # noqa: E402
+
+resolved = []
+
+
+def resolve_send(action, payload, timeout=10, profile=None):
+    """The extension's resolveTab: one bound handle, one whose tab is gone."""
+    resolved.append((action, payload, profile))
+    return {"stmt": {"tabId": 812, "how": "bound"},
+            "gone": {"error": "tab handle 'gone' has no open tab (last at https://x.test/). Reopen it: browser_tab name=gone", "handle": "gone"}
+            }.get(payload["name"], {"error": f"no tab handle '{payload['name']}' in profile p. Handles: stmt. Create it: browser_tab name={payload['name']} url=<URL>"})
+
+
+tools.send_extension_command = resolve_send
+run("browser_read_page", {"tab_id": "stmt", "profile": "p"})
+assert resolved == [("resolveTab", {"name": "stmt"}, "p")] and sent[-1][1]["tabId"] == 812, (resolved, sent[-1])
+closed = []
+tabs_tools.send_extension_command = lambda a, p, timeout=10, profile=None: (closed.append(p), {"closed": 3})[1]
+resolved.clear()
+assert run("browser_close_by_ids", {"tab_ids": ["stmt", "STMT ", 5, "7"], "profile": "p"}) == "Closed 3 tabs"
+assert closed[-1] == {"tabIds": [812, 812, 5, 7]} and len(resolved) == 1, (closed, resolved)  # one lookup per name
+resolved.clear()
+run("browser_find", {"tab_id": " 5 ", "query": "go", "profile": "p"})
+assert not resolved and sent[-1][1]["tabId"] == 5, (resolved, sent[-1])  # a numeric string needs no lookup
+out = asyncio.run(dispatch("browser_read_page", {"tab_id": "gone", "profile": "p"}))
+assert isinstance(out, Failed) and out[0].text.startswith("Error: tab handle 'gone' has no open tab") and json.loads(out[1].text) == {"handle": "gone"}, out
+out = asyncio.run(dispatch("browser_get_page_text", {"tab_id": "nope", "profile": "p"}))
+assert isinstance(out, Failed) and out[0].text.startswith("Error: no tab handle 'nope' in profile p. Handles: stmt."), out
+resolved.clear()
+out = asyncio.run(dispatch("browser_read_page", {"tab_id": "my tab", "profile": "p"}))
+assert isinstance(out, Failed) and "is neither a tab id nor a handle name" in out[0].text and not resolved, out
+for s_ in REGISTRY.values():
+    props = s_.tool.input_schema["properties"]
+    if "tab_id" in props and s_.tool.name != "browser_tab":
+        assert props["tab_id"]["type"] == ["integer", "string"], s_.tool.name
+
+# browser_tab: find-or-open payload, list, forget; names checked before any IPC
+handles = []
+tabs_tools.send_extension_command = lambda a, p, timeout=10, profile=None: (handles.append((a, p, timeout)), {"tab_id": 812, "name": p["name"], "how": "opened"})[1]
+out = json.loads(run("browser_tab", {"name": "Stmt", "url": "https://bank.test/statements?x=1", "group": "agent", "profile": "p"}))
+assert out["tab_id"] == 812 and handles[-1][0] == "tabHandle", handles[-1]
+assert handles[-1][1] == {"op": "get", "name": "stmt", "url": "https://bank.test/statements?x=1", "match": None, "group": "agent", "color": "blue",
+                          "tabId": None, "open": True, "waitUntil": "load", "timeoutMs": 15000}, handles[-1][1]
+assert handles[-1][2] == ipc.DEFAULT_TIMEOUT_S + 15, handles[-1][2]
+run("browser_tab", {"name": "mail", "tab_id": 9, "open": False, "wait_until": "none", "profile": "p"})
+assert {k: handles[-1][1][k] for k in ("tabId", "open", "waitUntil")} == {"tabId": 9, "open": False, "waitUntil": "none"}, handles[-1][1]
+run("browser_tab", {"list": True, "profile": "p"})
+assert handles[-1][1]["op"] == "list" and handles[-1][1]["name"] is None, handles[-1][1]
+run("browser_tab", {"name": "mail", "forget": True, "profile": "p"})
+assert handles[-1][1]["op"] == "forget" and handles[-1][1]["name"] == "mail", handles[-1][1]
+n = len(handles)
+assert run("browser_tab", {"name": "1stmt", "profile": "p"}).startswith("Error: bad handle name '1stmt'")
+assert run("browser_tab", {"name": "x" * 41, "profile": "p"}).startswith("Error: bad handle name")
+assert run("browser_tab", {"profile": "p"}).startswith("Error: name is required")
+assert len(handles) == n
+tabs_tools.send_extension_command = lambda a, p, timeout=10, profile=None: {"error": "nothing matches stmt and open=false", "matches": 0}
+out = asyncio.run(dispatch("browser_tab", {"name": "stmt", "open": False, "profile": "p"}))
+assert isinstance(out, Failed) and out[0].text == "Error: nothing matches stmt and open=false", out
+print("PASS tab handles: a name resolves once per call (handler sees an int), numeric strings need no lookup, unresolved/bad names are errors; browser_tab payloads")
 
 # upload: absolute existing files only; base64 for the fallback only under 700KB total
 with tempfile.TemporaryDirectory() as d:
@@ -91,6 +206,12 @@ with tempfile.TemporaryDirectory() as d:
     run("browser_upload", {"tab_id": 5, "paths": [small], "ref": 7})
     p = sent[-1][1]
     assert p["paths"] == [small] and p["files"][0]["name"] == "s.txt" and p["files"][0]["type"] == "text/plain", p
+    # Settle/expect/report like browser_action (no waitUntil: an upload is no navigation); the IPC wait covers the expect budget
+    assert {k: p[k] for k in ("timeoutMs", "paint", "report", "expectGone")} == {"timeoutMs": 15000, "paint": True, "report": True, "expectGone": False}, p
+    assert "waitUntil" not in p and sent[-1][2] == ipc.ACTION_TIMEOUT_S + 15, sent[-1][2]
+    run("browser_upload", {"tab_id": 5, "paths": [small], "ref": 7, "expect_text": "uploaded", "timeout_ms": 30000, "report": False})
+    p = sent[-1][1]
+    assert p["expectText"] == "uploaded" and p["timeoutMs"] == 30000 and p["report"] is False and sent[-1][2] == ipc.ACTION_TIMEOUT_S + 30, (p, sent[-1][2])
     run("browser_upload", {"tab_id": 5, "paths": [small, big], "selector": "#f"})
     assert "files" not in sent[-1][1], "over the cap: no base64 payload"
     # The fallback payload at the cap, as ipc sends it, still fits the browser's 1MB message limit

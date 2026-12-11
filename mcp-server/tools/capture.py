@@ -159,21 +159,19 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
     return Failed([summary] + out) if save_failed else out + [summary]
 
 
-@tool("browser_screenshot", "Screenshot a tab (works on background tabs, no need to activate). Returns the image plus a saved file path. "
-      "Crop to an element (selector or ref) or a clip box; full_page captures up to 8000px, tile=true returns the whole page as "
-      "several images (saved as <path>_1, _2…). Honors browser_set_viewport.", schema({
+@tool("browser_screenshot", "Screenshot a tab (background too): image + saved path. Crop with selector, ref or clip; "
+      "full_page up to 8000px, tile=true for all of it as several images.", schema({
     **TAB_ID,
-    "full_page": {"type": "boolean", "description": "Capture the whole scrollable page instead of the viewport", "default": False},
-    "tile": {"type": "boolean", "description": "With full_page: pages taller than 8000px come back as multiple images", "default": False},
-    "selector": {"type": "string", "description": "Crop to this element (scrolled into view inside scroll containers, scroll restored after)"},
+    "full_page": {"type": "boolean", "default": False},
+    "tile": {"type": "boolean", "default": False},
+    "selector": {"type": "string", "description": "Crop to this element"},
     **REF_PROP,
-    "clip": {"type": "object", "description": "Crop box in CSS px relative to the viewport (image px / dpr)",
+    "clip": {"type": "object", "description": "CSS px, viewport-relative",
              "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}},
              "required": ["width", "height"]},
     "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg"},
-    "path": {"type": "string", "description": "Where to save (absolute, not a hidden path or under ~/Library); default tab-manager-shot-<tab_id>-<ts>-<random>.<ext> "
-                                              "in the private runtime dir (~/Library/Application Support/tab-manager on macOS), pruned after a day"},
-    "overwrite": {"type": "boolean", "description": "With path: replace existing files (refused otherwise)", "default": False},
+    "path": {"type": "string", "description": "Absolute; default: the run dir, pruned after a day"},
+    "overwrite": {"type": "boolean", "default": False},
 }, ["tab_id"]))
 async def browser_screenshot(args: dict) -> list:
     if (err := tab_id_error(args)):
@@ -189,15 +187,14 @@ async def browser_screenshot(args: dict) -> list:
                       selector=args.get("selector"), ref=args.get("ref"), clip=clip, tile=args.get("tile", False), overwrite=overwrite)
 
 
-@tool("browser_set_viewport", "Emulate a viewport/device on a tab (works on background tabs, no focus change): width × height CSS px, "
-      "dpr, mobile (touch + mobile layout). Screenshots, actions and read_page then see that viewport. The override holds a "
-      "debugger session, so the debugging infobar stays visible until reset=true. No width/height and no reset = report the current state.", schema({
+@tool("browser_set_viewport", "Emulate a viewport (width x height CSS px, dpr, mobile) on a tab until reset=true "
+      "(the infobar shows meanwhile). No size and no reset: report the current one.", schema({
     **TAB_ID,
-    "width": {"type": "integer", "description": "CSS px, e.g. 390 / 768 / 1440"},
-    "height": {"type": "integer", "description": "CSS px, e.g. 844 / 1024 / 900"},
-    "dpr": {"type": "number", "description": "devicePixelRatio, default 1", "default": 1},
+    "width": {"type": "integer"},
+    "height": {"type": "integer"},
+    "dpr": {"type": "number", "default": 1},
     "mobile": {"type": "boolean", "default": False},
-    "reset": {"type": "boolean", "description": "Clear the override and release the debugger session", "default": False},
+    "reset": {"type": "boolean", "default": False},
 }, ["tab_id"]))
 async def browser_set_viewport(args: dict) -> list:
     tab_id = args.get("tab_id")

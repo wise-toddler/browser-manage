@@ -8,7 +8,7 @@ import time
 from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
 from tools import tool, schema, text, fail, ext_error, tab_id_error, out_path_error, write_out, as_list, TAB_ID
 
-INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
+INFOBAR = "Shows the debugging infobar."
 # Console/network reads return this many of the most recent matches by default
 READ_LIMIT = 100
 # A one-shot capture runs at most this long (debug.js DURATION_MAX_MS)
@@ -39,15 +39,12 @@ def _header(r: dict, noun: str) -> str:
     return h + (f"\nNote: {r['note']}" if r.get("note") else "")
 
 
-@tool("browser_debug", "Start, stop or check console + network capture on a tab. "
-      "start pins a debugger session and records console logs, exceptions, "
-      "browser log entries and network requests (last 500 each); reload=true reloads after enabling to capture from "
-      "page load; duration_ms makes it one-shot (capture that long, then stop so the infobar goes away; "
-      f"reads still work). {INFOBAR} Tabs where another extension has a frame refuse the debugger.", schema({
+@tool("browser_debug", "Start, stop or check console + network capture on a tab (last 500 each). reload=true "
+      f"captures from page load; duration_ms stops it after that long. {INFOBAR}", schema({
     **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "status"], "default": "status"},
-    "reload": {"type": "boolean", "description": "start only: reload the tab after enabling capture", "default": False},
-    "duration_ms": {"type": "integer", "description": f"start only: stop automatically after this long (max {DURATION_MAX_MS})"},
+    "reload": {"type": "boolean", "default": False},
+    "duration_ms": {"type": "integer", "description": f"max {DURATION_MAX_MS}"},
 }, ["tab_id"]))
 async def browser_debug(args: dict) -> list:
     tab_id = args.get("tab_id")
@@ -61,15 +58,14 @@ async def browser_debug(args: dict) -> list:
     return [text(json.dumps(result))]
 
 
-@tool("browser_read_console", "Read a tab's console: console.* calls, uncaught exceptions and browser log entries "
-      "(failed loads, violations). Starts capture if it isn't on (that first read only has messages logged so far). "
-      f"{INFOBAR}", schema({
+@tool("browser_read_console", "Read a tab's console (console.*, exceptions, browser log). Starts capture if off (the first "
+      f"read has only what came since). {INFOBAR}", schema({
     **TAB_ID,
-    "pattern": {"type": "string", "description": "Regex (case-insensitive) matched against message text and source URL; plain substring if not a valid regex"},
+    "pattern": {"type": "string", "description": "Regex on text and source URL"},
     "only_errors": {"type": "boolean", "default": False},
-    "page_only": {"type": "boolean", "description": "Hide other extensions' messages, DevTools hook banners and browser intervention/tracking-prevention notices", "default": True},
-    "limit": {"type": "integer", "description": "Most recent N matches", "default": READ_LIMIT},
-    "clear": {"type": "boolean", "description": "Empty the console buffer after reading", "default": False},
+    "page_only": {"type": "boolean", "description": "Hide extension/browser noise", "default": True},
+    "limit": {"type": "integer", "default": READ_LIMIT},
+    "clear": {"type": "boolean", "default": False},
 }, ["tab_id"]))
 async def browser_read_console(args: dict) -> list:
     tab_id = args.get("tab_id")
@@ -88,19 +84,16 @@ async def browser_read_console(args: dict) -> list:
     return [text("\n".join(lines))]
 
 
-@tool("browser_read_network", "Read a tab's network requests (method, status, type, size, duration, failure). "
-      "Pass request_id to get that response body (text decoded, capped 20KB; "
-      "with out_path the whole body is written to that file, binary bodies as bytes). "
-      "Starts capture if it isn't on; requests made before that aren't recorded (use browser_debug start with "
-      f"reload=true). {INFOBAR}", schema({
+@tool("browser_read_network", "Read a tab's network requests. request_id: that response's body (20KB; out_path writes all "
+      f"of it). Starts capture if off (browser_debug start reload=true catches the page load). {INFOBAR}", schema({
     **TAB_ID,
-    "url_pattern": {"type": "string", "description": "Substring the request URL must contain"},
-    "only_failed": {"type": "boolean", "description": "Only network errors and HTTP status >= 400", "default": False},
-    "limit": {"type": "integer", "description": "Most recent N matches", "default": READ_LIMIT},
-    "clear": {"type": "boolean", "description": "Empty the network buffer after reading", "default": False},
-    "request_id": {"type": "string", "description": "Return this request's response body instead of the list"},
-    "out_path": {"type": "string", "description": "With request_id: absolute file path to write the full body to (no 20KB cap); not a hidden path or under ~/Library"},
-    "overwrite": {"type": "boolean", "description": "With out_path: replace an existing file (refused otherwise)", "default": False},
+    "url_pattern": {"type": "string", "description": "URL substring"},
+    "only_failed": {"type": "boolean", "default": False},
+    "limit": {"type": "integer", "default": READ_LIMIT},
+    "clear": {"type": "boolean", "default": False},
+    "request_id": {"type": "string", "description": "Keep 1.10 as typed: --request_id='\"1.10\"'"},
+    "out_path": {"type": "string", "description": "Absolute; not hidden or under ~/Library"},
+    "overwrite": {"type": "boolean", "default": False},
 }, ["tab_id"]))
 async def browser_read_network(args: dict) -> list:
     tab_id = args.get("tab_id")
