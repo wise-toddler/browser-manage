@@ -1,7 +1,7 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
-import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, isDebuggerMissing, noDebuggerResult } from './cdp.js';
-import { sleep, serialByKey, waitForComplete } from './util.js';
+import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
+import { sleep, serialByKey, waitForComplete, stillLoading } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
@@ -133,8 +133,7 @@ onDebuggerDetach(({ tabId }) => {
 });
 chrome.tabs.onRemoved.addListener(tabId => { captures.delete(tabId); });
 
-const BLOCKED = "Console/network capture needs the debugger, which this tab refuses because another extension has a frame in it";
-const refusal = e => (isDebuggerMissing(e) ? noDebuggerResult('Console/network capture') : { error: isDebuggerUnavailable(e) ? BLOCKED : e.message });
+const refusal = e => (isDebuggerUnavailable(e) ? debuggerRefusal('Console/network capture', e) : { error: e.message });
 
 function status(tabId) {
   const cap = captures.get(tabId);
@@ -147,22 +146,23 @@ function status(tabId) {
 async function start(tabId, reload, durationMs) {
   const early = await serial(tabId, () => begin(tabId, reload));
   if (early) return early;
+  let loading = {};
   if (reload) {
     await sleep(300);
-    await waitForComplete(tabId, LOAD_WAIT_MS);
+    if (!(await waitForComplete(tabId, LOAD_WAIT_MS))) loading = stillLoading(LOAD_WAIT_MS);
   }
-  if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload };
+  if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload, ...loading };
   // One-shot: record for durationMs, then release the session so the infobar goes away; buffers stay readable
   await sleep(Math.min(durationMs, DURATION_MAX_MS));
   await stop(tabId);
-  return { ...status(tabId), started: true, reloaded: !!reload, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
+  return { ...status(tabId), started: true, reloaded: !!reload, ...loading, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
 }
 
 // Pin the session and turn the domains on: null once capturing, else the result to return (already on, error)
 async function begin(tabId, reload) {
   if (captures.get(tabId)?.active) return { ...status(tabId), already: true };
   try {
-    await pin(tabId);
+    await pin(tabId, 'capture');
   } catch (e) {
     return refusal(e);
   }
@@ -179,7 +179,7 @@ async function begin(tabId, reload) {
   } catch (e) {
     // The stopped capture this one replaced stays readable
     if (prev) captures.set(tabId, prev); else captures.delete(tabId);
-    unpin(tabId);
+    unpin(tabId, 'capture');
     return refusal(e);
   }
   return null;
@@ -195,7 +195,7 @@ async function end(tabId) {
   // Best effort: the session may be gone already, the unpin below usually ends it, and an inactive capture ignores
   // whatever events still arrive
   try { await withDebugger(tabId, async cmd => { await cmd('Network.disable'); await cmd('Log.disable'); }); } catch {}
-  unpin(tabId);
+  unpin(tabId, 'capture');
   return { capturing: false, stopped: true, console: cap.console.length, network: cap.network.size };
 }
 

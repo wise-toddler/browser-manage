@@ -67,8 +67,13 @@ browser-manage/
 ```
 
 ### Adding New Features
-1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`); an action that works inside the page also goes in `IN_PAGE` there (and in `ipc.IN_PAGE_ACTIONS`), a tab-level `browser_action` sub-action in `TAB_LEVEL_ACTIONS`
-2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
+1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`) as `{ inPage, run }`.
+   `inPage: true` when it works inside the tab's page (page scripts or the debugger): dispatch then refuses browser pages and
+   loads a never-loaded tab first. `false` for tab- or browser-level actions; a function of the payload when it depends on it.
+   registry.test fails for an entry without it. A new `browser_action` sub-action goes in `SUB_ACTIONS` (`src/actions.js`)
+   with `tabLevel` (true only when it acts through `chrome.tabs` and needs no page), plus the schema enum in `tools/actions.py`
+   (registry.test compares the two)
+2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
 3. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|py|py39`). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself. Releases bump only `extension/manifest.json` (pyproject reads its version from there)
 4. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
 5. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate

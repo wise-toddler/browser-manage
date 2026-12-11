@@ -101,13 +101,14 @@ export function domAction(p) {
 }
 
 // click text=...: the element a user means by that visible text, i.e. the nearest clickable ancestor of the best
-// match (Angular/React put the handler on a div around a <p>), marked with a one-off attribute so the normal
-// selector path clicks it. textContent, not innerText: a background tab that never painted can report empty innerText
-export function markByText(text) {
+// match (Angular/React put the handler on a div around a <p>), marked with the calling click's own attribute `mark`
+// (so concurrent text clicks never touch each other's marks, even on one element) for the normal selector path to
+// click; unmarkText removes it afterwards. textContent, not innerText: a background tab that never painted can
+// report empty innerText
+export function markByText(text, mark) {
   const clean = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const want = clean(text);
   if (!want) return { error: 'text is empty' };
-  const MARK = 'data-bm-text';
   // Same list as snapshotPage's find fallback (page_copies.test.mjs keeps the copies equal)
   const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
     '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
@@ -132,8 +133,6 @@ export function markByText(text) {
   const exact = [], partial = [];
   const add = (e, t) => { if (t === want) exact.push(e); else if (t.includes(want)) partial.push(e); };
   const scan = root => {
-    // Marks left by earlier calls go first, in every root (they can sit in shadow roots, where the click found them)
-    for (const old of root.querySelectorAll(`[${MARK}]`)) old.removeAttribute(MARK);
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n; (n = w.nextNode());) {
       if (!n.textContent.toLowerCase().includes(first)) continue;
@@ -160,8 +159,17 @@ export function markByText(text) {
   };
   const targets = [...new Set(found.map(clickableOf))];
   const target = targets.find(shown) || targets[0];
-  target.setAttribute(MARK, '1');
-  return { selector: `[${MARK}="1"]`, matches: targets.length };
+  target.setAttribute(mark, '');
+  return { selector: `[${mark}]`, matches: targets.length };
+}
+
+// Remove a text click's mark, wherever it sits (it can be inside a shadow root, where the click found it)
+export function unmarkText(mark) {
+  const clear = root => {
+    for (const e of root.querySelectorAll(`[${mark}]`)) e.removeAttribute(mark);
+    for (const x of root.querySelectorAll('*')) if (x.shadowRoot) clear(x.shadowRoot);
+  };
+  clear(document);
 }
 
 // Center of the element matching sel (open shadow roots included) after scrolling it into view, or null if absent

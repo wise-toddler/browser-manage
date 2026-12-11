@@ -17,6 +17,12 @@ export async function editTabs(fn, tries = 10) {
 
 export const CDP_TIMEOUT_MS = 8000;
 
+// A caller's number clamped into min..max; dflt when it's missing or not a finite number (NaN, Infinity, a string)
+export function clampNumber(v, min, max, dflt) {
+  const n = typeof v === 'number' ? v : NaN;
+  return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : dflt;
+}
+
 // What withTimeout rejects with. Checked by class, not message text: callers that re-word a timeout throw one too,
 // so the debugger session still gets dropped (cdp.js)
 export class TimeoutError extends Error {}
@@ -56,12 +62,16 @@ export async function waitForComplete(tabId, ms) {
   return false;
 }
 
+// The fields a result gets when its page was still loading after waiting ms for it (the url may not be final yet)
+export const stillLoading = ms => ({ loading: true, warning: `the page was still loading after ${ms / 1000}s; read it again before relying on it` });
+
 // Pages the browser keeps every extension out of (no debugger, no scripts): its own pages and the web stores
 const BROWSER_PAGE_RE = /^(chrome|edge|devtools|view-source|chrome-untrusted|about):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons)/;
 export const isBrowserPage = url => !!url && url !== 'about:blank' && BROWSER_PAGE_RE.test(url);
 
+// Hostname without a leading "www." (only there: "foowww.bar.com" keeps its letters)
 export function getDomainFromUrl(url) {
-  try { return new URL(url).hostname.replace('www.', ''); } catch { return ''; }
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
 
 // Agents (native callers) must opt in to anything that pulls the user's window or tab into focus;

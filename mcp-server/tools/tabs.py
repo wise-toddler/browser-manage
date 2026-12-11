@@ -150,6 +150,9 @@ async def open_tabs(args: dict) -> list:
         return fail(err, result)
     msg = f"Opened {result.get('opened', 0)} tabs"
     tab_ids = [i for i in as_list(result.get("tabIds")) if isinstance(i, int)]
+    # URLs the browser refused; the tabs that did open are still listed below
+    if failed := [f for f in as_list(result.get("failed")) if isinstance(f, dict)]:
+        msg += "; NOT opened: " + "; ".join(f"{f.get('url')} ({f.get('error')})" for f in failed)
     # Older extensions return only tabIds; strict=False because a URL the browser refused has no id
     opened = [t for t in as_list(result.get("tabs")) if isinstance(t, dict) and isinstance(t.get("tabId"), int)] \
         or [{"tabId": i, "url": u} for i, u in zip(tab_ids, urls, strict=False)]

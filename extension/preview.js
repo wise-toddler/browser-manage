@@ -1,5 +1,5 @@
 // Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage.
-// A module: it shares the hog list, duplicate rule and classifier maths with the worker through src/shared.js.
+// A module: the hog list, new-tab URLs, duplicate rule and classifier maths come from src/shared.js (the worker uses its hog list and feature maths too).
 // Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
 import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance } from './src/shared.js';
 // The pure helpers marked `export` are exported only for popup.test.mjs; the page itself never imports them
@@ -8,7 +8,6 @@ let allTabs = [];
 let memoryData = null;
 let staleData = [];
 let disposableData = [];
-let pendingChanges = null;
 let tabTrackingData = {};
 let currentView = 'all';
 let toastTimer = null;
@@ -25,14 +24,15 @@ function send(action, payload = {}) {
 // A reply that should be a list: anything else (an { error } reply) shows as empty
 const asList = r => (Array.isArray(r) ? r : []);
 
+// A user action that can fail (the worker gone, a tab closed meanwhile, a refused storage write): the failure shows
+// as a toast instead of an unhandled rejection nobody sees
+const guard = fn => (...args) => Promise.resolve().then(() => fn(...args)).catch(e => showToast('Error: ' + (e?.message || e)));
+
 // --- Data loading ---
 
 async function init() {
   try {
-    // Load tabs and pending changes in parallel
-    const [tabs, pending] = await Promise.all([send('getTabs'), send('getPendingChanges')]);
-    allTabs = asList(tabs);
-    pendingChanges = pending?.error ? null : pending;
+    allTabs = asList(await send('getTabs'));
 
     // Set profile badge
     const data = await chrome.storage.local.get(['profileId', 'profileName']);
@@ -42,7 +42,6 @@ async function init() {
 
     renderStats();
     renderStatsLoading();
-    renderPending();
     renderTabs();
     updateTabCounts();
 
@@ -79,8 +78,8 @@ async function loadExtendedData() {
     $('stat-decisions').textContent = decisionLog.length;
 
     updateTabCounts();
-    // Re-render if on a filtered view
-    if (currentView !== 'all') renderTabs();
+    // Re-render the current view, "all" included: its temperature, idle and dispose badges come from this data
+    renderTabs();
 
     // Update stale stat
     renderStaleStat();
@@ -95,6 +94,8 @@ async function loadExtendedData() {
 async function loadMemory() {
   $('stat-memory').textContent = '...';
   memoryData = await send('getTabsWithMemory');
+  // No debugger, or the scan failed: say why (an unsupported reply still lists the tabs, hogs by URL)
+  if (memoryData?.error) showToast('Error: ' + memoryData.error);
   const gb = memoryData?.total_memory_gb;
   const memCard = $('stat-memory').closest('.stat-card');
   $('stat-memory').textContent = gb != null ? gb + 'G' : '-';
@@ -206,18 +207,6 @@ function rerender() {
   renderTabs();
 }
 
-function renderPending() {
-  const banner = $('pending-banner');
-  const closeCount = pendingChanges?.toClose?.length || 0;
-  const groupCount = Object.keys(pendingChanges?.groups || {}).length;
-  if (!closeCount && !groupCount) {
-    banner.style.display = 'none';
-    return;
-  }
-  $('pending-text').textContent = `${closeCount} to close, ${groupCount} groups to create`;
-  banner.style.display = 'flex';
-}
-
 function tabsForView(view) {
   switch (view) {
     case 'hogs': return hogTabs();
@@ -303,19 +292,21 @@ export function temperature(idleMins) {
 
 // --- Tab row actions ---
 
-// Close tab buttons
+// Close tab buttons. Through the worker, like Close Duplicates: retried while the user drags a tab, and logged as
+// the extension's close
 async function closeTab(tabId) {
-  await chrome.tabs.remove(tabId);
+  const r = await send('closeTabs', { tabIds: [tabId] });
+  if (r?.error) { showToast('Error: ' + r.error); return; }
   dropTabs([tabId]);
   rerender();
   showToast('Tab closed');
 }
 
 // Click to activate tab
-function activateTab(tabId) {
-  chrome.tabs.update(tabId, { active: true });
+async function activateTab(tabId) {
+  await chrome.tabs.update(tabId, { active: true });
   const tab = allTabs.find(t => t.id === tabId);
-  if (tab) chrome.windows.update(tab.windowId, { focused: true });
+  if (tab) await chrome.windows.update(tab.windowId, { focused: true });
 }
 
 // --- Event wiring ---
@@ -325,11 +316,11 @@ $('tab-list').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-tab-id]');
   if (btn) {
     const tabId = parseInt(btn.dataset.tabId);
-    if (btn.classList.contains('btn-close-tab')) closeTab(tabId);
+    if (btn.classList.contains('btn-close-tab')) guard(closeTab)(tabId);
     return;
   }
   const item = e.target.closest('.tab-item');
-  if (item) activateTab(parseInt(item.dataset.tabId));
+  if (item) guard(activateTab)(parseInt(item.dataset.tabId));
 });
 
 // Hide favicons that fail to load. The MV3 popup CSP blocks inline onerror; error doesn't bubble, so capture
@@ -345,10 +336,10 @@ $('tabs-nav').addEventListener('click', (e) => {
   btn.classList.add('active');
   currentView = btn.dataset.view;
   renderTabs();
-  if (currentView === 'hogs') loadMemory();
+  if (currentView === 'hogs') guard(loadMemory)();
 });
 
-$('stat-memory').closest('.stat-card').addEventListener('click', () => loadMemory());
+$('stat-memory').closest('.stat-card').addEventListener('click', guard(loadMemory));
 
 // Disable an action button with a busy label while fn runs
 async function withBusy(btn, busyLabel, fn) {
@@ -364,16 +355,16 @@ async function withBusy(btn, busyLabel, fn) {
 }
 
 // Profile name: Enter saves it (agents can then pass --profile=<name>)
-$('profile-name').addEventListener('keydown', async (e) => {
+$('profile-name').addEventListener('keydown', guard(async (e) => {
   if (e.key !== 'Enter') return;
   const r = await send('setProfileName', { name: $('profile-name').value });
   if (r?.error) { showToast('Error: ' + r.error); return; }
   $('profile-name').value = r?.name || '';
   showToast(r?.name ? `Profile named "${r.name}"` : 'Profile name cleared');
-});
+}));
 
 // Close duplicates
-$('btn-dupes').addEventListener('click', () => withBusy($('btn-dupes'), 'Finding...', async () => {
+$('btn-dupes').addEventListener('click', guard(() => withBusy($('btn-dupes'), 'Finding...', async () => {
   const toClose = findDuplicates(allTabs);
   if (toClose.length === 0) {
     showToast('No duplicates found');
@@ -385,29 +376,19 @@ $('btn-dupes').addEventListener('click', () => withBusy($('btn-dupes'), 'Finding
   dropTabs(toClose);
   rerender();
   showToast(`Closed ${toClose.length} duplicate tabs`);
-}));
+})));
 
 // Refresh
-$('btn-refresh').addEventListener('click', async () => {
+$('btn-refresh').addEventListener('click', guard(async () => {
   $('tab-list').innerHTML = '<div class="loading"><div class="spinner"></div>Refreshing...</div>';
-  await reloadTabs();
-  showToast('Refreshed');
-});
-
-// Apply pending changes
-$('apply-btn').addEventListener('click', async () => {
-  const result = await send('applyChanges');
-  if (result?.error) {
-    showToast('Error: ' + result.error);
-    return;
+  try {
+    await reloadTabs();
+  } catch (e) {
+    renderListMessage(`Error: ${e.message}`);
+    throw e;
   }
-  dropTabs(pendingChanges?.toClose || []);
-  pendingChanges = null;
-  renderPending();
-  allTabs = asList(await send('getTabs'));
-  rerender();
-  showToast('Changes applied');
-});
+  showToast('Refreshed');
+}));
 
 // --- Script allowlist: the only place it can be edited (deliberately not exposed over MCP) ---
 const DOMAIN_RE = /^(\*|([a-z0-9-]+\.)+[a-z]{2,}|localhost|\d{1,3}(\.\d{1,3}){3})$/;
@@ -428,25 +409,25 @@ async function renderScriptAllowlist() {
 }
 
 // Remove buttons: one delegated handler, like the tab list (the list is re-rendered on every change)
-$('script-allow-list').addEventListener('click', async (e) => {
+$('script-allow-list').addEventListener('click', guard(async (e) => {
   const btn = e.target.closest('[data-domain]');
   if (!btn) return;
   const cur = await getScriptAllowlist();
   await chrome.storage.local.set({ scriptAllowlist: cur.filter(x => x !== btn.dataset.domain) });
-  renderScriptAllowlist();
-});
+  await renderScriptAllowlist();
+}));
 
-$('script-allow-add').addEventListener('click', async () => {
+$('script-allow-add').addEventListener('click', guard(async () => {
   const input = $('script-allow-input');
   const domain = input.value.trim().toLowerCase().replace(/^https?:\/\//, '').split(/[/:]/)[0].replace(/^www\./, '');
   if (!DOMAIN_RE.test(domain)) { showToast('Enter a domain like example.com, or * for all sites'); return; }
   const scriptAllowlist = await getScriptAllowlist();
   await chrome.storage.local.set({ scriptAllowlist: [...new Set([...scriptAllowlist, domain])] });
   input.value = '';
-  renderScriptAllowlist();
+  await renderScriptAllowlist();
   showToast(`Scripts allowed on ${domain}`);
-});
-renderScriptAllowlist();
+}));
+guard(renderScriptAllowlist)();
 
 // --- Helpers ---
 

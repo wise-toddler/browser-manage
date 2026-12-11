@@ -1,7 +1,7 @@
 // --- Viewport / device emulation for a tab (works on background tabs, no focus change) ---
 // Emulation lives in the debugger session: the override disappears the moment it detaches, so a tab
 // with an override keeps its session pinned until reset (the debugging infobar stays up meanwhile)
-import { withDebugger, pin, unpin, evalValue, onDebuggerDetach, isDebuggerUnavailable, isDebuggerMissing, noDebuggerResult } from './cdp.js';
+import { withDebugger, pin, unpin, evalValue, onDebuggerDetach, isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
 import { serialByKey } from './util.js';
 
 const overrides = new Map(); // tabId -> { width, height, dpr, mobile }
@@ -14,6 +14,20 @@ export const getViewportOverride = tabId => overrides.get(tabId) || null;
 onDebuggerDetach(({ tabId }) => overrides.delete(tabId));
 
 const MEASURE = '({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, touch: navigator.maxTouchPoints > 0 })';
+
+// Sane emulated viewports only, checked before any CDP call: the browser renders the whole emulated surface, and a
+// 40000px one (with a screenshot after it) crashed the whole browser (a CHECK in its main process)
+const SIZE_MIN = 100, SIZE_MAX = 7680, DPR_MIN = 0.5, DPR_MAX = 4;
+// Device px per side (CSS px x dpr), the GPU texture limit
+const DEVICE_MAX = 16384;
+
+// What's wrong with a requested viewport, or null
+function badViewport(width, height, dpr) {
+  if (![width, height].every(n => Number.isInteger(n) && n >= SIZE_MIN && n <= SIZE_MAX)) return `width and height must be whole CSS px in ${SIZE_MIN}..${SIZE_MAX}`;
+  if (!(typeof dpr === 'number' && dpr >= DPR_MIN && dpr <= DPR_MAX)) return `dpr must be ${DPR_MIN}..${DPR_MAX}`;
+  if (width * dpr > DEVICE_MAX || height * dpr > DEVICE_MAX) return `width x dpr and height x dpr must stay within ${DEVICE_MAX} device px`;
+  return null;
+}
 
 const measure = cmd => evalValue(cmd, MEASURE);
 
@@ -34,17 +48,17 @@ async function applyViewport(tabId, p) {
         return measure(cmd);
       });
       overrides.delete(tabId);
-      unpin(tabId);
+      unpin(tabId, 'viewport');
       return { ok: true, viewport: null, measured };
     }
     if (p.width == null && p.height == null) {
       return { viewport: current, measured: await withDebugger(tabId, measure) };
     }
-    const width = Math.round(+p.width), height = Math.round(+p.height), dpr = p.dpr == null ? 1 : +p.dpr;
-    if (!(width >= 100 && width <= 5000 && height >= 100 && height <= 5000)) return { error: 'width and height must be 100..5000 CSS px' };
-    if (!(dpr >= 0.5 && dpr <= 4)) return { error: 'dpr must be 0.5..4' };
+    const { width, height } = p, dpr = p.dpr ?? 1;
+    const bad = badViewport(width, height, dpr);
+    if (bad) return { error: bad };
     const v = { width, height, dpr, mobile: !!p.mobile };
-    if (!current) await pin(tabId);
+    if (!current) await pin(tabId, 'viewport');
     try {
       const measured = await withDebugger(tabId, async cmd => {
         await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: v.mobile, screenWidth: width, screenHeight: height });
@@ -54,12 +68,10 @@ async function applyViewport(tabId, p) {
       overrides.set(tabId, v);
       return { ok: true, viewport: v, measured, note: 'Override stays (debugging infobar visible) until browser_set_viewport reset=true' };
     } catch (e) {
-      if (!current) unpin(tabId);
+      if (!current) unpin(tabId, 'viewport');
       throw e;
     }
   } catch (e) {
-    if (isDebuggerMissing(e)) return noDebuggerResult('Viewport emulation');
-    if (isDebuggerUnavailable(e)) return { error: "Viewport emulation needs the debugger, which is blocked by another extension's frame in this tab" };
-    return { error: e.message };
+    return isDebuggerUnavailable(e) ? debuggerRefusal('Viewport emulation', e) : { error: e.message };
   }
 }
