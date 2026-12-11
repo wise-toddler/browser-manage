@@ -1,28 +1,104 @@
 #!/bin/bash
-# Run every check: lint, browserless node tests, headless-Chrome tests, Python tests. Usage: scripts/test.sh [lint|js|chrome|py]
+# Run every check: lint, browserless node tests, headless-Chrome tests, Python tests, host.py under Python 3.9.
+# Usage: scripts/test.sh [all|lint|js|chrome|py|py39]. CI runs these same targets, so a check or test file added here runs there too.
+# Test files are found by glob (extension/*.test.{mjs,js}, mcp-server/tests/test_*.py); a node test that reads
+# process.env.CHROME is a Chrome test. Works with the stock macOS bash 3.2 and without GNU coreutils.
+# Env: CHROME=/path (else found), ALLOW_SKIP_CHROME=1 (no Chrome: skip that suite instead of failing),
+#      SKIP_TESTS="a.test.mjs ..." (basenames to skip, printed), PY39=/path (a Python 3.9 for py39)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 what="${1:-all}"
+RUFF_VERSION=0.17.7
 run() { echo "== $*"; "$@"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+case "$what" in all|lint|js|chrome|py|py39) ;; *) fail "unknown target '$what' (all|lint|js|chrome|py|py39)" ;; esac
+want() { [[ $what == all || $what == "$1" ]]; }
 
-if [[ $what == all || $what == lint ]]; then
-  run uvx ruff check mcp-server native-host
+# bounded SECS CMD...: GNU timeout, else Homebrew's gtimeout, else a perl watchdog (stock macOS has perl, not timeout).
+# All three send SIGTERM first (the Chrome tests clean up on it) and exit 124 on a timeout
+bounded() {
+  local secs=$1; shift
+  if command -v timeout >/dev/null; then timeout "$secs" "$@"
+  elif command -v gtimeout >/dev/null; then gtimeout "$secs" "$@"
+  else
+    perl -MPOSIX=WNOHANG -e 'my $s = shift; my $pid = fork() // die "fork: $!";
+      if (!$pid) { exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!" }
+      $SIG{ALRM} = sub { print STDERR "timed out after ${s}s: @ARGV\n"; kill "TERM", $pid;
+        for (1 .. 50) { exit 124 if waitpid($pid, WNOHANG) > 0; select(undef, undef, undef, 0.1) } kill "KILL", $pid; exit 124 };
+      alarm $s; waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$secs" "$@"
+  fi
+}
+
+skipped() { [[ " ${SKIP_TESTS:-} " == *" $(basename "$1") "* ]] && echo "== SKIP $1 (SKIP_TESTS)"; }
+is_chrome_test() { grep -q 'process\.env\.CHROME' "$1"; }
+
+if want lint; then
+  run uvx "ruff@$RUFF_VERSION" check mcp-server native-host
+  echo "== node --check extension JS"
   for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do node --check "$f"; done
+  if command -v shellcheck >/dev/null; then run shellcheck native-host/install.sh scripts/test.sh
+  else echo "== shellcheck not installed: skipped (CI runs it)"; fi
 fi
-if [[ $what == all || $what == js ]]; then
+if want js; then
+  n=0
   for t in extension/*.test.mjs extension/*.test.js; do
-    case "$t" in *page.test.mjs|*capture.test.mjs) continue ;; esac
-    run timeout 60 node "$t"
+    is_chrome_test "$t" && continue
+    skipped "$t" && continue
+    run bounded 60 node "$t"; n=$((n + 1))
   done
+  ((n > 0)) || fail "no browserless node tests found"
 fi
-if [[ $what == all || $what == chrome ]]; then
-  # Real headless Chrome (CHROME=/path overrides); each test cleans up its own Chrome and temp profile
-  run timeout 120 node extension/page.test.mjs
-  run timeout 180 node extension/capture.test.mjs
+if want chrome; then
+  # Real headless Chrome; each test cleans up its own Chrome and temp profile (also on SIGTERM)
+  if [[ -z ${CHROME:-} ]]; then
+    for c in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" google-chrome google-chrome-stable chromium chromium-browser; do
+      if [[ -x $c ]] || command -v "$c" >/dev/null; then CHROME=$(command -v "$c" || echo "$c"); break; fi
+    done
+  fi
+  if [[ -n ${CHROME:-} && -x $CHROME ]]; then
+    export CHROME
+    run "$CHROME" --version
+    n=0
+    for t in extension/*.test.mjs extension/*.test.js; do
+      is_chrome_test "$t" || continue
+      skipped "$t" && continue
+      run bounded 180 node "$t"; n=$((n + 1))
+    done
+    ((n > 0)) || [[ -n ${SKIP_TESTS:-} ]] || fail "no Chrome tests found"
+  elif [[ ${ALLOW_SKIP_CHROME:-} == 1 ]]; then
+    echo "== SKIP chrome suite: no Chrome found (ALLOW_SKIP_CHROME=1)"
+  else
+    fail "Chrome not found${CHROME:+ at $CHROME}: set CHROME=/path/to/chrome, or ALLOW_SKIP_CHROME=1 to skip the Chrome tests"
+  fi
 fi
-if [[ $what == all || $what == py ]]; then
+if want py; then
   # TAB_MANAGER_DIR keeps the tests away from the live hosts' sockets and registry
   export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d)}"
-  for t in mcp-server/tests/test_*.py; do (cd mcp-server && run timeout 300 uv run python3 "tests/$(basename "$t")"); done
+  n=0
+  for t in mcp-server/tests/test_*.py; do
+    skipped "$t" && continue
+    (cd mcp-server && run bounded 300 uv run --locked python3 "tests/$(basename "$t")"); n=$((n + 1))
+  done
+  ((n > 0)) || fail "no Python tests found"
+fi
+# host.py must keep starting on the macOS system Python (3.9): import it in-process, then run the host IPC tests with
+# the host under 3.9 (the tests themselves run on the server's Python, which needs 3.10+)
+if want py39; then
+  py39=${PY39:-}
+  if [[ -z $py39 ]]; then
+    for c in python3.9 /usr/bin/python3; do
+      if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 9))' 2>/dev/null; then py39=$(command -v "$c"); break; fi
+    done
+  fi
+  if [[ -n $py39 ]]; then
+    "$py39" -c 'import sys; assert sys.version_info[:2] == (3, 9), sys.version' || fail "PY39=$py39 is not Python 3.9"
+    export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d)}"
+    run bounded 60 "$py39" -B mcp-server/tests/test_host_frames.py
+    (cd mcp-server && export BM_HOST_PYTHON="$py39" && run bounded 300 uv run --locked python3 tests/test_host_ipc.py)
+  elif [[ $what == py39 ]]; then
+    fail "no Python 3.9 found: set PY39=/path/to/python3.9"
+  else
+    echo "== SKIP py39: no Python 3.9 found (set PY39=/path; CI runs it)"
+  fi
 fi
 echo "== all checks passed ($what)"

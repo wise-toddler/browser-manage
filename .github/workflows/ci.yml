@@ -8,11 +8,14 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a PR replaces its run; runs on main all finish
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
+# Every job runs a scripts/test.sh target, which finds the test files by glob: a new test file runs here without
+# editing this file, and `scripts/test.sh` locally runs the same checks
 jobs:
   lint:
     runs-on: ubuntu-24.04
@@ -23,72 +26,42 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: ruff (rules in ruff.toml at the repo root)
-        run: uvx ruff@0.17.7 check mcp-server native-host
-      - name: JS syntax
-        run: for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do node --check "$f"; done
-      - name: shellcheck
-        run: shellcheck native-host/install.sh
-      - name: Versions agree (drop once pyproject reads the version from manifest.json)
-        run: |
-          python3 - <<'EOF'
-          import json, re
-          ext = json.load(open("extension/manifest.json"))["version"]
-          m = re.search(r'^version\s*=\s*"([^"]+)"', open("mcp-server/pyproject.toml").read(), re.M)
-          assert m is None or m.group(1) == ext, f"pyproject {m.group(1)} != manifest {ext}"
-          print("version", ext)
-          EOF
+      - name: ruff (pinned in test.sh, rules in ruff.toml), node --check, shellcheck
+        run: scripts/test.sh lint
 
   node-unit:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: extension
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24   # >= 22.4: global WebSocket + ESM syntax detection for src/*.js
-      - name: Browserless tests
-        run: |
-          for t in cdp.test.mjs debug.test.mjs host_allowed.test.js registry.test.mjs tracking.test.mjs; do
-            echo "::group::$t"; timeout 60 node "$t"; echo "::endgroup::"
-          done
+      - name: Browserless tests (every extension/*.test.* that doesn't need Chrome)
+        run: scripts/test.sh js
 
   node-chrome:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            chrome: /usr/bin/google-chrome
-          - os: macos-15   # the owner's platform; free on a public repo; Chrome sits at the tests' default path
-            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        os: [ubuntu-24.04, macos-15]   # macOS: the owner's platform; free on a public repo
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    env:
-      CHROME: ${{ matrix.chrome }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Chrome is there (the tests exit 0 with SKIP otherwise)
-        run: test -x "$CHROME" && "$CHROME" --version
       - name: Let Chrome's sandbox start on Ubuntu 24.04 (AppArmor blocks unprivileged user namespaces)
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # macOS runners have no `timeout` command: steps are bounded with timeout-minutes instead
-      - name: page.test
-        timeout-minutes: 3
-        run: node extension/page.test.mjs
+      # test.sh finds the runner's Chrome and fails (not skips) when there is none.
       # capture.test drives a hidden tab, and headless Chrome on Linux never paints one after viewport emulation
       # (captureScreenshot hangs there). Hidden-tab behaviour is what users hit on macOS, so it runs there
-      - name: capture.test
-        if: runner.os == 'macOS'
-        timeout-minutes: 4
-        run: node extension/capture.test.mjs
+      - name: Headless-Chrome tests
+        env:
+          SKIP_TESTS: ${{ runner.os == 'Linux' && 'capture.test.mjs' || '' }}
+        run: scripts/test.sh chrome
 
   python:
     runs-on: ubuntu-24.04
@@ -97,9 +70,6 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10", "3.13"]
-    defaults:
-      run:
-        working-directory: mcp-server
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -107,9 +77,25 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: mcp-server/uv.lock
-      - run: uv sync --locked
       - name: Tests (plain scripts, not pytest)
-        run: |
-          for t in tests/test_*.py; do
-            echo "::group::$t"; timeout 120 uv run --locked python3 "$t"; echo "::endgroup::"
-          done
+        run: scripts/test.sh py
+
+  host-py39:
+    # Native messaging can start host.py with the macOS system Python (3.9), so the host must stay 3.9-safe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        id: py39
+        with:
+          python-version: "3.9"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"   # the test client and the MCP server side
+          enable-cache: true
+          cache-dependency-glob: mcp-server/uv.lock
+      - name: host.py imported and run as the native host under Python 3.9
+        env:
+          PY39: ${{ steps.py39.outputs.python-path }}
+        run: scripts/test.sh py39

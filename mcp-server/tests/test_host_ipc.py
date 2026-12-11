@@ -20,6 +20,8 @@ os.environ["TAB_MANAGER_DIR"] = TMP
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.dirname(HERE)
 HOST = os.path.join(os.path.dirname(SERVER_DIR), "native-host", "host.py")
+# The interpreter the host runs under: scripts/test.sh py39 sets it to a Python 3.9 (the macOS system Python)
+HOST_PYTHON = os.environ.get("BM_HOST_PYTHON") or sys.executable
 sys.path.insert(0, SERVER_DIR)
 
 import ipc  # noqa: E402
@@ -61,7 +63,7 @@ class FakeExtension:
     """Drives host.py over its stdin/stdout like the browser does."""
 
     def __init__(self):
-        self.proc = subprocess.Popen([sys.executable, HOST, "chrome-extension://test/"], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([HOST_PYTHON, HOST, "chrome-extension://test/"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, env={**os.environ, "TAB_MANAGER_DIR": TMP})
         self.lock = threading.Lock()
         self.send({"action": "identify", "payload": {"browser": "edge", "profile": "testprof", "name": "Work"}})
@@ -183,6 +185,7 @@ def check_host_restart(ext, sock):
 
 
 def main():
+    print("host runs under", subprocess.run([HOST_PYTHON, "-c", "import sys; print(sys.version.split()[0])"], capture_output=True, text=True).stdout.strip())
     ext = FakeExtension()
     assert wait_for(lambda: entry() and entry().get("sock") and os.path.exists(entry()["sock"])), "host never registered a socket"
     sock = entry()["sock"]
