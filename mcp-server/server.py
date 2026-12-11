@@ -33,9 +33,11 @@ async def list_tools():
     return [entry.tool for entry in REGISTRY.values()]
 
 
-async def call_tool(name: str, arguments: dict):
-    """Run a tool by name; content list (bm.py, tests and ad-hoc scripts call this directly)."""
-    return await dispatch(name, arguments)
+async def call_tool(name: str, arguments: dict) -> list:
+    """Run a tool by name on a worker thread; content list (bm.py, tests and ad-hoc scripts call this directly)."""
+    # Handlers block on extension IPC (up to a minute on a stuck tab): each call gets its own thread and event loop,
+    # so other calls, tools/list and cancellation are still served meanwhile
+    return await asyncio.to_thread(lambda: asyncio.run(dispatch(name, arguments)))
 
 
 async def _on_list_tools(ctx, params):

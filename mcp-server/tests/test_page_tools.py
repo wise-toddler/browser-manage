@@ -159,6 +159,39 @@ with tempfile.TemporaryDirectory() as d:
     ipc.REGISTRY_FILE = registry_file
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
 
+# Tool calls run off the event loop: two slow calls overlap, and the loop keeps ticking while they block on IPC
+import tools.tabs as tabs  # noqa: E402
+
+
+def slow_send(action, payload, timeout=10, profile=None):
+    """An extension call that blocks like a busy tab."""
+    time.sleep(0.5)
+    return {"ok": action}
+
+
+async def overlapped():
+    """Two concurrent call_tool()s plus a ticker; (elapsed s, ticks, results)."""
+    ticks = 0
+
+    async def tick():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.05)
+            ticks += 1
+    ticker = asyncio.create_task(tick())
+    t0 = time.time()
+    out = await asyncio.gather(server.call_tool("browser_get_tab_activity", {"profile": "p"}),
+                               server.call_tool("browser_get_stale_tabs", {"profile": "p"}))
+    ticker.cancel()
+    return time.time() - t0, ticks, out
+
+
+tabs.send_extension_command = slow_send
+elapsed, ticks, out = asyncio.run(overlapped())
+assert elapsed < 0.9 and ticks >= 5, (elapsed, ticks)
+assert [json.loads(o[0].text) for o in out] == [{"ok": "getTabActivity"}, {"ok": "getStaleTabs"}], out
+print(f"PASS two slow tool calls overlap ({elapsed:.2f}s for 2 x 0.5s) and the loop stays live ({ticks} ticks)")
+
 # A lost answer: a ping tells a stuck command (extension alive) from a silent extension; reads are retried once it's back
 replies = []
 ipc.send_to_entry = lambda entry, action, payload, timeout=10: replies.pop(0)
