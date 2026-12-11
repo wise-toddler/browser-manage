@@ -65,7 +65,7 @@ def main():
                 assert isinstance(out, list) and out and all(getattr(c, "type", None) in ("text", "image") for c in out), out
             except Exception:
                 failures.append(f"{name} with {value!r:.60}: {traceback.format_exc().strip().splitlines()[-1]}")
-        tools.record._discard(1)
+        tools.record._discard_all()
     assert not failures, "\n".join(failures)
     print(f"PASS all {len(REGISTRY)} tools return content for {len(ODD)} odd extension results (wrong types, null fields)")
 

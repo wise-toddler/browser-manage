@@ -302,7 +302,7 @@ def main():
         assert isinstance(out, list) and out, (n, out)
         bad = [c.text for c in out if getattr(c, "text", "").startswith(("Error", "Screenshot error"))]
         assert not bad, (n, bad)
-    tools.record._discard(1)
+    tools.record._discard_all()
     print(f"PASS all {len(names)} tools dispatch through the registry")
 
     check_bad_requests(ext)

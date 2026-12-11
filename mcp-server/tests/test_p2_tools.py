@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 
 # Must be set before ipc/tools import: default screenshot and recording files land here, never in the live dir
 os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-tools-")
@@ -136,7 +137,7 @@ def test_record():
     run("browser_action", {"tab_id": 7, "action": "key", "key": "Enter", "profile": "edge-aaa", "screenshot": False})  # no frame
     run("browser_screenshot", {"tab_id": 7, "profile": "edge-zzz"})  # another profile's tab 7: not this recording
     run("browser_screenshot", {"tab_id": 8, "profile": "edge-aaa"})  # another tab
-    rec = record.RECORDINGS[7]
+    rec = record.RECORDINGS[("edge-aaa", 7)]
     assert [f["label"] for f in rec["frames"]] == ["start", "click #go", "type 'hello'"], rec["frames"]
     assert rec["frames"][1]["at"] == {"x": 100, "y": 50} and rec["frames"][1]["dpr"] == DPR
     assert "recording, 3 frame(s)" in texts(run("browser_record", {"tab_id": 7, "action": "status"}))[0]
@@ -160,10 +161,38 @@ def test_record():
     assert abs(plain[0] - plain[1]) < 30, plain  # no marker on the start frame (grey, not red)
     frames_dir = rec["dir"]
     run("browser_record", {"tab_id": 7, "action": "start", "profile": "edge-aaa"})  # restart discards old frames
-    assert not os.path.exists(frames_dir) and len(record.RECORDINGS[7]["frames"]) == 1
+    assert not os.path.exists(frames_dir) and len(record.RECORDINGS[("edge-aaa", 7)]["frames"]) == 1
     os.remove(path)
-    record._discard(7)
+    record._discard_all()
     print("PASS record: frames from start/action screenshots only (right tab+profile, not after stop), labels, GIF 3 frames 960px, red click ring at (120,60), durations 800/800/2000")
+
+
+def test_record_keys():
+    # Same tab id in two profiles, one name a substring of the other: two recordings, each gets only its own frames
+    for p in ("edge-aaa", "edge-aaab"):
+        run("browser_record", {"tab_id": 7, "action": "start", "profile": p})
+    run("browser_screenshot", {"tab_id": 7, "profile": "edge-aaab"})
+    assert [len(record.RECORDINGS[(p, 7)]["frames"]) for p in ("edge-aaa", "edge-aaab")] == [1, 2], record.RECORDINGS
+    assert texts(run("browser_record", {"tab_id": 7, "action": "status"}))[0].startswith("Error: tab 7 is recorded in several profiles")
+    run("browser_record", {"tab_id": 7, "action": "stop", "profile": "edge-aaa"})
+    assert "recording, 2 frame(s)" in texts(run("browser_record", {"tab_id": 7, "action": "status", "profile": "edge-aaab"}))[0]
+    # A profile arg names its registry entry: 'work' and the key it resolves to are one recording
+    resolve = record.resolve_profile
+    record.resolve_profile = lambda p: {"browser": "edge", "profile": "54f24d93"} if p in ("work", "edge-54f24d93") else None
+    assert record._key("work", 7) == record._key("edge-54f24d93", 7) == ("edge-54f24d93", 7) != record._key("edge-aaa", 7)
+    record.resolve_profile = resolve
+    # Frames from many threads at once: each gets its own number and file
+    rec = record.RECORDINGS[("edge-aaab", 7)]
+    shot = {"data": fake_jpeg((10, 10, 10)), "format": "jpeg"}
+    threads = [threading.Thread(target=record.on_capture, args=(7, "edge-aaab", shot, f"t{i}", None)) for i in range(20)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    files = [f["file"] for f in rec["frames"]]
+    assert len(files) == 22 and len(set(files)) == 22 and all(os.path.exists(f) for f in files), files
+    dirs = [r["dir"] for r in record.RECORDINGS.values()]
+    record._discard_all()
+    assert not record.RECORDINGS and not any(os.path.exists(d) for d in dirs)
+    print("PASS record keys: per profile + tab (no substring collisions, popup name = its key), 20 concurrent frames all kept, cleanup")
 
 
 def test_shot_paths():
@@ -247,6 +276,7 @@ def test_debug_output():
 
 test_batch()
 test_record()
+test_record_keys()
 test_shot_paths()
 test_shot_errors()
 test_sheets_steps()
