@@ -4,7 +4,8 @@
 # Test files are found by glob (extension/*.test.{mjs,js}, mcp-server/tests/test_*.py); a node test that reads
 # process.env.CHROME is a Chrome test. Works with the stock macOS bash 3.2 and without GNU coreutils.
 # Env: CHROME=/path (else found), ALLOW_SKIP_CHROME=1 (no Chrome: skip that suite instead of failing),
-#      SKIP_TESTS="a.test.mjs ..." (basenames to skip, printed), PY39=/path (a Python 3.9 for py39)
+#      SKIP_TESTS="a.test.mjs ..." (basenames to skip, printed), PY39=/path (a Python 3.9 for py39),
+#      COVERAGE=1 (py under coverage.py, report + floor from mcp-server/.coveragerc)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 what="${1:-all}"
@@ -74,12 +75,22 @@ fi
 if want py; then
   # TAB_MANAGER_DIR keeps the tests away from the live hosts' sockets and registry
   export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d)}"
+  # COVERAGE=1: run them under coverage.py (mcp-server/.coveragerc; uv fetches it for this run, not a project dependency)
+  py=(uv run --locked python3)
+  cov=(uv run --locked --with "coverage>=7.10" python3 -m coverage)
+  if [[ ${COVERAGE:-} == 1 ]]; then
+    export COVERAGE_FILE="$TAB_MANAGER_DIR/.coverage"
+    py=("${cov[@]}" run)
+  fi
   n=0
   for t in mcp-server/tests/test_*.py; do
     skipped "$t" && continue
-    (cd mcp-server && run bounded 300 uv run --locked python3 "tests/$(basename "$t")"); n=$((n + 1))
+    (cd mcp-server && run bounded 300 "${py[@]}" "tests/$(basename "$t")"); n=$((n + 1))
   done
   ((n > 0)) || fail "no Python tests found"
+  if [[ ${COVERAGE:-} == 1 ]]; then
+    (cd mcp-server && "${cov[@]}" combine -q && run "${cov[@]}" report)
+  fi
 fi
 # host.py must keep starting on the macOS system Python (3.9): import it in-process, then run the host IPC tests with
 # the host under 3.9 (the tests themselves run on the server's Python, which needs 3.10+)

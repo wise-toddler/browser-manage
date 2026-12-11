@@ -77,7 +77,9 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: mcp-server/uv.lock
-      - name: Tests (plain scripts, not pytest)
+      - name: Tests (plain scripts, not pytest); on 3.13 under coverage.py, with the report and its floor (mcp-server/.coveragerc)
+        env:
+          COVERAGE: ${{ matrix.python == '3.13' && '1' || '' }}
         run: scripts/test.sh py
 
   host-py39:
