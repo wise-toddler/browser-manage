@@ -3,16 +3,16 @@
 import json
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error
+from tools import tool, schema, text, ext_error, tab_id_error, TAB_ID, REF_PROP
 from tools.capture import screenshot
 
 
 @tool("browser_action", "Act in a tab with real mouse/keyboard events: click (x,y, selector, ref or text: the visible text of the thing to click, e.g. text='View Statement'; the nearest clickable ancestor gets the click), type text, press key, scroll, navigate, back/forward, reload (hard=true skips the cache; accepts the page's own 'Reload site?' prompt), dialog (close an alert/confirm/prompt/beforeunload dialog the page is showing: accept=true|false, text for a prompt), paint (keep a background tab rendering for ms, e.g. 5000, so a multi-step flow like an image crop/upload that runs across frames and timers can finish; call it right after the upload/click that starts the flow), visible (fake visible mode for a background tab, ms default 60000, max 600000, ms=0 turns it off: the page is told it is visible and focused, gets frames, isn't put to sleep, and clicks/scrolls go in as real input, so chats load, lazy lists grow and apps that ignore synthetic clicks respond; sites may then mark messages seen or autoplay media, and the debugging infobar shows while it is on), activate. With several matches for a selector the visible, topmost one is used and reported as `hit`. activate steals the user's window focus and needs allow_focus=true. On a background tab type/key are real input (works in editors like Google Sheets: type clear=true selector='#t-name-box' text='B7\\n' to select a cell, then type selector='#waffle-rich-text-editor' text='value\\n'), while click/scroll fall back to synthetic DOM events and return a `warning` (editors ignore them; read the result back); click real=true sends real mouse input there anyway, for controls that ignore synthetic clicks. Returns a screenshot after the action (saved to /tmp, pruned after a day) unless screenshot=false.", schema({
-    "tab_id": {"type": "integer"},
+    **TAB_ID,
     "action": {"type": "string", "enum": ["click", "type", "key", "scroll", "navigate", "back", "forward", "reload", "dialog", "paint", "visible", "activate"]},
     "x": {"type": "number"}, "y": {"type": "number"},
     "selector": {"type": "string", "description": "CSS selector; scrolled into view, its center is used as x,y"},
-    "ref": {"type": ["string", "integer"], "description": "Element ref from browser_read_page / browser_find; used like selector"},
+    "ref": {**REF_PROP["ref"], "description": "Element ref from browser_read_page / browser_find (e.g. 12 or 'ref_12'); used like selector"},
     "text": {"type": "string", "description": "for type: typed key by key like a real keyboard; \\n presses Enter. For click: visible text of the element to click (exact match first, then contains); a click with no selector/ref/x,y/text is refused"},
     "clear": {"type": "boolean", "description": "for type: select the field's current content first so the text replaces it", "default": False},
     "key": {"type": "string", "description": "for key: Enter, Tab, Escape, Backspace, ArrowDown, ... or a single character"},

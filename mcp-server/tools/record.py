@@ -1,8 +1,7 @@
-"""Record a tab as a storyboard GIF: while recording, every screenshot of that tab becomes a frame.
+"""Record a tab as a storyboard GIF: while recording, every screenshot of that tab becomes a frame."""
 
-Frames come from screenshots (explicit ones and the auto-screenshot after browser_action), not a
-continuous screencast: hidden tabs never produce frames, and focus-stealing to get them is off-limits.
-"""
+# Frames come from screenshots (explicit ones and the auto-screenshot after browser_action), not a
+# continuous screencast: hidden tabs never produce frames, and focus-stealing to get them is off-limits.
 
 import base64
 import io
@@ -15,7 +14,7 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 from ipc import BASE_DIR
-from tools import tool, schema, text, tab_id_error, write_out, new_tmp_file
+from tools import tool, schema, text, tab_id_error, write_out, new_tmp_file, TAB_ID
 from tools import capture
 
 MAX_FRAMES = 300
@@ -97,7 +96,7 @@ def _discard(tab_id):
 
 
 @tool("browser_record", "Record what happens in a tab as a GIF storyboard. start grabs a first frame; after that every screenshot of the tab (including the automatic one after each browser_action) becomes a labelled frame, with a red circle where clicks landed. stop pauses, export writes the GIF (≤960px wide, ~0.8s per frame), status reports frame count. No video: frames only appear when screenshots are taken.", schema({
-    "tab_id": {"type": "integer"},
+    **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "export", "status"]},
     "path": {"type": "string", "description": "export: output .gif path; default /tmp/tab-manager-rec-<tab_id>-<ts>-<random>.gif"},
     "fps": {"type": "number", "description": "export: frames per second (default 1.25, i.e. 0.8s per frame)"},

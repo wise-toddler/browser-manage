@@ -2,6 +2,8 @@
 """MCP Server for browser tab management: lists and dispatches tools registered under tools/."""
 
 import asyncio
+import sys
+import traceback
 
 import jsonschema
 from mcp.server import Server
@@ -13,19 +15,17 @@ import tools.tabs  # noqa: F401
 import tools.profiles  # noqa: F401
 import tools.learning  # noqa: F401
 import tools.script  # noqa: F401
+import tools.page  # noqa: F401
 import tools.capture  # noqa: F401
 import tools.actions  # noqa: F401
-import tools.page  # noqa: F401
-# P2 debug
 import tools.debug  # noqa: F401
 import tools.batch  # noqa: F401
 import tools.record  # noqa: F401
 import tools.sheets  # noqa: F401
 from tools import REGISTRY, dispatch, text
-# Re-exported for bm.py and ad-hoc scripts that `import server`
+# Re-exported for ad-hoc scripts that `import server` (bm.py and the tests only need call_tool / list_tools)
 from ipc import send_extension_command, get_active_profiles  # noqa: F401
 from analysis import categorize_tabs, check_pr_status, predict_dispose_probability, extract_features_server_side  # noqa: F401
-
 
 
 async def list_tools():
@@ -46,24 +46,35 @@ async def _on_list_tools(ctx, params):
 
 
 async def _on_call_tool(ctx, params):
-    """MCP tools/call handler: schema check and exceptions become error results, as mcp 1.x did for us."""
+    """MCP tools/call handler: unknown tools, schema errors and exceptions become error results, as mcp 1.x did for us."""
     arguments = params.arguments or {}
+    entry = REGISTRY.get(params.name)
+    if not entry:
+        return CallToolResult(content=[text(f"Error: unknown tool: {params.name}")], is_error=True)
     try:
-        if params.name in REGISTRY:
-            jsonschema.validate(instance=arguments, schema=REGISTRY[params.name].tool.input_schema)
+        jsonschema.validate(instance=arguments, schema=entry.tool.input_schema)
         return CallToolResult(content=await call_tool(params.name, arguments))
     except jsonschema.ValidationError as e:
         return CallToolResult(content=[text(f"Input validation error: {e.message}")], is_error=True)
     except Exception as e:
-        return CallToolResult(content=[text(str(e))], is_error=True)
+        # The traceback goes to stderr, which a stdio server is free to use (stdout carries the protocol)
+        traceback.print_exc(file=sys.stderr)
+        return CallToolResult(content=[text(f"Error: {type(e).__name__}: {e}")], is_error=True)
 
 
 server = Server("browser-tabs", on_list_tools=_on_list_tools, on_call_tool=_on_call_tool)
 
 
-async def main():
+async def serve() -> None:
+    """Serve MCP over stdio until the client closes stdin."""
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
+
+def main() -> None:
+    """Entry point for `python3 server.py` and the browser-tabs-mcp console script (pyproject points here)."""
+    asyncio.run(serve())
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

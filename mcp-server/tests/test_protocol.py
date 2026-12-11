@@ -13,10 +13,10 @@ SERVER_DIR = os.path.dirname(HERE)
 class Rpc:
     """Line-delimited JSON-RPC to a server.py subprocess."""
 
-    def __init__(self):
+    def __init__(self, argv=None):
         # Empty registry dir: tools that need an extension fail fast instead of finding a live profile
         env = {**os.environ, "TAB_MANAGER_DIR": tempfile.mkdtemp(prefix="tm-proto-")}
-        self.proc = subprocess.Popen([sys.executable, os.path.join(SERVER_DIR, "server.py")], cwd=SERVER_DIR, env=env,
+        self.proc = subprocess.Popen(argv or [sys.executable, os.path.join(SERVER_DIR, "server.py")], cwd=SERVER_DIR, env=env,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.n = 0
 
@@ -56,12 +56,24 @@ def main():
     r = rpc.call("browser_read_page", {"tab_id": "x"})
     assert r.get("isError") and r["content"][0]["text"].startswith("Input validation error"), r
     r = rpc.call("browser_nope", {})
-    assert r["content"][0]["text"] == "Unknown tool: browser_nope", r
-    print("PASS tools/call: result content, schema validation as isError, unknown tool")
+    assert r.get("isError") and r["content"][0]["text"] == "Error: unknown tool: browser_nope", r
+    print("PASS tools/call: result content, schema validation as isError, unknown tool as isError")
 
     rpc.proc.stdin.close()
     assert rpc.proc.wait(timeout=10) == 0, rpc.proc.returncode
     print("PASS clean exit on stdin EOF")
+
+    # pyproject's browser-tabs-mcp console script must start the same server (it used to return an unawaited coroutine)
+    script = os.path.join(os.path.dirname(sys.executable), "browser-tabs-mcp")
+    if not os.path.exists(script):
+        print("SKIP browser-tabs-mcp console script: not installed in this environment")
+        return
+    rpc = Rpc([script])
+    init = rpc.send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}})
+    assert init["result"]["serverInfo"]["name"] == "browser-tabs", init
+    rpc.proc.stdin.close()
+    assert rpc.proc.wait(timeout=10) == 0, rpc.proc.returncode
+    print("PASS browser-tabs-mcp console script serves MCP and exits cleanly")
 
 
 if __name__ == "__main__":

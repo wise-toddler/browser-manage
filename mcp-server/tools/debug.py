@@ -6,7 +6,7 @@ import json
 import time
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, out_path_error, write_out
+from tools import tool, schema, text, ext_error, tab_id_error, out_path_error, write_out, TAB_ID
 
 INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
 
@@ -36,7 +36,7 @@ def _header(r, noun):
 
 
 @tool("browser_debug", f"Start, stop or check console + network capture on a tab. start pins a debugger session and records console logs, exceptions, browser log entries and network requests (last 500 each); reload=true reloads after enabling to capture from page load; duration_ms makes it one-shot (capture that long, then stop so the infobar goes away; reads still work). {INFOBAR} Tabs where another extension has a frame refuse the debugger.", schema({
-    "tab_id": {"type": "integer"},
+    **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "status"], "default": "status"},
     "reload": {"type": "boolean", "description": "start only: reload the tab after enabling capture", "default": False},
     "duration_ms": {"type": "integer", "description": "start only: stop automatically after this long (max 60000)"},
@@ -52,7 +52,7 @@ async def browser_debug(args):
 
 
 @tool("browser_read_console", f"Read a tab's console: console.* calls, uncaught exceptions and browser log entries (failed loads, violations). Starts capture if it isn't on (that first read only has messages logged so far). {INFOBAR}", schema({
-    "tab_id": {"type": "integer"},
+    **TAB_ID,
     "pattern": {"type": "string", "description": "Regex (case-insensitive) matched against message text and source URL; plain substring if not a valid regex"},
     "only_errors": {"type": "boolean", "default": False},
     "page_only": {"type": "boolean", "description": "Hide other extensions' messages, DevTools hook banners and browser intervention/tracking-prevention notices", "default": True},
@@ -77,7 +77,7 @@ async def browser_read_console(args):
 
 
 @tool("browser_read_network", f"Read a tab's network requests (method, status, type, size, duration, failure). Pass request_id to get that response body (text decoded, capped 20KB; with out_path the whole body is written to that file, binary bodies as bytes). Starts capture if it isn't on; requests made before that aren't recorded (use browser_debug start with reload=true). {INFOBAR}", schema({
-    "tab_id": {"type": "integer"},
+    **TAB_ID,
     "url_pattern": {"type": "string", "description": "Substring the request URL must contain"},
     "only_failed": {"type": "boolean", "description": "Only network errors and HTTP status >= 400", "default": False},
     "limit": {"type": "integer", "description": "Most recent N matches", "default": 100},

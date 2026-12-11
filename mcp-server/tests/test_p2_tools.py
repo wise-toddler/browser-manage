@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import os
@@ -42,6 +43,8 @@ NETWORK = {"total": 2, "matched": 1, "dropped": 0, "note": "Capture started just
 def fake_send(action, payload, timeout=10, profile=None):
     """Stand-in for the extension."""
     CALLS.append((action, payload, profile))
+    if payload.get("tabId") == 99:
+        raise RuntimeError("extension exploded")
     if action == "screenshot":
         if payload["tabId"] == 404:
             return {"error": "No tab with id: 404"}
@@ -90,9 +93,20 @@ def test_batch():
     assert "[1] browser_batch FAILED" in t and "Error: browser_batch cannot be nested" in t
     assert "[2] nope FAILED" in t and "[3] browser_screenshot" in t and len(images(out)) == 1, t
 
+    # Steps get the schema check a direct call gets, and a step that raises fails alone instead of losing the batch
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        out = run("browser_batch", {"stop_on_error": False, "actions": [
+            {"tool": "browser_screenshot", "args": {"tab_id": "1"}}, {"tool": "browser_read_console", "args": {"tab_id": 99}},
+            {"tool": "browser_screenshot", "args": {"tab_id": 1}}]})
+    assert "RuntimeError: extension exploded" in err.getvalue()  # the traceback is logged to stderr
+    t = texts(out)
+    assert "[0] browser_screenshot FAILED" in t and "Error: input validation error: '1' is not of type 'integer'" in t, t
+    assert "[1] browser_read_console FAILED" in t and "Error: RuntimeError: extension exploded" in t, t
+    assert "[2] browser_screenshot" in t and len(images(out)) == 1, t
+
     assert texts(run("browser_batch", {"actions": []}))[0].startswith("Error")
     assert texts(run("browser_batch", {"actions": [{"tool": "browser_screenshot", "args": {"tab_id": 1}}] * 51}))[0].startswith("Error: at most 50")
-    print("PASS batch: order, profile injection, stop/continue on error, nesting + unknown refused, limits")
+    print("PASS batch: order, profile injection, stop/continue on error, nesting + unknown refused, step schema check, step exceptions, limits")
 
 
 def test_record():

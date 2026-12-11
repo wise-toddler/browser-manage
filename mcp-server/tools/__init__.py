@@ -4,14 +4,15 @@ import json
 import os
 import stat
 import tempfile
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Awaitable, Callable
+from typing import Any
 
 from mcp.types import Tool, TextContent
 
 from ipc import BASE_DIR
 
-# Optional profile param added to extension-based tools
+# profile param of extension-backed tools: not in `required`, but ipc refuses a call without it
 PROFILE_PROP = {
     "profile": {
         "type": "string",
@@ -20,27 +21,33 @@ PROFILE_PROP = {
 }
 # List-of-tab-IDs schema shared by tab tools
 TAB_IDS = {"type": "array", "items": {"type": "integer"}}
+# Schema entries shared by in-tab tools: spread with **TAB_ID / **REF_PROP
+TAB_ID = {"tab_id": {"type": "integer", "description": "Chrome tab ID"}}
+REF_PROP = {"ref": {"type": ["string", "integer"], "description": "Element ref from browser_read_page / browser_find (e.g. 12 or 'ref_12')"}}
+
+# A tool handler: args -> content list
+Handler = Callable[[dict], Awaitable[list]]
 
 
 @dataclass
 class Entry:
     tool: Tool
-    handler: Callable[[dict], Awaitable[list]]
+    handler: Handler
 
 
 # Insertion order = order tools are listed to clients
 REGISTRY: dict[str, Entry] = {}
 
 
-def tool(name: str, description: str, input_schema: dict):
+def tool(name: str, description: str, input_schema: dict) -> Callable[[Handler], Handler]:
     """Register an async handler(args) -> list[content] under `name`."""
-    def register(fn):
+    def register(fn: Handler) -> Handler:
         REGISTRY[name] = Entry(Tool(name=name, description=description, input_schema=input_schema), fn)
         return fn
     return register
 
 
-def schema(properties: dict = None, required: list = None, profile: bool = True) -> dict:
+def schema(properties: dict | None = None, required: list | None = None, profile: bool = True) -> dict:
     """JSON schema for a tool's input; extension-backed tools also take `profile`."""
     s = {"type": "object", "properties": {**(properties or {}), **(PROFILE_PROP if profile else {})}}
     if required:
@@ -52,7 +59,7 @@ async def dispatch(name: str, arguments: dict) -> list:
     """Run a registered tool (also used by tools that compose others)."""
     entry = REGISTRY.get(name)
     if not entry:
-        return [text(f"Unknown tool: {name}")]
+        return [text(f"Error: unknown tool: {name}")]
     return await entry.handler(arguments or {})
 
 
@@ -61,12 +68,12 @@ def text(s: str) -> TextContent:
     return TextContent(type="text", text=s)
 
 
-def as_json(obj, indent=2) -> list:
+def as_json(obj: Any, indent: int | None = 2) -> list:
     """Content list holding obj as JSON."""
     return [text(json.dumps(obj, indent=indent))]
 
 
-def ext_error(result, expect: type = object) -> str | None:
+def ext_error(result: Any, expect: type | tuple[type, ...] = object) -> str | None:
     """'Error: ...' text when an extension call returned {error} or not an `expect` instance, else None."""
     if isinstance(result, dict) and "error" in result:
         return f"Error: {result['error']}"
@@ -113,13 +120,13 @@ def new_tmp_file(prefix: str, suffix: str) -> str:
     return path
 
 
-def ext_result(result) -> list:
+def ext_result(result: Any) -> list:
     """Return extension result as JSON, or its error text."""
     err = ext_error(result)
     return [text(err)] if err else as_json(result)
 
 
-def unwrap(value, kind):
+def unwrap(value: Any, kind: type) -> Any:
     """Extension learning endpoints answer {data: ...}; return the inner value, or an empty `kind` on error."""
     if isinstance(value, dict) and 'data' in value:
         value = value['data']

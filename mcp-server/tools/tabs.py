@@ -122,7 +122,7 @@ async def get_stale_tabs(args):
 async def close_by_ids(args):
     tab_ids = args.get("tab_ids", [])
     if not tab_ids:
-        return [text("No tab IDs provided")]
+        return [text("Error: tab_ids is required (a non-empty list)")]
     result = send_extension_command("closeTabs", {"tabIds": tab_ids}, timeout=_close_timeout(len(tab_ids)), profile=args.get("profile"))
     if (err := ext_error(result)):
         return [text(err)]
@@ -146,7 +146,8 @@ async def open_tabs(args):
     if (err := ext_error(result)):
         return [text(err)]
     msg = f"Opened {result.get('opened', 0)} tabs"
-    opened = result.get("tabs") or [{"tabId": i, "url": u} for i, u in zip(result.get("tabIds", []), urls)]
+    # Older extensions return only tabIds; strict=False because a URL the browser refused has no id
+    opened = result.get("tabs") or [{"tabId": i, "url": u} for i, u in zip(result.get("tabIds", []), urls, strict=False)]
     group_ids = {}
     group = args.get("group")
     if group and result.get("tabIds"):

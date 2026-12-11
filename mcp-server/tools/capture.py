@@ -11,8 +11,7 @@ import traceback
 from mcp.types import ImageContent
 
 from ipc import BASE_DIR, send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, write_out, new_tmp_file
-from tools.page import REF_PROP
+from tools import tool, schema, text, ext_error, tab_id_error, write_out, new_tmp_file, TAB_ID, REF_PROP
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here
@@ -133,7 +132,7 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
 @tool("browser_screenshot", "Screenshot a tab (works on background tabs, no need to activate). Returns the image plus a saved file path. "
       "Crop to an element (selector or ref) or a clip box; full_page captures up to 8000px, tile=true returns the whole page as "
       "several images (saved as <path>_1, _2…). Honors browser_set_viewport.", schema({
-    "tab_id": {"type": "integer", "description": "Chrome tab ID"},
+    **TAB_ID,
     "full_page": {"type": "boolean", "description": "Capture the whole scrollable page instead of the viewport", "default": False},
     "tile": {"type": "boolean", "description": "With full_page: pages taller than 8000px come back as multiple images", "default": False},
     "selector": {"type": "string", "description": "Crop to this element (scrolled into view inside scroll containers, scroll restored after)"},
@@ -158,7 +157,7 @@ async def browser_screenshot(args):
 @tool("browser_set_viewport", "Emulate a viewport/device on a tab (works on background tabs, no focus change): width × height CSS px, "
       "dpr, mobile (touch + mobile layout). Screenshots, actions and read_page then see that viewport. The override holds a "
       "debugger session, so the debugging infobar stays visible until reset=true. No width/height and no reset = report the current state.", schema({
-    "tab_id": {"type": "integer"},
+    **TAB_ID,
     "width": {"type": "integer", "description": "CSS px, e.g. 390 / 768 / 1440"},
     "height": {"type": "integer", "description": "CSS px, e.g. 844 / 1024 / 900"},
     "dpr": {"type": "number", "description": "devicePixelRatio, default 1", "default": 1},

@@ -3,7 +3,7 @@
 import json
 
 from ipc import get_active_profiles, profile_key, send_extension_command, send_to_entry
-from tools import tool, schema, text, as_json
+from tools import tool, schema, text, as_json, ext_error
 
 
 @tool("browser_list_profiles", "List all active browser profiles connected via extension.", schema(profile=False))
@@ -27,6 +27,7 @@ async def search_all_tabs(args):
     return as_json(all_results)
 
 
-@tool("browser_reload_extension", "Reload the extension from disk in one profile (what the edge://extensions refresh button does). Use after background.js changes.", schema())
+@tool("browser_reload_extension", "Reload the extension from disk in one profile (what the edge://extensions refresh button does). Use after extension code changes.", schema())
 async def reload_extension(args):
-    return [text(json.dumps(send_extension_command("reloadExtension", {}, profile=args.get("profile"))))]
+    result = send_extension_command("reloadExtension", {}, profile=args.get("profile"))
+    return [text(ext_error(result) or json.dumps(result))]
