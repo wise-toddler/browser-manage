@@ -20,6 +20,10 @@ export function markExtensionClosing(tabIds) {
   tabIds.forEach(id => state.extensionClosing.add(id));
 }
 
+export function unmarkExtensionClosing(tabIds) {
+  tabIds.forEach(id => state.extensionClosing.delete(id));
+}
+
 // Skip internal/noise pages from decision logging
 function isTrackableDomain(domain) {
   if (!domain) return false;
@@ -49,14 +53,12 @@ function newTrackingEntry(tab) {
 // --- Persistence: one writer per storage key ---
 // 'tabTracking' is written only by persistTracking; 'decisionLog' + 'domainStats' only by flushDecisions
 
-chrome.storage.local.get('tabTracking', (data) => {
-  state.tabTracking = data.tabTracking || {};
-});
-
 function persistTracking() {
-  // Debounce: batch writes within 5s
-  if (state.persistTimer) clearTimeout(state.persistTimer);
+  // Batch writes: at most one per 5s, at most 5s after a change (a debounce that restarted on every change never
+  // wrote while tabs kept changing, and the worker could stop before it did)
+  if (state.persistTimer) return;
   state.persistTimer = setTimeout(() => {
+    state.persistTimer = null;
     chrome.storage.local.set({ tabTracking: state.tabTracking });
   }, 5000);
 }
@@ -82,9 +84,15 @@ export function flushDecisions() {
   state.flushChain = state.flushChain.then(async () => {
     if (!state.pendingOps.length) return;
     const ops = state.pendingOps.splice(0);
-    const { decisionLog = [], domainStats = {} } = await chrome.storage.local.get(['decisionLog', 'domainStats']);
-    for (const op of ops) op(decisionLog, domainStats);
-    await chrome.storage.local.set({ decisionLog: decisionLog.slice(-DECISION_LOG_CAP), domainStats });
+    try {
+      const { decisionLog = [], domainStats = {} } = await chrome.storage.local.get(['decisionLog', 'domainStats']);
+      for (const op of ops) op(decisionLog, domainStats);
+      await chrome.storage.local.set({ decisionLog: decisionLog.slice(-DECISION_LOG_CAP), domainStats });
+    } catch (e) {
+      // Nothing was written: keep the ops (ahead of newer ones) for the next flush instead of dropping them
+      state.pendingOps.unshift(...ops);
+      throw e;
+    }
   }).catch(e => console.error('decision flush failed', e));
   return state.flushChain;
 }
@@ -154,8 +162,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 });
 
-// Backfill existing tabs that predate tracking + migrate old entries
-chrome.tabs.query({}, (tabs) => {
+// Startup: stored entries, then backfill existing tabs that predate tracking + migrate old entries. One sequence:
+// the listeners above may already have added entries, which a late storage load must not wipe; stored entries
+// whose tab is gone are dropped (tab ids are reused after a browser restart, so a new tab would inherit them)
+async function initTracking() {
+  const { tabTracking: stored = {} } = await chrome.storage.local.get('tabTracking');
+  const tabs = await chrome.tabs.query({});
+  const live = new Set(tabs.map(t => String(t.id)));
+  for (const [id, e] of Object.entries(stored)) if (live.has(id) && !state.tabTracking[id]) state.tabTracking[id] = e;
   for (const tab of tabs) {
     if (!state.tabTracking[tab.id]) {
       state.tabTracking[tab.id] = newTrackingEntry(tab);
@@ -175,7 +189,8 @@ chrome.tabs.query({}, (tabs) => {
     }
   }
   persistTracking();
-});
+}
+initTracking().catch(e => console.error('tab tracking init failed', e));
 
 // Extract full feature vector from a tab's tracking data
 function extractFeatures(tabId) {

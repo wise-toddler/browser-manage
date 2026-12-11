@@ -132,4 +132,18 @@ await alarmListener({ name: 'keepalive' });
 await new Promise(r => setTimeout(r, 2200)); // past the 2s reconnect delay
 assert.strictEqual(ports.length, 2, 'reconnected once');
 
-console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, one native port)`);
+// Memory scan: never-loaded, discarded and browser-page tabs aren't attached to, and at most a few attach at once
+tabList = [
+  { id: 40, windowId: 1, url: 'https://a.example/', status: 'unloaded', discarded: false },
+  { id: 41, windowId: 1, url: 'https://b.example/', status: 'unloaded', discarded: true },
+  { id: 42, windowId: 1, url: 'edge://settings/', status: 'complete', discarded: false },
+  ...Array.from({ length: 10 }, (_, i) => ({ id: 50 + i, windowId: 1, url: `https://c${i}.example/`, status: 'complete', discarded: false })),
+];
+const mem = await dispatch('getTabsWithMemory');
+assert.strictEqual(mem.tabs.length, 13);
+assert.deepStrictEqual(attaching.tabs.sort(), Array.from({ length: 10 }, (_, i) => 50 + i));
+assert.ok(attaching.max <= 4, `attach concurrency ${attaching.max}`);
+assert.ok(mem.tabs.every(t => t.memory_mb === 0 && t.hog === false && t.hog_reason === null), 'same shape for every tab');
+tabList = [];
+
+console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, one native port, bounded memory scan)`);

@@ -1,7 +1,7 @@
 // --- Tab listing, open/close/group, memory, and the popup's pending-changes preview ---
 import { withDebugger } from './cdp.js';
-import { editTabs, sleep } from './util.js';
-import { markExtensionClosing } from './tracking.js';
+import { editTabs, sleep, isBrowserPage } from './util.js';
+import { markExtensionClosing, unmarkExtensionClosing } from './tracking.js';
 
 // Known memory-heavy URL patterns
 const MEMORY_HOG_PATTERNS = [
@@ -61,19 +61,27 @@ export async function getTabs() {
 // A tab the browser restored at startup but never loaded (status 'unloaded', not discarded) has no page yet.
 // Attaching the debugger to several of those at once stalled the whole browser for minutes (every profile's
 // extension went silent). Load it the way a click on the tab would, one tab at a time, and wait for the page
+// (one at a time also means the Nth such tab waits for the ones before it: deliberate, it's what avoids the stall)
 let loadQueue = Promise.resolve();
+const LOAD_WAIT_MS = 20000;
 export async function ensureLoaded(tabId) {
+  // A missing tab isn't this function's error to report: the action itself fails on it with a clear message
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || tab.discarded || tab.status !== 'unloaded') return null;
   const run = loadQueue.then(async () => {
     const t = await chrome.tabs.get(tabId);
     if (t.status === 'unloaded' && !t.discarded) await chrome.tabs.reload(tabId);
-    const end = Date.now() + 20000;
-    while (Date.now() < end && (await chrome.tabs.get(tabId)).status !== 'complete') await sleep(250);
+    const end = Date.now() + LOAD_WAIT_MS;
+    while (Date.now() < end) {
+      if ((await chrome.tabs.get(tabId)).status === 'complete') return true;
+      await sleep(250);
+    }
+    return false;
   });
   loadQueue = run.catch(() => {});
-  await run;
-  return 'the tab had not loaded since the browser restarted, so it was loaded first';
+  return (await run)
+    ? 'the tab had not loaded since the browser restarted, so it was loaded first'
+    : `the tab had not loaded since the browser restarted; it was reloaded but was still loading after ${LOAD_WAIT_MS / 1000}s`;
 }
 
 // keep=false: a whole-browser memory scan shouldn't leave every tab attached for the idle window
@@ -93,18 +101,30 @@ export async function getTabMemoryViaDebugger(tabId, returnAllMetrics = false) {
   }
 }
 
+// fn over items with at most `limit` running at once; results keep the items' order
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i]); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+// Debugger attaches at once during a memory scan: a few, not one per tab (100+ attaches at once stall the browser)
+const MEMORY_SCAN_CONCURRENCY = 4;
+
 export async function getTabsWithMemory() {
   const tabs = await getTabs();
   let totalMemory = 0;
 
   // Get memory for each tab via debugger API
-  const tabsWithMemory = await Promise.all(tabs.map(async (tab) => {
-    // Skip chrome:// and edge:// URLs (can't attach debugger)
-    if (tab.url.startsWith('chrome://') || tab.url.startsWith('edge://') || tab.url.startsWith('chrome-extension://')) {
-      return { ...tab, memory_mb: 0 };
+  const tabsWithMemory = await mapLimit(tabs, MEMORY_SCAN_CONCURRENCY, async (tab) => {
+    // Not measured: browser pages and other extensions' pages refuse the debugger; a discarded tab holds no memory,
+    // and attaching would reload it; a restored, never-loaded tab has no page, and attaching to several of those
+    // stalled the browser (see ensureLoaded)
+    if (tab.discarded || tab.status === 'unloaded' || isBrowserPage(tab.url) || tab.url.startsWith('chrome-extension://')) {
+      return { ...tab, memory_mb: 0, hog: false, hog_reason: null };
     }
-    // A discarded tab holds no memory, and attaching the debugger would reload it
-    if (tab.discarded) return { ...tab, memory_mb: 0, hog: false, hog_reason: null };
 
     const memoryMb = await getTabMemoryViaDebugger(tab.id);
     totalMemory += memoryMb;
@@ -113,7 +133,7 @@ export async function getTabsWithMemory() {
     const isHog = hogInfo.hog || memoryMb > 100;
     const hogReason = hogInfo.hog ? hogInfo.reason : (memoryMb > 100 ? `High memory: ${memoryMb}MB` : null);
     return { ...tab, memory_mb: memoryMb, hog: isHog, hog_reason: hogReason };
-  }));
+  });
 
   // Sort by memory descending
   tabsWithMemory.sort((a, b) => b.memory_mb - a.memory_mb);
@@ -129,7 +149,13 @@ export async function getTabsWithMemory() {
 
 export async function closeTabs(tabIds) {
   markExtensionClosing(tabIds);
-  await editTabs(() => chrome.tabs.remove(tabIds));
+  try {
+    await editTabs(() => chrome.tabs.remove(tabIds));
+  } catch (e) {
+    // Still open: a later close by the user is theirs, not ours
+    unmarkExtensionClosing(tabIds);
+    throw e;
+  }
   return { closed: tabIds.length };
 }
 
@@ -145,7 +171,7 @@ export async function openTabs(urls, active) {
     // The requested URL: a just-created tab's own url is often still empty while it starts loading
     tabs.push({ tabId: tab.id, url, windowId: tab.windowId });
   }
-  if (active) await chrome.tabs.update(tabIds[0], { active: true });
+  if (active) await editTabs(() => chrome.tabs.update(tabIds[0], { active: true }));
   return { opened: tabIds.length, tabIds, tabs };
 }
 
@@ -193,6 +219,8 @@ export async function applyChanges() {
   if (toClose && toClose.length > 0) {
     await editTabs(() => chrome.tabs.remove(toClose));
     results.closed = toClose.length;
+    // Gone now: if a group below fails, a retry must not try to close them again
+    pendingChanges.toClose = [];
   }
 
   if (groups) {

@@ -4,7 +4,9 @@ import assert from 'node:assert';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const jitter = () => sleep(Math.random() * 4);
-const store = {};
+// Stored from an earlier run: 5000's tab is gone (ids are reused after a browser restart), 5001's is still open
+const store = { tabTracking: { 5000: { createdAt: 1, domain: 'gone.com' }, 5001: { createdAt: 2, domain: 'kept.com', lastVisitedAt: 2 } } };
+const liveTabs = [{ id: 5001, url: 'https://kept.com/' }, { id: 5002, url: 'https://new.com/' }];
 const on = {};
 const event = name => ({ addListener: fn => { on[name] = fn; } });
 globalThis.chrome = {
@@ -22,12 +24,23 @@ globalThis.chrome = {
   } },
   tabs: {
     onCreated: event('created'), onActivated: event('activated'), onRemoved: event('removed'), onUpdated: event('updated'),
-    query: async (q, cb) => { await jitter(); cb?.([]); return []; },
+    query: async (q, cb) => { await jitter(); cb?.(liveTabs); return liveTabs; },
   },
 };
 
-const { markExtensionClosing, getDecisionLog, getDomainStats, recordCleanupResult } = await import('./src/tracking.js');
+const { markExtensionClosing, getDecisionLog, getDomainStats, recordCleanupResult, getTabTracking } = await import('./src/tracking.js');
+on.created({ id: 5003, url: 'https://during-init.com/' }); // a tab opened while the stored entries still load
 await sleep(20); // initial tabTracking load + backfill
+
+// Startup: stored entries for open tabs come back, gone tabs' entries are dropped, new tabs are backfilled, and
+// an entry made while storage loaded survives the load
+const tracked = getTabTracking();
+assert.deepStrictEqual(Object.keys(tracked).sort(), ['5001', '5002', '5003']);
+assert.deepStrictEqual([tracked[5001].createdAt, tracked[5001].totalFocusMs], [2, 0], 'stored entry kept and migrated');
+assert.strictEqual(tracked[5003].domain, 'during-init.com');
+for (const id of [5001, 5002, 5003]) on.removed(id);
+await getDecisionLog();
+store.decisionLog = []; store.domainStats = {};
 
 const domains = ['a.com', 'b.com', 'c.com'];
 const open = (id, d = domains[id % 3]) => on.created({ id, url: `https://${d}/${id}` });
