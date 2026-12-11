@@ -1,6 +1,6 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
-import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, isDebuggerMissing, noDebuggerResult } from './cdp.js';
+import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
 import { sleep, serialByKey, waitForComplete, stillLoading } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
@@ -133,8 +133,7 @@ onDebuggerDetach(({ tabId }) => {
 });
 chrome.tabs.onRemoved.addListener(tabId => { captures.delete(tabId); });
 
-const BLOCKED = "Console/network capture needs the debugger, which this tab refuses because another extension has a frame in it";
-const refusal = e => (isDebuggerMissing(e) ? noDebuggerResult('Console/network capture') : { error: isDebuggerUnavailable(e) ? BLOCKED : e.message });
+const refusal = e => (isDebuggerUnavailable(e) ? debuggerRefusal('Console/network capture', e) : { error: e.message });
 
 function status(tabId) {
   const cap = captures.get(tabId);

@@ -21,6 +21,10 @@ export const isDebuggerUnavailable = e => isForeignFrameError(e) || isDebuggerMi
 export const unavailableReason = e => (isDebuggerMissing(e) ? 'no debugger in this browser' : "debugger blocked by another extension's frame");
 // The answer of a call that can't work without the debugger, in a browser that has none
 export const noDebuggerResult = what => ({ error: `${what} needs the debugger, which this browser doesn't have`, unsupported: true });
+// The same for a refusal error e (isDebuggerUnavailable): no debugger here, or this tab blocks it. Every module's
+// "needs the debugger" answer comes from these two, so the wording and the unsupported flag are the same everywhere
+export const debuggerRefusal = (what, e) => (isDebuggerMissing(e) ? noDebuggerResult(what)
+  : { error: `${what} needs the debugger, which is blocked by another extension's frame in this tab` });
 
 // Debugger events and detaches, for every tab (fn gets ({ tabId }, method, params) / ({ tabId })). onDebuggerEvent
 // returns the unsubscribe

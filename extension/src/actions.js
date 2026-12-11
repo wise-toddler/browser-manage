@@ -1,7 +1,7 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
 import {
   withDebugger, inPage, getDialog, clearDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
-  isDebuggerUnavailable, isDebuggerMissing, unavailableReason, noDebuggerResult,
+  isDebuggerUnavailable, unavailableReason, debuggerRefusal,
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
 import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete, stillLoading } from './util.js';
@@ -394,7 +394,7 @@ export async function doAction(tabId, p, ctx) {
       return await afterNavigation(tabId);
     }
   } catch (e) {
-    return isDebuggerMissing(e) ? noDebuggerResult(p.action) : { error: e.message };
+    return isDebuggerUnavailable(e) ? debuggerRefusal(p.action, e) : { error: e.message };
   }
   return inputAction(tabId, p);
 }
@@ -429,9 +429,7 @@ async function inputAction(tabId, p) {
     refused = e;
   }
   // Debugger refused by another extension's frame, or none in this browser: DOM fallback through chrome.scripting
-  if (!INPUT_ACTIONS.includes(p.action)) {
-    return isDebuggerMissing(refused) ? noDebuggerResult(p.action) : { error: `${p.action} needs the debugger, which is blocked by another extension's frame in this tab` };
-  }
+  if (!INPUT_ACTIONS.includes(p.action)) return debuggerRefusal(p.action, refused);
   const mode = `dom-fallback (${unavailableReason(refused)})`;
   try {
     return await domResult(tabId, p, await inPage(tabId, domAction, [p]), mode);

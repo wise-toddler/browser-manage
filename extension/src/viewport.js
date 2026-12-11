@@ -1,7 +1,7 @@
 // --- Viewport / device emulation for a tab (works on background tabs, no focus change) ---
 // Emulation lives in the debugger session: the override disappears the moment it detaches, so a tab
 // with an override keeps its session pinned until reset (the debugging infobar stays up meanwhile)
-import { withDebugger, pin, unpin, evalValue, onDebuggerDetach, isDebuggerUnavailable, isDebuggerMissing, noDebuggerResult } from './cdp.js';
+import { withDebugger, pin, unpin, evalValue, onDebuggerDetach, isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
 import { serialByKey } from './util.js';
 
 const overrides = new Map(); // tabId -> { width, height, dpr, mobile }
@@ -58,8 +58,6 @@ async function applyViewport(tabId, p) {
       throw e;
     }
   } catch (e) {
-    if (isDebuggerMissing(e)) return noDebuggerResult('Viewport emulation');
-    if (isDebuggerUnavailable(e)) return { error: "Viewport emulation needs the debugger, which is blocked by another extension's frame in this tab" };
-    return { error: e.message };
+    return isDebuggerUnavailable(e) ? debuggerRefusal('Viewport emulation', e) : { error: e.message };
   }
 }

@@ -275,7 +275,7 @@ for (const k of ['paint', 'visible', 'capture', 'console', 'viewport', 'memory']
   assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
 }
 assert.deepStrictEqual(nd.script, { result: 2, type: 'number', mode: 'page-eval' });
-assert.ok(nd.shot.unsupported && /This browser has no debugger/.test(nd.shot.error), JSON.stringify(nd.shot));
+assert.ok(nd.shot.unsupported && /no debugger in this browser, so the only capture path is the visible window/.test(nd.shot.error), JSON.stringify(nd.shot));
 assert.ok(nd.scripted.includes('domAction') && nd.scripted.includes('pageEval'));
 
 // Worker start: every attached tab is detached before the first call attaches (Chrome may have kept attachments
