@@ -1,5 +1,6 @@
 // Service worker entry: native port, one action registry shared by the native host and the popup, alarms
 import { focusBlocked, isBrowserPage } from './util.js';
+import { isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
 import { doAction, isTabLevel } from './actions.js';
 import { screenshotTab } from './capture.js';
 import { runScript, getScriptInfo } from './script.js';
@@ -101,6 +102,16 @@ async function browserPageError(action, payload) {
   return { error: `${url.slice(0, 80)} is a browser page: browsers let no extension read, screenshot or click their own pages (settings, new tab, web store). Ask the user to do it there, set it by browser policy, or navigate the tab elsewhere.`, browserPage: true };
 }
 
+// Chrome's "No tab with id: N." means the tab closed, or the id is from before a browser restart (ids are renumbered
+// then): say so, and how to find the tab again, instead of the bare message
+function goneTab(message) {
+  const m = /No tab with id: (\d+)/.exec(message || '');
+  return m && {
+    error: `tab ${m[1]} no longer exists (closed, or the browser restarted and renumbered its tabs). Find it: browser_get_tabs_ext url_contains=<part of its URL>, or name it so it survives restarts: browser_tab name=<name> url=<URL>`,
+    gone: true,
+  };
+}
+
 export async function dispatch(action, payload = {}, ctx = { source: 'native' }) {
   const entry = ACTIONS[action];
   if (!entry) return { error: `Unknown action: ${action}` };
@@ -109,9 +120,16 @@ export async function dispatch(action, payload = {}, ctx = { source: 'native' })
     if (blocked) return blocked;
     const loaded = inPageCall(action, payload) ? await ensureLoaded(payload.tabId) : null;
     const out = await entry.run(payload, ctx);
-    return loaded && out && typeof out === 'object' && !Array.isArray(out) ? { ...out, loaded } : out;
+    const isObject = out && typeof out === 'object' && !Array.isArray(out);
+    // Handlers that catch and answer { error: e.message } get the same gone-tab answer as ones that throw
+    const gone = isObject && typeof out.error === 'string' && goneTab(out.error);
+    if (gone) return { ...out, ...gone };
+    return loaded && isObject ? { ...out, loaded } : out;
   } catch (err) {
-    return { error: err.message };
+    // No debugger in this browser, or another extension's frame blocks it: one answer (with unsupported: true where
+    // there is none) for every action that needs it, also those without a debugger-free fallback of their own
+    if (isDebuggerUnavailable(err)) return debuggerRefusal(action, err);
+    return goneTab(err.message) || { error: err.message };
   }
 }
 

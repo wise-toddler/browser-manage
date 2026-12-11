@@ -129,18 +129,23 @@ export async function getTabsWithMemory() {
   };
 }
 
+// Ids already gone (closed meanwhile, or from before a browser restart) aren't an error: they're listed as
+// alreadyClosed and only the open ones are removed (one gone id used to fail the whole close)
 export async function closeTabs(tabIds) {
-  markExtensionClosing(tabIds);
+  const existing = new Set((await chrome.tabs.query({})).map(t => t.id));
+  const ids = tabIds.filter(id => existing.has(id)), alreadyClosed = tabIds.filter(id => !existing.has(id));
+  if (!ids.length) return { closed: 0, alreadyClosed };
+  markExtensionClosing(ids);
   try {
-    await editTabs(() => chrome.tabs.remove(tabIds));
+    await editTabs(() => chrome.tabs.remove(ids));
   } catch (e) {
     // Still open: a later close by the user is theirs, not ours. A remove that failed midway may have closed some:
     // those stay ours (their onRemoved may still be on its way)
     const open = await chrome.tabs.query({}).then(ts => new Set(ts.map(t => t.id)), () => null);
-    unmarkExtensionClosing(open ? tabIds.filter(id => open.has(id)) : tabIds);
+    unmarkExtensionClosing(open ? ids.filter(id => open.has(id)) : ids);
     throw e;
   }
-  return { closed: tabIds.length };
+  return { closed: ids.length, alreadyClosed };
 }
 
 // Open URLs in the focused normal window (else any normal one), in the background unless active is set (callers gate focus).

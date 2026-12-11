@@ -59,27 +59,37 @@ assert.deepStrictEqual(Object.keys(r[0]).sort(), ['active', 'discarded', 'groupI
 console.log('PASS getTabs: normal windows, group info, pendingUrl');
 
 // closeTabs: one remove call; the closes are logged as the extension's, not the user's
-for (const id of [10, 11, 12]) open(tab(id));
+tabList = [10, 11, 12].map(id => open(tab(id)));
 r = await closeTabs([10, 11]);
-assert.deepStrictEqual(r, { closed: 2 });
+assert.deepStrictEqual(r, { closed: 2, alreadyClosed: [] });
 assert.deepStrictEqual(calls.at(-1), ['tabs.remove', [10, 11]]);
 on.removed(10); on.removed(11); on.removed(12); // 12: the user closed it
 assert.deepStrictEqual((await lastDecisions(3)).map(d => d.source), ['extension', 'extension', 'manual']);
 
+// Ids already gone are listed, not an error: only the open ones are removed; all gone removes nothing
+tabList = [open(tab(15))];
+calls.length = 0;
+assert.deepStrictEqual(await closeTabs([15, 1234]), { closed: 1, alreadyClosed: [1234] });
+assert.deepStrictEqual(calls, [['tabs.remove', [15]]]);
+on.removed(15);
+calls.length = 0;
+assert.deepStrictEqual(await closeTabs([1234, 1235]), { closed: 0, alreadyClosed: [1234, 1235] });
+assert.deepStrictEqual(calls, []);
+
 // A failed close (not a drag): the error reaches the caller, and a later close of a tab still open is the user's
 tabList = [open(tab(13))];
-fail['tabs.remove'] = new Error('No tab with id: 99');
-await assert.rejects(closeTabs([13, 99]), /No tab with id: 99/);
+fail['tabs.remove'] = new Error('Tabs cannot be closed by policy');
+await assert.rejects(closeTabs([13, 99]), /by policy/);
 on.removed(13);
 assert.strictEqual((await lastDecisions(1))[0].source, 'manual', 'a failed close must not mark the tab as closed by us');
 
 // While the user drags a tab the browser refuses edits: retried, then the close goes through
-open(tab(14));
+tabList = [open(tab(14))];
 fail['tabs.remove'] = new Error('Tabs cannot be edited right now (user may be dragging a tab).');
 calls.length = 0;
-assert.deepStrictEqual(await closeTabs([14]), { closed: 1 });
+assert.deepStrictEqual(await closeTabs([14]), { closed: 1, alreadyClosed: [] });
 assert.strictEqual(calls.filter(c => c[0] === 'tabs.remove').length, 2);
-console.log('PASS closeTabs: logged as extension closes; a failure unmarks them; a drag refusal is retried');
+console.log('PASS closeTabs: logged as extension closes; gone ids listed, not an error; a failure unmarks them; a drag refusal is retried');
 
 // createGroup / addToGroup
 assert.deepStrictEqual(await createGroup('X', 'red', []), { error: 'No tab IDs provided' });

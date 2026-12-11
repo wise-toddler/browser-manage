@@ -35,8 +35,11 @@ globalThis.chrome = {
       if (props.url === 'bad:url') throw new Error('Invalid url: bad:url');
       return { id: 99 };
     },
-    get: async id => ({ id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
-      status: id === 7 && !reloaded.has(7) ? 'unloaded' : 'complete', discarded: false }),
+    get: async id => {
+      if (id === 404) throw new Error('No tab with id: 404.');
+      return { id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
+      status: id === 7 && !reloaded.has(7) ? 'unloaded' : 'complete', discarded: false };
+    },
     reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
   },
   windows: {
@@ -146,6 +149,16 @@ ACTIONS.failing = { inPage: false, run: () => { throw new Error('boom'); } };
 assert.deepStrictEqual(await fromPopup({ action: 'failing' }), { error: 'boom' });
 assert.strictEqual(await fromPopup({ action: 'ping' }), 'pong');
 
+// A tab that no longer exists: Chrome's bare "No tab with id" becomes what happened and how to find the tab again,
+// whether the handler threw it or caught it and answered { error }
+ACTIONS.throwsGone = { inPage: false, run: () => { throw new Error('No tab with id: 404.'); } };
+for (const [a, p] of [['throwsGone', {}], ['waitFor', { urlContains: 'x', timeoutMs: 0 }]]) {
+  u = await dispatch(a, { tabId: 404, ...p });
+  assert.strictEqual(u.gone, true, JSON.stringify(u));
+  assert.match(u.error, /^tab 404 no longer exists \(closed, or the browser restarted and renumbered its tabs\)\. Find it: browser_get_tabs_ext url_contains=.*browser_tab name=<name> url=<URL>$/, u.error);
+}
+delete ACTIONS.throwsGone;
+
 // One native port at a time: the keepalive alarm reconnecting inside the reconnect delay doesn't add a second one
 assert.strictEqual(ports.length, 1);
 ports[0].disconnect.forEach(fn => fn());
@@ -173,4 +186,4 @@ assert.deepStrictEqual(mem.tabs.slice(-10).map(t => t.memory_mb), Array(10).fill
 assert.deepStrictEqual([mem.total_memory_mb, mem.unmeasured_count], [0, 10]);
 tabList = [];
 
-console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, one native port, bounded memory scan)`);
+console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, gone-tab hint, one native port, bounded memory scan)`);
