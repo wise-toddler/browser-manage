@@ -19,7 +19,8 @@ export function refSelector(ref) {
 // The selector a call targets: its ref's, else its own selector (null for a ref without digits)
 export const targetSelector = p => (p.ref != null ? refSelector(p.ref) : p.selector);
 // What the agent hears when that target isn't on the page
-export const notFound = p => (p.ref != null ? `ref ${p.ref} not found (page changed? read the page again)` : `selector not found: ${p.selector}`);
+export const notFound = p => (p.ref != null ? `ref ${p.ref} not found (page changed? read the page again)`
+  : p.byText ? `the element with text "${p.text}" disappeared before the click (the page changed); try again` : `selector not found: ${p.selector}`);
 
 const isolated = (tabId, func, args) => inPage(tabId, func, args, CDP_TIMEOUT_MS, 'ISOLATED');
 

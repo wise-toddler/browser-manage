@@ -3,7 +3,7 @@ import {
   withDebugger, inPage, getDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
   isDebuggerUnavailable, isDebuggerMissing, unavailableReason, noDebuggerResult,
 } from './cdp.js';
-import { domAction, selectorCenter, focusForTyping, markByText, describePoint } from './page.js';
+import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
 import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete } from './util.js';
 import { refSelector, notFound } from './read.js';
 import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
@@ -170,7 +170,8 @@ async function resolvePoint(p, cmd) {
   // A real click goes to whatever is on top at that point: when that isn't the target (a modal not open yet, an
   // overlay, the target off-screen) it would land on something else, on X a feed post. Refuse instead
   if (p.action === 'click' && !c.onTop) {
-    return { error: `click refused: ${p.ref != null ? `ref ${p.ref}` : p.selector} is not what's on top at its centre (${c.top} is); nothing was clicked. Read the page again for the right element` };
+    const what = p.ref != null ? `ref ${p.ref}` : p.byText ? `the element with text "${p.text}"` : p.selector;
+    return { error: `click refused: ${what} is not what's on top at its centre (${c.top} is); nothing was clicked. Read the page again for the right element` };
   }
   return { x: c.x, y: c.y };
 }
@@ -344,17 +345,7 @@ export async function doAction(tabId, p, ctx) {
     if (!selector) return { error: `bad ref: ${p.ref}` };
     p = { ...p, selector };
   }
-  if (p.action === 'click' && p.selector == null && p.x == null) {
-    // Without a target the click would go to document.activeElement (<body>) and report ok for nothing
-    if (typeof p.text !== 'string' || !p.text.trim()) return { error: 'click needs a target: selector, ref, text or x/y' };
-    try {
-      const m = await inPage(tabId, markByText, [p.text]);
-      if (!m || m.error) return { error: m?.error || `no element with text "${p.text}"` };
-      p = { ...p, selector: m.selector, textMatches: m.matches };
-    } catch (e) {
-      return { error: e.message };
-    }
-  }
+  if (p.action === 'click' && p.selector == null && p.x == null) return clickByText(tabId, p);
   try {
     if (p.action === 'activate') {
       const blocked = focusBlocked(p, ctx, 'activate');
@@ -379,6 +370,31 @@ export async function doAction(tabId, p, ctx) {
   } catch (e) {
     return isDebuggerMissing(e) ? noDebuggerResult(p.action) : { error: e.message };
   }
+  return inputAction(tabId, p);
+}
+
+// click text=...: mark the element with an attribute of this call's own, click it through the selector path, then
+// remove the mark (not awaited: the click may have started a navigation, and the answer doesn't depend on it)
+async function clickByText(tabId, p) {
+  // Without a target the click would go to document.activeElement (<body>) and report ok for nothing
+  if (typeof p.text !== 'string' || !p.text.trim()) return { error: 'click needs a target: selector, ref, text or x/y' };
+  const mark = `data-bm-text-${crypto.randomUUID().slice(0, 8)}`;
+  let m;
+  try {
+    m = await inPage(tabId, markByText, [p.text, mark]);
+  } catch (e) {
+    return { error: e.message };
+  }
+  if (!m || m.error) return { error: m?.error || `no element with text "${p.text}"` };
+  try {
+    return await inputAction(tabId, { ...p, selector: m.selector, textMatches: m.matches, byText: true });
+  } finally {
+    inPage(tabId, unmarkText, [mark]).catch(() => {});
+  }
+}
+
+// click/type/key/scroll: real CDP input, or the DOM fallback where the debugger is refused or missing
+async function inputAction(tabId, p) {
   let refused;
   try {
     return await withDebugger(tabId, cmd => cdpAction(tabId, p, cmd));

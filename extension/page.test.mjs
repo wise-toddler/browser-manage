@@ -169,12 +169,13 @@ try {
   r = await doAction(TAB, { action: 'click', text: 'view statement', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.stmtClicks', 1), 1);
   assert.match((await doAction(TAB, { action: 'click', text: 'no such words here', wait: 0 }, native)).error, /no element with text/);
-  // A mark left inside a shadow root by an earlier text click is cleared by the next one (one mark on the page)
+  // Each text click removes its own mark afterwards, inside shadow roots too: no mark is left on the page
+  const MARKS = `[document, document.getElementById('card').shadowRoot].reduce((n, root) => n + [...root.querySelectorAll('*')].filter(e => e.getAttributeNames().some(a => a.startsWith('data-bm-text'))).length, 0)`;
   r = await doAction(TAB, { action: 'click', text: 'Shadow Save', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.shadowClicks', 2), 2);
   r = await doAction(TAB, { action: 'click', text: 'Log in', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.clicks', 2), 2);
-  assert.strictEqual(await evaluate(`[document, document.getElementById('card').shadowRoot].reduce((n, root) => n + root.querySelectorAll('[data-bm-text]').length, 0)`), 1);
+  assert.strictEqual(await settles(MARKS, 0), 0);
   // A common first word on a big page: each hit's ancestors are read only until their text is too long (reading
   // the whole wrapper's text for every hit took over 1s here)
   await evaluate(`const big = document.createElement('div'); big.id = 'big'; big.innerHTML = '<div>' + Array.from({ length: 3000 }, (_, i) => '<p>the item ' + i + '</p>').join('') + '</div><span style="cursor:pointer" onclick="window.needle = 1">the needle</span>'; document.body.append(big), 1`);
@@ -191,6 +192,19 @@ try {
   assert.strictEqual(await settles('window.shadowClicks', 3), 3);
   r = await (async () => { block(true); try { return await doAction(TAB, { action: 'click', ref: loginRef, wait: 0 }, native); } finally { block(false); } })();
   assert(r.ok && /debugger blocked/.test(r.mode), JSON.stringify(r)); assert.strictEqual(await settles('window.clicks', 3), 3);
+  // Concurrent text clicks on one tab each click their own element (one mark per call; a shared mark sent both
+  // clicks to the element marked last). Hidden tab, so each click is one DOM step and the two can't interleave
+  const getTab = globalThis.chrome.tabs.get;
+  globalThis.chrome.tabs.get = async id => ({ ...(await getTab(id)), active: false });
+  const before = await evaluate('[window.stmtClicks, window.opened || 0, window.clicks]');
+  try {
+    const both = await Promise.all(['view statement', 'Open panel', 'Log in', 'Log in'].map(text => doAction(TAB, { action: 'click', text, wait: 0 }, native)));
+    assert(both.every(x => x.ok), JSON.stringify(both));
+  } finally {
+    globalThis.chrome.tabs.get = getTab;
+  }
+  assert.deepStrictEqual(await evaluate('[window.stmtClicks, window.opened || 0, window.clicks]'), [before[0] + 1, before[1] + 1, before[2] + 2]);
+  assert.strictEqual(await settles(MARKS, 0), 0);
 
   // upload: debugger path with real paths, then the in-page fallback with base64 when the debugger is blocked
   const fileRef = refFor(t, 'fileinput');
