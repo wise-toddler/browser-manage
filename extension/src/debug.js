@@ -146,6 +146,7 @@ function status(tabId) {
 async function start(tabId, reload, durationMs) {
   const early = await serial(tabId, () => begin(tabId, reload));
   if (early) return early;
+  const mine = captures.get(tabId);
   let loading = {};
   if (reload) {
     await sleep(300);
@@ -154,8 +155,10 @@ async function start(tabId, reload, durationMs) {
   if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload, ...loading };
   // One-shot: record for durationMs, then release the session so the infobar goes away; buffers stay readable
   await sleep(Math.min(durationMs, DURATION_MAX_MS));
-  await stop(tabId);
-  return { ...status(tabId), started: true, reloaded: !!reload, ...loading, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
+  // Only this call's capture: if it was stopped and a newer one started meanwhile, that one keeps running
+  const superseded = await serial(tabId, () => (captures.get(tabId) === mine ? end(tabId).then(() => false) : true));
+  return { ...status(tabId), started: true, reloaded: !!reload, ...loading, stopped: !superseded, durationMs: Math.min(durationMs, DURATION_MAX_MS),
+    ...(superseded ? { superseded: true } : {}) };
 }
 
 // Pin the session and turn the domains on: null once capturing, else the result to return (already on, error)
