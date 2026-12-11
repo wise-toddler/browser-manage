@@ -56,7 +56,8 @@ def fake_host(path, requests):
                     buf += conn.recv(1 << 16)
                 req = json.loads(buf.split(b"\n")[0])
                 requests.append(req)
-                result = {"ok": True, "url": "https://x.test/"} if req["action"] == "action" else {"error": f"unexpected {req['action']}"}
+                result = {"action": {"ok": True, "url": "https://x.test/"}, "resolveTab": {"tabId": 42, "how": "bound"}}.get(
+                    req["action"], {"error": f"unexpected {req['action']}"})
                 conn.sendall(json.dumps({"id": req["id"], "result": result}).encode() + b"\n")
     threading.Thread(target=serve, daemon=True).start()
 
@@ -77,9 +78,9 @@ def main():
     print("PASS initialize negotiates 2025-11-25 (mcp-call's version)")
 
     tools = rpc.send("tools/list")["result"]["tools"]
-    assert len(tools) == 32, len(tools)
+    assert len(tools) == 33, len(tools)
     assert all("inputSchema" in t for t in tools), "wire format must stay camelCase"
-    print("PASS tools/list: 32 tools, camelCase inputSchema on the wire")
+    print("PASS tools/list: 33 tools, camelCase inputSchema on the wire")
 
     r = rpc.call("browser_list_profiles", {})
     assert not r.get("isError") and r["content"][0]["type"] == "text", r
@@ -98,13 +99,16 @@ def main():
     r = rpc.call("browser_action", {"tab_id": "7", "action": "type", "text": 5551234, "profile": "fake", "screenshot": "false"})
     assert not r.get("isError"), r
     assert requests[-1]["action"] == "action" and requests[-1]["payload"]["text"] == "5551234" and requests[-1]["payload"]["tabId"] == 7, requests[-1]
+    r = rpc.call("browser_action", {"tab_id": "stmt", "action": "scroll", "profile": "fake"})
+    assert not r.get("isError") and [q["action"] for q in requests[-2:]] == ["resolveTab", "action"], requests[-2:]
+    assert requests[-2]["payload"] == {"name": "stmt"} and requests[-1]["payload"]["tabId"] == 42, requests[-2:]
     r = rpc.call("browser_run_script", {"tab_id": 7, "script": "1", "profile": "fake"})
     assert r.get("isError") and r["content"][0]["text"].startswith("Error: unknown argument 'script' for browser_run_script. Did you mean 'code'?"), r
     r = rpc.call("browser_list_tabs", {"profile": "fake"})
     assert r.get("isError") and "Did you mean browser_get_tabs_ext?" in r["content"][0]["text"], r
     r = rpc.call("browser_read_page", {"tab_id": "", "profile": "fake"})
     assert r.get("isError") and r["content"][0]["text"] == "Error: tab_id is empty (did a shell variable expand to nothing?)", r
-    print("PASS coercion reaches the extension (5551234 -> '5551234', '7' -> 7); unknown argument, guessed tool name, empty tab_id are errors")
+    print("PASS coercion reaches the extension (5551234 -> '5551234', '7' -> 7), a handle name resolves to its tab id; unknown argument, guessed tool name, empty tab_id are errors")
 
     rpc.proc.stdin.close()
     assert rpc.proc.wait(timeout=10) == 0, rpc.proc.returncode

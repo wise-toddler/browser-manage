@@ -31,6 +31,7 @@ def check_coercion_table():
         ({"type": "object", "additionalProperties": STRING}, {"F2": 100}, {"F2": "100"}),
         # Tab references: a numeric string is an id, anything else stays a (handle) name
         ({"type": ["integer", "string"]}, "812", 812), ({"type": ["integer", "string"]}, "stmt", "stmt"),
+        ({"type": "array", "items": {"type": ["integer", "string"]}}, "1,stmt", [1, "stmt"]),
     ]
     for prop, given, want in rows:
         got = coerce(given, prop)

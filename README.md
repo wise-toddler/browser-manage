@@ -16,7 +16,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
               <run dir>/tab-manager-registry.json            memory, debugger
 ```
 
-## Available MCP Tools (32)
+## Available MCP Tools (33)
 
 | Tool | Description | Backend |
 |------|-------------|---------|
@@ -27,6 +27,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_close_by_ids` | Close specific tabs by ID | Extension |
 | `browser_smart_cleanup` | Categorize tabs: merged/closed PRs, exact-URL duplicates, sign-in/search/new-tab pages; returns ids safe to close | Extension |
 | `browser_close_group` | Close every tab in a named group | Extension |
+| `browser_tab` | Named tab handle: find the tab a name points to (also after a restart) or open it; then `--tab_id=<name>` works in every tool | Extension |
 | **Memory** | | |
 | `browser_get_memory` | Per-tab JS heap via Debugger API + hog detection | Extension |
 | **Time Tracking** | | |

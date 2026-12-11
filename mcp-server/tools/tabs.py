@@ -4,7 +4,7 @@ import json
 
 from analysis import find_duplicates
 from ipc import DEFAULT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, tab_row, TAB_IDS
+from tools import tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, tab_row, HANDLE_RE, TAB_IDS
 
 
 # Tabs not visited for this long are stale (the extension's getStaleTabs falls back to the same, main.js)
@@ -15,6 +15,9 @@ TAB_FIELDS = ("tab_id", "id", "title", "url", "group", "groupId", "groupInfo", "
 # open_tabs wait_until=load: all tabs load in parallel within this total (ms)
 OPEN_TIMEOUT_MS = 20000
 OPEN_TIMEOUT_MAX_MS = 60000
+# browser_tab: load + settle wait for a tab it opens (ms)
+HANDLE_TIMEOUT_MS = 15000
+HANDLE_TIMEOUT_MAX_MS = 60000
 
 
 def _close_timeout(n: int) -> float:
@@ -193,3 +196,37 @@ async def open_tabs(args: dict) -> list:
     tabs = [{"tab_id": t["tabId"], "url": t.get("url"), "group_id": group_ids.get(t["tabId"], -1), "ready": t.get("ready"), "title": t.get("title")}
             for t in opened]
     return [text(msg), text(json.dumps(tabs))] + ([text(json.dumps({"failed": failed}))] if failed else [])
+
+
+@tool("browser_tab", "Named tab handle: returns the tab a name points to (the tab bound to it, else an open tab matching url/match, "
+      "also after a browser restart renumbered the tabs), else opens url in the background. Then pass the name as tab_id to any "
+      "tool (--tab_id=stmt). list=true lists the handles, forget=true deletes one (the tab stays open). Never takes focus.", schema({
+    "name": {"type": "string", "description": "A letter, then letters, digits, _ . - (at most 40; case-folded). Required unless list"},
+    "url": {"type": "string", "description": "Opened when no tab matches; also the default match"},
+    "match": {"type": "string", "description": "URL substring (any case, * is a glob); default: url's host+path"},
+    "group": {"type": "string", "description": "A new tab joins this group (by title); matching prefers tabs in it"},
+    "color": {"type": "string", "default": GROUP_COLOR, "description": "Color of a new group"},
+    "tab_id": {"type": "integer", "description": "Name this tab instead of searching"},
+    "open": {"type": "boolean", "default": True, "description": "false: fail rather than open a tab"},
+    "wait_until": {"type": "string", "enum": ["load", "none"], "default": "load", "description": "For a newly opened tab: load, settle and paint"},
+    "timeout_ms": {"type": "integer", "default": HANDLE_TIMEOUT_MS, "description": f"Max {HANDLE_TIMEOUT_MAX_MS}"},
+    "forget": {"type": "boolean", "default": False, "description": "Delete the handle"},
+    "list": {"type": "boolean", "default": False, "description": "List this profile's handles"},
+}))
+async def browser_tab(args: dict) -> list:
+    given = args.get("name")
+    name = given.strip().casefold() if isinstance(given, str) else ""
+    op = "list" if args.get("list") else "forget" if args.get("forget") else "get"
+    if op != "list" and not name:
+        return fail("Error: name is required (or list=true)")
+    if op != "list" and not HANDLE_RE.fullmatch(name):
+        return fail(f"Error: bad handle name {given!r}: a letter, then letters, digits, _ . - (at most 40 chars)")
+    timeout_ms = min(max(int(args.get("timeout_ms") or HANDLE_TIMEOUT_MS), 1000), HANDLE_TIMEOUT_MAX_MS)
+    result = send_extension_command("tabHandle", {
+        "op": op, "name": name or None, "url": args.get("url"), "match": args.get("match"), "group": args.get("group"),
+        "color": args.get("color") or GROUP_COLOR, "tabId": args.get("tab_id"), "open": args.get("open") is not False,
+        "waitUntil": args.get("wait_until") or "load", "timeoutMs": timeout_ms,
+    }, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000, profile=args.get("profile"))
+    if (err := ext_error(result, dict)):
+        return fail(err, result)
+    return [text(json.dumps(result))]

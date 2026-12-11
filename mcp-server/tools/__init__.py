@@ -14,7 +14,7 @@ from typing import Any
 
 from mcp.types import Tool, TextContent
 
-from ipc import BASE_DIR, private_dir
+from ipc import BASE_DIR, private_dir, send_extension_command
 
 # profile param of extension-backed tools: not in `required`, but ipc refuses a call without it
 PROFILE_PROP = {
@@ -23,10 +23,12 @@ PROFILE_PROP = {
         "description": "Target browser profile, e.g. 'edge-54f24d93' (browser_list_profiles lists them). Required: there is no default",
     }
 }
-# List-of-tab-IDs schema shared by tab tools
-TAB_IDS = {"type": "array", "items": {"type": "integer"}}
-# Schema entries shared by in-tab tools: spread with **TAB_ID / **REF_PROP
-TAB_ID = {"tab_id": {"type": "integer", "description": "Chrome tab ID"}}
+# List-of-tab-IDs schema shared by tab tools (ids or handle names)
+TAB_IDS = {"type": "array", "items": {"type": ["integer", "string"]}}
+# Schema entries shared by in-tab tools: spread with **TAB_ID / **REF_PROP. A name is resolved in dispatch(), so handlers see an int
+TAB_ID = {"tab_id": {"type": ["integer", "string"], "description": "Tab id, or a handle name from browser_tab"}}
+# Tab handle names: a letter first, so a shell CLI can't turn one into a number
+HANDLE_RE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
 REF_PROP = {"ref": {"type": ["string", "integer"], "description": "Element ref from browser_read_page / browser_find (e.g. 12 or 'ref_12')"}}
 
 # A tool handler: args -> content list (a Failed list when the call failed)
@@ -199,12 +201,53 @@ def prepare(name: str, args: dict) -> tuple[dict, str | None]:
     return out, None
 
 
+def _resolve_tab(key: str, value: Any, profile: Any, names: dict[str, int]) -> Any:
+    """One tab reference as an int: a numeric string converted, a handle name resolved by the extension (Failed when it can't be)."""
+    if not isinstance(value, str):
+        return value
+    s = value.strip()
+    if re.fullmatch(r"[+-]?\d+", s):
+        return int(s)
+    if not s:
+        return fail(f"Error: {key} is empty (did a shell variable expand to nothing?)")
+    name = s.casefold()
+    if not HANDLE_RE.fullmatch(name):
+        return fail(f"Error: {key} {value!r} is neither a tab id nor a handle name (a letter, then letters, digits, _ . -; at most 40)")
+    if name not in names:
+        # Resolving never opens a tab: a handle without an open tab is an error naming browser_tab
+        r = send_extension_command("resolveTab", {"name": name}, profile=profile)
+        if (err := ext_error(r, dict)):
+            return fail(err, r)
+        if not isinstance(r.get("tabId"), int) or isinstance(r.get("tabId"), bool):
+            return fail(f"Error: unexpected result: {r}")
+        names[name] = r["tabId"]
+    return names[name]
+
+
+def resolve_handles(args: dict) -> dict | Failed:
+    """args with handle names in tab_id / tab_ids replaced by tab ids (one resolveTab per name), or the Failed content."""
+    out, names = dict(args), dict[str, int]()
+    for key in ("tab_id", "tab_ids"):
+        if key not in args:
+            continue
+        given = args[key]
+        resolved = []
+        for value in given if isinstance(given, list) else [given]:
+            tab = _resolve_tab(key, value, args.get("profile"), names)
+            if isinstance(tab, Failed):
+                return tab
+            resolved.append(tab)
+        out[key] = resolved if isinstance(given, list) else resolved[0]
+    return out
+
+
 async def dispatch(name: str, arguments: dict) -> list:
-    """Run a registered tool (also used by tools that compose others)."""
+    """Run a registered tool, its tab handle names resolved first (also used by tools that compose others)."""
     entry = REGISTRY.get(name)
     if not entry:
         return fail(unknown_tool_error(name))
-    return await entry.handler(arguments or {})
+    args = resolve_handles(arguments or {})
+    return args if isinstance(args, Failed) else await entry.handler(args)
 
 
 def observe_payload(args: dict, wait_until: bool = True) -> dict:

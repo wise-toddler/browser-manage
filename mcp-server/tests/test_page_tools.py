@@ -63,7 +63,8 @@ assert 'button "Go" [ref=1]' in out and "url: https://x.test/" in out, out
 assert sent[-1][:2] == ("readPage", {"tabId": 5, "filter": "all", "maxChars": 30000, "ref": "ref_3"}), sent[-1]
 assert 'button "Go"' in run("browser_find", {"tab_id": 5, "query": "go"})
 assert "hello" in run("browser_get_page_text", {"tab_id": 5})
-assert run("browser_read_page", {"tab_id": "5"}).startswith("Error: tab_id")
+assert run("browser_read_page", {"tab_id": 5.5}).startswith("Error: tab_id")
+assert "hello" in run("browser_get_page_text", {"tab_id": "5"}) and sent[-1][1]["tabId"] == 5  # a numeric string is an id
 assert run("browser_find", {"tab_id": 5}).startswith("Error: query")
 print("PASS read_page/find/page_text")
 
@@ -126,6 +127,68 @@ answers = iter([{"error": "No tab with id: 5"}])
 assert run("browser_wait_for", {"tab_id": 5, "text": "x", "timeout_ms": 200000}) == "Error: No tab with id: 5"
 page.send_extension_command = fake_send
 print("PASS wait_for: paint flag, 50s slices covering up to 600s, one timeout error over the total, elapsed across slices")
+
+# Tab handles: a name in tab_id / tab_ids is resolved once per call via resolveTab, then the handler sees an int
+import tools  # noqa: E402
+import tools.tabs as tabs_tools  # noqa: E402
+
+resolved = []
+
+
+def resolve_send(action, payload, timeout=10, profile=None):
+    """The extension's resolveTab: one bound handle, one whose tab is gone."""
+    resolved.append((action, payload, profile))
+    return {"stmt": {"tabId": 812, "how": "bound"},
+            "gone": {"error": "tab handle 'gone' has no open tab (last at https://x.test/). Reopen it: browser_tab name=gone", "handle": "gone"}
+            }.get(payload["name"], {"error": f"no tab handle '{payload['name']}' in profile p. Handles: stmt. Create it: browser_tab name={payload['name']} url=<URL>"})
+
+
+tools.send_extension_command = resolve_send
+run("browser_read_page", {"tab_id": "stmt", "profile": "p"})
+assert resolved == [("resolveTab", {"name": "stmt"}, "p")] and sent[-1][1]["tabId"] == 812, (resolved, sent[-1])
+closed = []
+tabs_tools.send_extension_command = lambda a, p, timeout=10, profile=None: (closed.append(p), {"closed": 3})[1]
+resolved.clear()
+assert run("browser_close_by_ids", {"tab_ids": ["stmt", "STMT ", 5, "7"], "profile": "p"}) == "Closed 3 tabs"
+assert closed[-1] == {"tabIds": [812, 812, 5, 7]} and len(resolved) == 1, (closed, resolved)  # one lookup per name
+resolved.clear()
+run("browser_find", {"tab_id": " 5 ", "query": "go", "profile": "p"})
+assert not resolved and sent[-1][1]["tabId"] == 5, (resolved, sent[-1])  # a numeric string needs no lookup
+out = asyncio.run(dispatch("browser_read_page", {"tab_id": "gone", "profile": "p"}))
+assert isinstance(out, Failed) and out[0].text.startswith("Error: tab handle 'gone' has no open tab") and json.loads(out[1].text) == {"handle": "gone"}, out
+out = asyncio.run(dispatch("browser_get_page_text", {"tab_id": "nope", "profile": "p"}))
+assert isinstance(out, Failed) and out[0].text.startswith("Error: no tab handle 'nope' in profile p. Handles: stmt."), out
+resolved.clear()
+out = asyncio.run(dispatch("browser_read_page", {"tab_id": "my tab", "profile": "p"}))
+assert isinstance(out, Failed) and "is neither a tab id nor a handle name" in out[0].text and not resolved, out
+for s_ in REGISTRY.values():
+    props = s_.tool.input_schema["properties"]
+    if "tab_id" in props and s_.tool.name != "browser_tab":
+        assert props["tab_id"]["type"] == ["integer", "string"], s_.tool.name
+
+# browser_tab: find-or-open payload, list, forget; names checked before any IPC
+handles = []
+tabs_tools.send_extension_command = lambda a, p, timeout=10, profile=None: (handles.append((a, p, timeout)), {"tab_id": 812, "name": p["name"], "how": "opened"})[1]
+out = json.loads(run("browser_tab", {"name": "Stmt", "url": "https://bank.test/statements?x=1", "group": "agent", "profile": "p"}))
+assert out["tab_id"] == 812 and handles[-1][0] == "tabHandle", handles[-1]
+assert handles[-1][1] == {"op": "get", "name": "stmt", "url": "https://bank.test/statements?x=1", "match": None, "group": "agent", "color": "blue",
+                          "tabId": None, "open": True, "waitUntil": "load", "timeoutMs": 15000}, handles[-1][1]
+assert handles[-1][2] == ipc.DEFAULT_TIMEOUT_S + 15, handles[-1][2]
+run("browser_tab", {"name": "mail", "tab_id": 9, "open": False, "wait_until": "none", "profile": "p"})
+assert {k: handles[-1][1][k] for k in ("tabId", "open", "waitUntil")} == {"tabId": 9, "open": False, "waitUntil": "none"}, handles[-1][1]
+run("browser_tab", {"list": True, "profile": "p"})
+assert handles[-1][1]["op"] == "list" and handles[-1][1]["name"] is None, handles[-1][1]
+run("browser_tab", {"name": "mail", "forget": True, "profile": "p"})
+assert handles[-1][1]["op"] == "forget" and handles[-1][1]["name"] == "mail", handles[-1][1]
+n = len(handles)
+assert run("browser_tab", {"name": "1stmt", "profile": "p"}).startswith("Error: bad handle name '1stmt'")
+assert run("browser_tab", {"name": "x" * 41, "profile": "p"}).startswith("Error: bad handle name")
+assert run("browser_tab", {"profile": "p"}).startswith("Error: name is required")
+assert len(handles) == n
+tabs_tools.send_extension_command = lambda a, p, timeout=10, profile=None: {"error": "nothing matches stmt and open=false", "matches": 0}
+out = asyncio.run(dispatch("browser_tab", {"name": "stmt", "open": False, "profile": "p"}))
+assert isinstance(out, Failed) and out[0].text == "Error: nothing matches stmt and open=false", out
+print("PASS tab handles: a name resolves once per call (handler sees an int), numeric strings need no lookup, unresolved/bad names are errors; browser_tab payloads")
 
 # upload: absolute existing files only; base64 for the fallback only under 700KB total
 with tempfile.TemporaryDirectory() as d:
