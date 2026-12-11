@@ -143,17 +143,30 @@ def main():
     def bench(fn, n=30):
         ts = []
         for i in range(n):
-            t0 = time.perf_counter(); fn(i); ts.append((time.perf_counter() - t0) * 1000)
+            t0 = time.perf_counter()
+            fn(i)
+            ts.append((time.perf_counter() - t0) * 1000)
         return statistics.median(ts)
     sock_ms = bench(lambda i: ipc.send_extension_command("fast", {"i": i}, profile=PROFILE))
-    no_sock = {**entry(), "sock": None}
-    file_ms = bench(lambda i: ipc.send_to_entry(no_sock, "fast", {"i": i}))
-    print(f"PASS latency median: socket {sock_ms:.1f}ms, file fallback {file_ms:.1f}ms (old file poll ~200ms)")
+    print(f"PASS latency median: socket {sock_ms:.1f}ms")
 
-    assert ipc.send_to_entry(no_sock, "echo", {"f": 1}) == {"f": 1}
-    dead_sock = {**entry(), "sock": os.path.join(TMP, "missing.sock")}
-    assert ipc.send_to_entry(dead_sock, "echo", {"f": 2}) == {"f": 2}
-    print("PASS file-IPC fallback (no sock, and sock path missing)")
+    # No socket to talk to (old file-IPC entry, or the host is gone): fail at once, no ping and no 30s recover wait
+    old_entry = {"browser": "edge", "profile": "ghost", "name": None, "cmd_file": "/x-cmd.json", "result_file": "/x-result.json",
+                 "pid": 1, "last_seen": time.time()}
+    dead_entry = {**old_entry, "profile": "dead", "sock": os.path.join(TMP, "missing.sock")}
+    for e in (old_entry, dead_entry):
+        r = ipc.send_to_entry(e, "echo", {})
+        assert "isn't running" in r["error"] and r["retryable"] is True, r
+    with open(ipc.REGISTRY_FILE) as f:
+        reg = json.load(f)
+    with open(ipc.REGISTRY_FILE, "w") as f:
+        json.dump({**reg, "edge-dead": dead_entry}, f)
+    t0 = time.time()
+    r = ipc.send_extension_command("getTabs", {}, profile="edge-dead")
+    assert "native host for profile edge-dead isn't running" in r["error"] and r["retryable"] and time.time() - t0 < 1, r
+    with open(ipc.REGISTRY_FILE, "w") as f:
+        json.dump(reg, f)
+    print("PASS host not running: clear retryable error at once (old file-IPC entry, missing socket)")
 
     names = [t.name for t in asyncio.run(server.list_tools())]
     assert len(names) == 33, len(names)  # 20 from P0 + 5 page (P1) + 5 debug/batch/record (P2) + set_viewport + close_group (feedback) + sheets_write

@@ -14,12 +14,11 @@ import atexit
 
 # All paths live under one dir; TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
 BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
-# Default IPC files (backward compatible)
-DEFAULT_CMD_FILE = os.path.join(BASE_DIR, "tab-manager-cmd.json")
-DEFAULT_RESULT_FILE = os.path.join(BASE_DIR, "tab-manager-result.json")
 LOG_FILE = os.path.join(BASE_DIR, "tab-manager-host.log")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 PENDING_TTL_S = 120
+# Ping the extension this often; registry last_seen moves only on its pong
+HEARTBEAT_S = 30
 
 def log(msg):
     """Log message to file."""
@@ -62,13 +61,11 @@ def _edit_registry(fn):
             json.dump(registry, f)
 
 class Host:
-    """One host process: extension stdin framing, MCP socket clients, file-IPC fallback and registry entry."""
+    """One host process: extension stdin framing, MCP socket clients and registry entry."""
 
     def __init__(self):
-        """Start with default IPC paths and no listener until the extension identifies itself."""
-        # Dynamic per-profile IPC paths (set after identify message)
-        self.cmd_file = DEFAULT_CMD_FILE
-        self.result_file = DEFAULT_RESULT_FILE
+        """Start with no listener until the extension identifies itself."""
+        # Per-profile socket path (set after identify message)
         self.sock_path = None
         self.identity = None
 
@@ -119,17 +116,9 @@ class Host:
         self.read_stdin()
         return self.next_message()
 
-    def write_result(self, result):
-        """Write result for MCP server to read."""
-        output = {'timestamp': time.time(), 'data': result}
-        with open(self.result_file, 'w') as f:
-            json.dump(output, f)
-
     def set_ipc_paths(self, browser, profile):
-        """Set IPC file/socket paths based on browser and profile identity."""
+        """Set the socket path from the browser and profile identity, listen on it and register."""
         safe_profile = ''.join(c if c.isalnum() else '-' for c in profile)[:32]
-        self.cmd_file = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}-cmd.json")
-        self.result_file = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}-result.json")
         self.identity = {"browser": browser, "profile": safe_profile}
         log(f"Identity set: {browser}/{safe_profile}")
         self.open_listener(os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}.sock"))
@@ -176,8 +165,6 @@ class Host:
             "browser": browser,
             "profile": profile,
             "name": self.name,
-            "cmd_file": self.cmd_file,
-            "result_file": self.result_file,
             "sock": self.sock_path,
             "pid": os.getpid(),
             "last_seen": time.time()
@@ -201,27 +188,6 @@ class Host:
         """Exit hook: socket file and registry entry go away with the process."""
         self.close_listener()
         self.remove_from_registry()
-
-    def check_and_send_command(self):
-        """Check for pending command and send to extension (file-IPC fallback, kept for one release)."""
-        if not os.path.exists(self.cmd_file):
-            return False
-        try:
-            with open(self.cmd_file, 'r') as f:
-                cmd = json.load(f)
-            if time.time() - cmd.get('timestamp', 0) < 30:
-                os.remove(self.cmd_file)
-                send_message({
-                    'id': int(cmd.get('timestamp', 0) * 1000),
-                    'action': cmd.get('action'),
-                    'payload': cmd.get('payload', {})
-                })
-                return True
-            else:
-                os.remove(self.cmd_file)  # Remove stale command
-        except Exception:
-            pass
-        return False
 
     def accept_client(self):
         """Accept a waiting MCP server connection."""
@@ -265,7 +231,7 @@ class Host:
             except Exception:
                 self.reply(conn, None, {'error': 'bad request: not JSON'})
                 continue
-            # Our own ids: client ids could collide across clients, and file-IPC ids are numeric timestamps
+            # Our own ids: client ids could collide across clients
             self._next_id += 1
             rid = f"s{os.getpid()}-{self._next_id}"
             self.pending[rid] = (conn, req.get('id'), time.time())
@@ -283,7 +249,7 @@ class Host:
             self.drop_client(conn)
 
     def handle_extension_message(self, message):
-        """Route one message from the extension: identify, pong, socket reply, or file-IPC result."""
+        """Route one message from the extension: identify, rename, pong, or a reply to a socket client."""
         log(f"Received message: {json.dumps(message)[:100]}")
         mid = message.get('id')
         if message.get('action') == 'identify':
@@ -302,9 +268,9 @@ class Host:
         elif mid in self.pending:
             conn, client_id, _ = self.pending.pop(mid)
             self.reply(conn, client_id, message.get('result'))
-        elif 'result' in message:
-            self.write_result(message['result'])
-            log("Wrote result file")
+        else:
+            # A late answer: its client timed out and left, or the entry expired; nobody is waiting for it
+            log(f"Dropped reply for unknown id {mid!r}")
 
     def expire_pending(self):
         """Drop bookkeeping for requests the extension never answered."""
@@ -313,7 +279,7 @@ class Host:
             self.pending.pop(rid, None)
 
     def run(self):
-        """Event loop over stdin (extension) and the Unix socket (MCP server); file IPC polled every 20ms."""
+        """Event loop over stdin (extension) and the Unix socket (MCP server), waking at least once per heartbeat."""
         last_heartbeat = time.time()
         # Set stdin to non-blocking
         set_nonblocking(sys.stdin.buffer.fileno())
@@ -321,7 +287,7 @@ class Host:
         log("Set stdin to non-blocking")
 
         while True:
-            for key, _ in self.sel.select(timeout=0.02):
+            for key, _ in self.sel.select(timeout=max(0.0, last_heartbeat + HEARTBEAT_S - time.time())):
                 if key.data == 'stdin':
                     self.read_stdin()
                     # Drain every complete frame: several replies can arrive in one read
@@ -332,15 +298,12 @@ class Host:
                 else:
                     self.read_client(key.fileobj)
 
-            # Check for commands from MCP server (file-IPC fallback)
-            if self.check_and_send_command():
-                log("Sent command to extension")
-
-            # Ping extension every 30s; registry last_seen updates only on pong
+            # Ping extension every HEARTBEAT_S; registry last_seen updates only on pong
             now = time.time()
-            if self.identity and now - last_heartbeat > 30:
-                send_message({'id': 'ping', 'action': 'ping', 'payload': {}})
+            if now - last_heartbeat >= HEARTBEAT_S:
                 last_heartbeat = now
+                if self.identity:
+                    send_message({'id': 'ping', 'action': 'ping', 'payload': {}})
                 self.expire_pending()
 
 def main():

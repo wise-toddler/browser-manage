@@ -56,7 +56,7 @@ browser-manage/
 ├── native-host/host.py        # native messaging <-> Unix socket (/tmp/tab-manager-<profile>.sock)
 └── mcp-server/
     ├── server.py              # thin: lists/dispatches from the tool registry
-    ├── ipc.py                 # profile registry + socket transport (file IPC fallback)
+    ├── ipc.py                 # profile registry + socket transport
     ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions
     ├── analysis.py            # cleanup categories, PR status, dispose classifier
     └── tests/test_host_ipc.py

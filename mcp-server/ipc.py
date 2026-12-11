@@ -1,4 +1,4 @@
-"""Transport to the extension: per-profile Unix socket to the native host, file IPC as fallback."""
+"""Transport to the extension: per-profile Unix socket to the native host."""
 
 import json
 import os
@@ -9,7 +9,6 @@ import uuid
 # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
 BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
-FILE_POLL_S = 0.02
 TIMEOUT_ERROR = "timeout waiting for extension"
 # Actions that only read, so sending one again after a lost answer can't act twice
 READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStaleTabs", "readPage", "findInPage", "getPageText",
@@ -49,21 +48,29 @@ def profile_label(p: dict) -> str:
     return f"{p['name']} ({key})" if p.get('name') else key
 
 
+def host_down_error(entry: dict) -> dict:
+    """Error for a profile whose native host isn't listening: nothing can answer, so fail at once."""
+    return {"error": f"native host for profile {profile_label(entry)} isn't running (browser closed or extension reloading); "
+                     "retry in a few seconds", "retryable": True}
+
+
 def send_to_entry(entry: dict, action: str, payload: dict, timeout: int = 10) -> dict:
-    """Send to one registry entry: socket when the host offers one, else file IPC."""
+    """Send to one registry entry over its native host's Unix socket."""
     sock = entry.get('sock')
-    if sock:
-        try:
-            return _send_to_socket(sock, action, payload, timeout)
-        except (FileNotFoundError, ConnectionRefusedError):
-            pass  # host predates sockets or just died: fall back
-    return _send_to_ipc(action, payload, entry['cmd_file'], entry['result_file'], timeout)
+    # No sock: an entry left by a host from before sockets (it still has the old cmd_file/result_file fields)
+    if not sock:
+        return host_down_error(entry)
+    try:
+        return _send_to_socket(sock, action, payload, timeout)
+    except (FileNotFoundError, ConnectionRefusedError):
+        # The host died or is restarting: no one listens on its socket
+        return host_down_error(entry)
 
 
 def send_extension_command(action: str, payload: dict, timeout: int = 10, profile: str = None) -> dict:
     """Send a command to the extension of `profile` and return its result."""
     active = [profile_label(p) for p in get_active_profiles()]
-    # No default: with several profiles a guess acts on the wrong browser, and the old default IPC files had no reader
+    # No default: with several profiles a guess acts on the wrong browser
     if not profile:
         return {"error": f"no profile given: pass profile (--profile=...), one of {active}"}
     match = resolve_profile(profile)
@@ -126,22 +133,3 @@ def _send_to_socket(path: str, action: str, payload: dict, timeout: int) -> dict
     resp = json.loads(bytes(buf).split(b'\n', 1)[0])
     return resp.get('result')
 
-
-def _send_to_ipc(action: str, payload: dict, cmd_path: str, result_path: str, timeout: int) -> dict:
-    """Send command via specific IPC file pair."""
-    cmd = {"action": action, "payload": payload, "timestamp": time.time()}
-    with open(cmd_path, 'w') as f:
-        json.dump(cmd, f)
-    start = time.time()
-    while time.time() - start < timeout:
-        if os.path.exists(result_path):
-            try:
-                with open(result_path, 'r') as f:
-                    result = json.load(f)
-                if result.get('timestamp', 0) > cmd['timestamp']:
-                    os.remove(result_path)
-                    return result.get('data', result)
-            except Exception:
-                pass
-        time.sleep(FILE_POLL_S)
-    return {"error": TIMEOUT_ERROR}
