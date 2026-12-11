@@ -1,8 +1,6 @@
 // Functions that run INSIDE the page, serialized via `(${fn})(args)` into CDP Runtime.evaluate or passed
 // to chrome.scripting.executeScript. They must be self-contained: no closures, no imports, no helpers.
 
-// DOM-level input, used when real CDP input can't run: hidden tabs (Input.dispatch* waits for a frame
-// background tabs never produce) and tabs where the debugger is refused
 // type's target: focus it and report whether it really holds focus and takes text (self-contained: runs in the page)
 export function focusForTyping(sel) {
   // Every match (open shadow roots included). With several, the one a user would hit: visible, on top at its
@@ -32,6 +30,9 @@ export function focusForTyping(sel) {
   return { found: true, focused: a === el || el.contains(a), editable, active: a ? a.tagName.toLowerCase() + (a.id ? '#' + a.id : '') : null };
 }
 
+// DOM-level input (synthetic events), used where real CDP input can't run: click/scroll on hidden tabs (mouse input
+// needs hit-testing on a frame, which background tabs never produce; keys and text go in as real CDP input there),
+// every input action on tabs where the debugger is refused, and key's focus-by-selector step
 export function domAction(p) {
   // Every match (open shadow roots included). With several, the one a user would hit: visible, on top at its
   // centre (a modal over the page), inside an open dialog; the hidden inline copy of a widget loses
@@ -99,7 +100,6 @@ export function domAction(p) {
   return 'unsupported';
 }
 
-// Center of the element matching sel (open shadow roots included) after scrolling it into view, or null if absent
 // click text=...: the element a user means by that visible text, i.e. the nearest clickable ancestor of the best
 // match (Angular/React put the handler on a div around a <p>), marked with a one-off attribute so the normal
 // selector path clicks it. textContent, not innerText: a background tab that never painted can report empty innerText
@@ -108,25 +108,39 @@ export function markByText(text) {
   const want = clean(text);
   if (!want) return { error: 'text is empty' };
   const MARK = 'data-bm-text';
-  for (const old of document.querySelectorAll(`[${MARK}]`)) old.removeAttribute(MARK);
+  // Same list as snapshotPage's find fallback (page_copies.test.mjs keeps the copies equal)
   const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
     '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
     '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
   const shown = e => !e.closest('[hidden],[aria-hidden=true]') && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }));
   const label = e => clean([e.getAttribute('aria-label'), e.getAttribute('title'), e.tagName === 'INPUT' ? e.value : ''].filter(Boolean).join(' '));
+  // An element's cleaned text, or null once it passes 200 chars. Read node by node so it stops there: this runs for
+  // every text node holding the first word, and a big ancestor's whole textContent costs its whole subtree
+  const MAX_TEXT = 200;
+  const shortText = e => {
+    const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    let s = '';
+    for (let n; (n = w.nextNode());) {
+      s += n.data.replace(/\s+/g, ' ');
+      if (s.length > MAX_TEXT && clean(s).length > MAX_TEXT) return null;
+    }
+    return clean(s);
+  };
   // Text nodes holding the first word, climbed (a few levels, short texts only) to the element whose whole text
   // has the wanted text: "View <b>Statement</b>" splits across nodes. Labels (aria-label, title, button value) too
   const first = want.split(' ')[0];
   const exact = [], partial = [];
   const add = (e, t) => { if (t === want) exact.push(e); else if (t.includes(want)) partial.push(e); };
   const scan = root => {
+    // Marks left by earlier calls go first, in every root (they can sit in shadow roots, where the click found them)
+    for (const old of root.querySelectorAll(`[${MARK}]`)) old.removeAttribute(MARK);
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n; (n = w.nextNode());) {
       if (!n.textContent.toLowerCase().includes(first)) continue;
       let e = n.parentElement;
       for (let up = 0; e && up < 4 && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BODY|HTML)$/.test(e.tagName); up++, e = e.parentElement) {
-        const t = clean(e.textContent);
-        if (t.length > 200) break;
+        const t = shortText(e);
+        if (t === null) break;
         if (t.includes(want)) { add(e, t); break; }
       }
     }
@@ -150,6 +164,7 @@ export function markByText(text) {
   return { selector: `[${MARK}="1"]`, matches: targets.length };
 }
 
+// Center of the element matching sel (open shadow roots included) after scrolling it into view, or null if absent
 export function selectorCenter(sel) {
   // Every match (open shadow roots included). With several, the one a user would hit: visible, on top at its
   // centre (a modal over the page), inside an open dialog; the hidden inline copy of a widget loses
@@ -182,6 +197,15 @@ export function selectorCenter(sel) {
   return {x, y, onTop: !!top && (top === e || e.contains(top)), top: top ? name(top) : 'nothing (off-screen)'};
 }
 
+// What a real click at x,y will hit in this tab's own layout (the hidden-tab click's `hit`): tag, data-testid and
+// the start of its text
+export function describePoint(x, y) {
+  const e = document.elementFromPoint(x, y);
+  if (!e) return null;
+  const t = (e.innerText || e.getAttribute('aria-label') || '').trim().slice(0, 40), tid = e.getAttribute('data-testid');
+  return e.tagName.toLowerCase() + (tid ? '[data-testid="' + tid + '"]' : '') + (t ? ' "' + t + '"' : '');
+}
+
 // Remember every non-zero scroll position, and put them back
 export function saveScroll() {
   const s = [];
@@ -197,6 +221,41 @@ export function restoreScroll() {
   for (const [e, t, l] of b.s) { e.scrollTop = t; e.scrollLeft = l; }
   scrollTo(b.x, b.y);
   delete window.__bmScroll;
+}
+
+// Self-contained (serialized into the page): the crop box in viewport CSS px plus the scroll offsets to turn it
+// into page coordinates. With scroll=true an element hidden by a scrolling ancestor (app-shell containers) is
+// scrolled into view first; window-level offscreen positions don't need it, captureBeyondViewport reaches them
+export function cropBox(sel, clip, scroll) {
+  let r;
+  if (sel) {
+    const deepQuery = (sel, root = document) => {
+      const hit = root.querySelector(sel);
+      if (hit) return hit;
+      for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
+      return null;
+    };
+    const e = deepQuery(sel);
+    if (!e) return { error: 'not found' };
+    const clipped = () => {
+      const b = e.getBoundingClientRect();
+      for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (!/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) continue;
+        const pb = p.getBoundingClientRect();
+        if (b.top < pb.top || b.bottom > pb.bottom || b.left < pb.left || b.right > pb.right) return true;
+      }
+      return false;
+    };
+    if (scroll && clipped()) e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const b = e.getBoundingClientRect();
+    r = { x: b.x, y: b.y, width: b.width, height: b.height };
+  } else {
+    r = { x: +clip.x || 0, y: +clip.y || 0, width: +clip.width, height: +clip.height };
+  }
+  if (!(r.width > 0 && r.height > 0)) return { error: 'empty box' };
+  const inView = r.x >= 0 && r.y >= 0 && r.x + r.width <= innerWidth && r.y + r.height <= innerHeight;
+  return { ...r, sx: scrollX, sy: scrollY, inView };
 }
 
 // runScript fallback body: indirect eval in the page's main world (subject to the page's own CSP).
@@ -222,6 +281,10 @@ export function snapshotPage(opts) {
   try {
     const { mode = 'tree', filter = 'interactive', maxChars = 30000, ref = null, query = '' } = opts || {};
     const ATTR = 'data-bm-ref', NEXT = 'data-bm-ref-next';
+    // Elements that take a click; the same list as markByText's (page_copies.test.mjs keeps the copies equal)
+    const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
+      '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
+      '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
     const deepQuery = (sel, root = document) => {
       const hit = root.querySelector(sel);
       if (hit) return hit;
@@ -282,7 +345,7 @@ export function snapshotPage(opts) {
       if (el.tagName === 'IMG' && el.alt) return clean(el.alt);
       if (role === 'img' && el.querySelector && el.querySelector('title')) return clean(el.querySelector('title').textContent);
       if (role === 'button' && el.tagName === 'INPUT' && el.value) return clean(el.value);
-      if (NAME_FROM_CONTENT.has(role) || role === 'clickable') {
+      if (NAME_FROM_CONTENT.has(role)) {
         const t = clean(el.innerText || el.textContent);
         if (t) return t;
       }
@@ -309,9 +372,16 @@ export function snapshotPage(opts) {
       const nowNamed = named || (include && NAME_FROM_CONTENT.has(role));
       for (const c of childrenOf(el)) walk(c, include ? depth + 1 : depth, nowNamed);
     };
+    const meta = {
+      url: location.href, title: document.title,
+      scroll: { y: Math.round(scrollY), height: document.scrollingElement ? document.scrollingElement.scrollHeight : 0, viewport: innerHeight },
+    };
+    // find's query words, checked before the walk: an empty query would walk the whole page for nothing
+    const q = mode === 'find' ? clean(query).toLowerCase() : '';
+    const tokens = q.split(/[^\p{L}\p{N}]+/u).filter(t => t.length > 1);
+    if (mode === 'find' && !tokens.length) return { ...meta, error: 'query is empty' };
     const start = ref != null ? deepQuery(`[${ATTR}="${String(ref).replace(/\D/g, '')}"]`) : document.body;
     if (ref != null && !start) return { error: `ref ${ref} not found (page changed? read the page again)` };
-    walk(start, 0, false);
 
     const root = document.documentElement;
     let next = parseInt(root.getAttribute(NEXT) || '1', 10) || 1;
@@ -327,8 +397,7 @@ export function snapshotPage(opts) {
       const bits = [`${indent}${n.role}${name ? ` "${name.replace(/"/g, "'")}"` : ''} [ref=${refOf(el)}]`];
       if (n.role === 'heading') bits.push(`level=${el.getAttribute('aria-level') || el.tagName.slice(1)}`);
       if ('value' in el && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'].includes(n.role) && el.value) bits.push(`value="${cut(String(el.value), 60)}"`);
-      if (el.placeholder && !name) bits.push(`placeholder="${cut(el.placeholder, 60)}"`);
-      else if (el.placeholder) bits.push(`placeholder="${cut(el.placeholder, 40)}"`);
+      if (el.placeholder) bits.push(`placeholder="${cut(el.placeholder, name ? 40 : 60)}"`);
       if (el.checked || el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true') bits.push('checked');
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') bits.push('disabled');
       if (el.getAttribute('aria-expanded')) bits.push(`expanded=${el.getAttribute('aria-expanded')}`);
@@ -342,14 +411,8 @@ export function snapshotPage(opts) {
       return bits.join(' ');
     };
 
-    const meta = {
-      url: location.href, title: document.title,
-      scroll: { y: Math.round(scrollY), height: document.scrollingElement ? document.scrollingElement.scrollHeight : 0, viewport: innerHeight },
-    };
-    if (mode === 'find') {
-      const q = clean(query).toLowerCase();
-      const tokens = q.split(/[^\p{L}\p{N}]+/u).filter(t => t.length > 1);
-      if (!tokens.length) return { ...meta, error: 'query is empty' };
+    // find: nodes scored by how many query words their role, name and attributes hold; the best 20, as lines
+    const findResult = () => {
       const scored = [];
       nodes.forEach((n, i) => {
         const name = n.role ? nameOf(n.el, n.role) : n.text;
@@ -365,37 +428,46 @@ export function snapshotPage(opts) {
         if (n.interactive) score += 0.2;
         scored.push({ n, score, i });
       });
-      if (!scored.length) {
-        // Nothing matched by role and name: plain text the walk skipped (inside a named node, or reported hidden in
-        // a tab that never painted), listed as its nearest clickable ancestor so the ref can be clicked
-        const seen = new Set();
-        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        for (let t; (t = w.nextNode()) && scored.length < 20;) {
-          const txt = clean(t.textContent), low = txt.toLowerCase();
-          const el = t.parentElement;
-          if (!el || SKIP.has(el.tagName) || !(low.includes(q) || tokens.every(k => low.includes(k)))) continue;
-          let target = el.closest('a[href],button,summary,label,[role=button],[role=link],[role=menuitem],[role=tab],[role=option],[onclick],[tabindex]:not([tabindex="-1"])');
-          if (!target) for (let x = el, up = 0; x && x !== document.body && up < 6; x = x.parentElement, up++) if (getComputedStyle(x).cursor === 'pointer') target = x;
-          target ||= el;
-          if (seen.has(target)) continue;
-          seen.add(target);
-          scored.push({ n: { el: target, role: roleOf(target) || 'text', name: txt, interactive: false }, score: 0, i: scored.length });
-        }
-      }
+      if (!scored.length) scored.push(...textFallback());
       scored.sort((a, b) => b.score - a.score || a.i - b.i);
-      const top = scored.slice(0, 20);
-      const out = top.map(s => lineOf(s.n, ''));
-      root.setAttribute(NEXT, String(next));
-      return { ...meta, matches: scored.length, lines: out };
-    }
+      return { matches: scored.length, lines: scored.slice(0, 20).map(s => lineOf(s.n, '')) };
+    };
+    // Nothing matched by role and name: plain text the walk skipped (inside a named node, or reported hidden in
+    // a tab that never painted), listed as its nearest clickable ancestor so the ref can be clicked
+    const textFallback = () => {
+      const found = [], seen = new Set();
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let t; (t = w.nextNode()) && found.length < 20;) {
+        const txt = clean(t.textContent), low = txt.toLowerCase();
+        const el = t.parentElement;
+        if (!el || SKIP.has(el.tagName) || !(low.includes(q) || tokens.every(k => low.includes(k)))) continue;
+        let target = el.closest(CLICKABLE);
+        if (!target) for (let x = el, up = 0; x && x !== document.body && up < 6; x = x.parentElement, up++) if (getComputedStyle(x).cursor === 'pointer') target = x;
+        target ||= el;
+        if (seen.has(target)) continue;
+        seen.add(target);
+        found.push({ n: { el: target, role: roleOf(target) || 'text', name: txt, interactive: false }, score: 0, i: found.length });
+      }
+      return found;
+    };
+    // tree: one indented line per node, whole lines up to maxChars
+    const treeResult = () => {
+      const lines = nodes.map(n => lineOf(n, '  '.repeat(n.depth)));
+      const total = lines.reduce((sum, l) => sum + l.length + 1, 0);
+      const kept = [];
+      let used = 0;
+      for (const l of lines) {
+        if (used + l.length + 1 > maxChars) break;
+        kept.push(l);
+        used += l.length + 1;
+      }
+      return { nodes: lines.length, chars: total, truncated: kept.length < lines.length, tree: kept.join('\n') };
+    };
 
-    const lines = nodes.map(n => lineOf(n, '  '.repeat(n.depth)));
+    walk(start, 0, false);
+    const out = mode === 'find' ? findResult() : treeResult();
     root.setAttribute(NEXT, String(next));
-    let total = 0, kept = [];
-    for (const l of lines) total += l.length + 1;
-    let used = 0;
-    for (const l of lines) { if (used + l.length + 1 > maxChars) break; kept.push(l); used += l.length + 1; }
-    return { ...meta, nodes: lines.length, chars: total, truncated: kept.length < lines.length, tree: kept.join('\n') };
+    return { ...meta, ...out };
   } catch (e) {
     return { error: `read_page failed in page: ${e && e.message}` };
   }
@@ -403,12 +475,13 @@ export function snapshotPage(opts) {
 
 // get_page_text: readable text of the main content (article/main when substantial, else body)
 export function pageText(maxChars) {
-  const clean = t => (t || '').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // Keeps line breaks (unlike the whitespace-collapsing `clean` of the other in-page functions)
+  const tidy = t => (t || '').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   const candidates = [document.querySelector('article'), document.querySelector('main'), document.querySelector('[role=main]')].filter(Boolean);
-  const body = clean(document.body ? document.body.innerText : '');
+  const body = tidy(document.body ? document.body.innerText : '');
   let root = 'body', text = body;
   for (const c of candidates) {
-    const t = clean(c.innerText);
+    const t = tidy(c.innerText);
     if (t.length > 200 || t.length > body.length * 0.25) { root = c.tagName.toLowerCase(); text = t; break; }
   }
   return { url: location.href, title: document.title, source: root, chars: text.length, truncated: text.length > maxChars, text: text.slice(0, maxChars) };
@@ -458,10 +531,10 @@ export function describeUploadTarget(sel) {
 
 // upload, no-debugger fallback: build Files from base64 and assign them like a user pick (input + change fire)
 export function setInputFiles(sel, files) {
-  const deepQuery = (s, root = document) => {
-    const hit = root.querySelector(s);
+  const deepQuery = (sel, root = document) => {
+    const hit = root.querySelector(sel);
     if (hit) return hit;
-    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(s, e.shadowRoot); if (h) return h; }
+    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
     return null;
   };
   const el = deepQuery(sel);

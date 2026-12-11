@@ -1,0 +1,46 @@
+// Run: node extension/keys.test.mjs
+// Key tables and the CDP key events built from them (src/keys.js is pure, no browser or chrome stub needed).
+import assert from 'node:assert';
+import { charKey, charEvent, keyEvent, selectAllEvent, MODIFIER_BITS } from './src/keys.js';
+
+const { shift: SHIFT, ctrl: CTRL, meta: META } = MODIFIER_BITS;
+
+// Printable characters carry key, code and keyCode like a US keyboard; shifted ones say so
+assert.deepStrictEqual(charKey('b'), { key: 'b', code: 'KeyB', vk: 66, shift: false });
+assert.deepStrictEqual(charKey('B'), { key: 'B', code: 'KeyB', vk: 66, shift: true });
+assert.deepStrictEqual(charKey('7'), { key: '7', code: 'Digit7', vk: 55, shift: false });
+assert.deepStrictEqual(charKey('&'), { key: '&', code: 'Digit7', vk: 55, shift: true });
+assert.deepStrictEqual(charKey('?'), { key: '?', code: 'Slash', vk: 191, shift: true });
+assert.deepStrictEqual(charKey(' '), { key: ' ', code: 'Space', vk: 32, shift: false });
+assert.strictEqual(charKey('é'), null);
+
+// Typed characters: Enter types "\r"; no key for emoji
+assert.deepStrictEqual(charEvent('\n'), { ev: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers: 0 }, text: '\r' });
+assert.deepStrictEqual(charEvent('B').ev.modifiers, SHIFT);
+assert.strictEqual(charEvent('B').text, 'B');
+assert.strictEqual(charEvent('😀'), null);
+
+// Named keys and chords
+let k = keyEvent('Enter', false);
+assert.deepStrictEqual(k, { base: { key: 'Enter', code: 'Enter', modifiers: 0, windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, extra: { text: '\r', unmodifiedText: '\r' } });
+k = keyEvent('Shift+Tab', false);
+assert.deepStrictEqual([k.base.key, k.base.modifiers, k.base.windowsVirtualKeyCode, k.extra], ['Tab', SHIFT, 9, {}]);
+k = keyEvent('Escape', false);
+assert.deepStrictEqual(k.extra, {});
+// A single character types itself, unless it's a Ctrl/Cmd shortcut
+assert.deepStrictEqual(keyEvent('a', false).extra, { text: 'a' });
+assert.deepStrictEqual(keyEvent('Control+a', false).extra, {});
+assert.strictEqual(keyEvent('Control+a', false).base.modifiers, CTRL);
+// "+" itself, and a shifted character adds Shift
+assert.strictEqual(keyEvent('+', false).base.key, '+');
+assert.strictEqual(keyEvent('A', false).base.modifiers, SHIFT);
+// Mac editing shortcuts name their command; Cmd+Shift+Z is redo
+assert.deepStrictEqual(keyEvent('Meta+a', true).extra, { commands: ['selectAll'] });
+assert.deepStrictEqual(keyEvent('Meta+Shift+z', true).extra, { commands: ['redo'] });
+assert.deepStrictEqual(keyEvent('Meta+a', false).extra, {}, 'no editing command off the Mac');
+
+// Select all: Cmd on the Mac, Ctrl elsewhere
+assert.strictEqual(selectAllEvent(true).modifiers, META);
+assert.strictEqual(selectAllEvent(false).modifiers, CTRL);
+
+console.log('keys OK');

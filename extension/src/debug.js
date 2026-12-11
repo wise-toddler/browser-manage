@@ -1,7 +1,7 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
-import { withDebugger, pin, unpin } from './cdp.js';
-import { isForeignFrameError, sleep } from './util.js';
+import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, isDebuggerMissing, noDebuggerResult } from './cdp.js';
+import { sleep, serialByKey, waitForComplete } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
@@ -12,6 +12,12 @@ const DURATION_MAX_MS = 60000;
 // tabId -> capture. A stopped capture keeps its buffers (active=false) so it can still be read after the
 // session is released and the infobar is gone; it's replaced by the next start, dropped when the tab closes
 const captures = new Map();
+const STARTED_NOTE = 'Capture started just now: only what was logged before this (console) is here. Reproduce, then read again.';
+const STARTED_NOTE_NETWORK = 'Capture started just now: only what was logged before this (nothing for network) is here. Reproduce, then read again.';
+const STOPPED_NOTE = 'Capture is stopped: showing what it recorded. browser_debug action=start begins a new one.';
+// Start and stop run one at a time per tab: two starts racing past the "already on" check would both pin, and
+// the single stop leaves one pin behind (infobar forever, no idle detach)
+const serial = serialByKey();
 
 export function newCapture(now = Date.now()) {
   return { startedAt: now, active: true, console: [], network: new Map(), dropped: { console: 0, network: 0 } };
@@ -115,27 +121,20 @@ export function reduceEvent(cap, method, params, now = Date.now()) {
   return false;
 }
 
-chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+onDebuggerEvent(({ tabId }, method, params) => {
   const cap = captures.get(tabId);
   if (cap?.active) reduceEvent(cap, method, params || {});
 });
 
 // User hit Cancel on the infobar or the session dropped: capture ends, what it recorded stays readable
-chrome.debugger.onDetach.addListener(({ tabId }) => {
+onDebuggerDetach(({ tabId }) => {
   const cap = captures.get(tabId);
   if (cap?.active) { cap.active = false; cap.endedAt = Date.now(); }
 });
 chrome.tabs.onRemoved.addListener(tabId => { captures.delete(tabId); });
 
 const BLOCKED = "Console/network capture needs the debugger, which this tab refuses because another extension has a frame in it";
-
-async function waitComplete(tabId) {
-  const end = Date.now() + LOAD_WAIT_MS;
-  while (Date.now() < end) {
-    try { if ((await chrome.tabs.get(tabId)).status === 'complete') return; } catch { return; }
-    await sleep(150);
-  }
-}
+const refusal = e => (isDebuggerMissing(e) ? noDebuggerResult('Console/network capture') : { error: isDebuggerUnavailable(e) ? BLOCKED : e.message });
 
 function status(tabId) {
   const cap = captures.get(tabId);
@@ -146,13 +145,29 @@ function status(tabId) {
 }
 
 async function start(tabId, reload, durationMs) {
+  const early = await serial(tabId, () => begin(tabId, reload));
+  if (early) return early;
+  if (reload) {
+    await sleep(300);
+    await waitForComplete(tabId, LOAD_WAIT_MS);
+  }
+  if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload };
+  // One-shot: record for durationMs, then release the session so the infobar goes away; buffers stay readable
+  await sleep(Math.min(durationMs, DURATION_MAX_MS));
+  await stop(tabId);
+  return { ...status(tabId), started: true, reloaded: !!reload, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
+}
+
+// Pin the session and turn the domains on: null once capturing, else the result to return (already on, error)
+async function begin(tabId, reload) {
   if (captures.get(tabId)?.active) return { ...status(tabId), already: true };
   try {
     await pin(tabId);
   } catch (e) {
-    return { error: isForeignFrameError(e) ? BLOCKED : e.message };
+    return refusal(e);
   }
   // Buffer before enabling: Runtime.enable replays console messages logged so far, Log.enable its entries
+  const prev = captures.get(tabId);
   captures.set(tabId, newCapture());
   try {
     await withDebugger(tabId, async cmd => {
@@ -162,23 +177,23 @@ async function start(tabId, reload, durationMs) {
       if (reload) await cmd('Page.reload', { ignoreCache: false });
     });
   } catch (e) {
-    captures.delete(tabId);
+    // The stopped capture this one replaced stays readable
+    if (prev) captures.set(tabId, prev); else captures.delete(tabId);
     unpin(tabId);
-    return { error: isForeignFrameError(e) ? BLOCKED : e.message };
+    return refusal(e);
   }
-  if (reload) { await sleep(300); await waitComplete(tabId); }
-  if (!durationMs) return { ...status(tabId), started: true, reloaded: !!reload };
-  // One-shot: record for durationMs, then release the session so the infobar goes away; buffers stay readable
-  await sleep(Math.min(durationMs, DURATION_MAX_MS));
-  await stop(tabId);
-  return { ...status(tabId), started: true, reloaded: !!reload, stopped: true, durationMs: Math.min(durationMs, DURATION_MAX_MS) };
+  return null;
 }
 
-async function stop(tabId) {
+const stop = tabId => serial(tabId, () => end(tabId));
+
+async function end(tabId) {
   const cap = captures.get(tabId);
   if (!cap?.active) return { capturing: false, stopped: false };
   cap.active = false;
   cap.endedAt = Date.now();
+  // Best effort: the session may be gone already, the unpin below usually ends it, and an inactive capture ignores
+  // whatever events still arrive
   try { await withDebugger(tabId, async cmd => { await cmd('Network.disable'); await cmd('Log.disable'); }); } catch {}
   unpin(tabId);
   return { capturing: false, stopped: true, console: cap.console.length, network: cap.network.size };
@@ -196,11 +211,9 @@ export async function debugCapture(tabId, { mode = 'status', reload = false, dur
 async function ensure(tabId) {
   if (captures.has(tabId)) return { cap: captures.get(tabId), started: false };
   const r = await start(tabId, false);
-  if (r.error) return { error: r.error };
+  if (r.error) return { refused: r };
   return { cap: captures.get(tabId), started: true };
 }
-
-const STOPPED_NOTE = 'Capture is stopped: showing what it recorded. browser_debug action=start begins a new one.';
 
 function matcher(pattern) {
   if (!pattern) return () => true;
@@ -208,12 +221,10 @@ function matcher(pattern) {
   catch { const p = pattern.toLowerCase(); return s => (s || '').toLowerCase().includes(p); }
 }
 
-const STARTED_NOTE = 'Capture started just now: only what was logged before this (console) is here. Reproduce, then read again.';
-
 export async function readConsole(tabId, { pattern, onlyErrors = false, limit = 100, clear = false, pageOnly = true } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const { cap, started, error } = await ensure(tabId);
-  if (error) return { error };
+  const { cap, started, refused } = await ensure(tabId);
+  if (refused) return refused;
   const m = matcher(pattern);
   const own = pageOnly ? cap.console.filter(isPageMessage) : cap.console;
   const hits = own.filter(e => (!onlyErrors || e.level === 'error') && (m(e.text) || m(e.url)));
@@ -235,16 +246,16 @@ function decodeBody(body, base64, mime) {
 
 export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit = 100, clear = false, requestId, full = false } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const { cap, started, error } = await ensure(tabId);
-  if (error) return { error };
+  const { cap, started, refused } = await ensure(tabId);
+  if (refused) return refused;
   if (requestId) {
     if (!cap.active) return { error: 'Capture is stopped, and the browser drops response bodies with it. Start a capture (browser_debug action=start) and repeat the request.' };
     const e = cap.network.get(requestId);
     try {
       const r = await withDebugger(tabId, cmd => cmd('Network.getResponseBody', { requestId }));
       const { body, base64 } = decodeBody(r.body, r.base64Encoded, e?.mime);
-      const cap = full ? BODY_FULL_CAP : BODY_CAP;
-      return { requestId, url: e?.url, status: e?.status, mime: e?.mime, base64: !!base64, length: body.length, truncated: body.length > cap, body: body.slice(0, cap) };
+      const bodyCap = full ? BODY_FULL_CAP : BODY_CAP;
+      return { requestId, url: e?.url, status: e?.status, mime: e?.mime, base64: !!base64, length: body.length, truncated: body.length > bodyCap, body: body.slice(0, bodyCap) };
     } catch (err) {
       return { error: `no body for ${requestId}: ${err.message}` };
     }
@@ -252,7 +263,7 @@ export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit
   const all = [...cap.network.values()];
   const hits = all.filter(e => (!urlPattern || (e.url || '').includes(urlPattern)) && (!onlyFailed || e.error || e.status >= 400));
   const out = { total: all.length, matched: hits.length, dropped: cap.dropped.network, requests: hits.slice(-limit).map(({ _t0, ...e }) => e) };
-  if (started) out.note = STARTED_NOTE.replace('(console)', '(nothing for network)');
+  if (started) out.note = STARTED_NOTE_NETWORK;
   else if (!cap.active) out.note = STOPPED_NOTE + ' Response bodies are only available while capture is on.';
   if (clear) cap.network.clear();
   return out;

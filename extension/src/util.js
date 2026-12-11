@@ -17,16 +17,44 @@ export async function editTabs(fn, tries = 10) {
 
 export const CDP_TIMEOUT_MS = 8000;
 
+// What withTimeout rejects with. Checked by class, not message text: callers that re-word a timeout throw one too,
+// so the debugger session still gets dropped (cdp.js)
+export class TimeoutError extends Error {}
+export const isTimeout = e => e instanceof TimeoutError;
+
 // A stuck call must reject so the caller can recover (and the debugger session gets dropped);
 // otherwise every later command on the tab queues behind it
 export function withTimeout(p, ms, label) {
   p.catch(() => {});
-  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${label} timed out after ${ms}ms`)), ms))]);
+  let timer;
+  const expire = new Promise((_, rej) => { timer = setTimeout(() => rej(new TimeoutError(`${label} timed out after ${ms}ms`)), ms); });
+  // Cleared once p settles: hot loops (frame pumps) would otherwise pile up one pending timer per call
+  return Promise.race([p, expire]).finally(() => clearTimeout(timer));
 }
 
-// debugger.attach refuses any tab holding another extension's frame (e.g. an injected overlay iframe),
-// which kills every CDP tool on that tab; callers fall back to debugger-free APIs
-export const isForeignFrameError = e => /URL of different extension/.test(e?.message || '');
+// Calls for one key run one after another, each once the previous one settled: per-tab state that is checked,
+// then awaited on (a pin), then recorded can't be changed by a second call in between
+export function serialByKey() {
+  const tails = new Map();
+  return (key, fn) => {
+    const run = (tails.get(key) || Promise.resolve()).then(fn);
+    const tail = run.then(() => {}, () => {});
+    tails.set(key, tail);
+    tail.then(() => { if (tails.get(key) === tail) tails.delete(key); });
+    return run;
+  };
+}
+
+// Poll until the tab's page has loaded: true, or false when ms ran out or the tab is gone (the caller's next
+// chrome.tabs call reports a closed tab)
+export async function waitForComplete(tabId, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { if ((await chrome.tabs.get(tabId)).status === 'complete') return true; } catch { return false; }
+    await sleep(150);
+  }
+  return false;
+}
 
 // Pages the browser keeps every extension out of (no debugger, no scripts): its own pages and the web stores
 const BROWSER_PAGE_RE = /^(chrome|edge|devtools|view-source|chrome-untrusted|about):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons)/;

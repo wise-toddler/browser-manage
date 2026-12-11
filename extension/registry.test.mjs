@@ -6,10 +6,19 @@ const calls = [];
 const reloaded = new Set();
 const listener = () => ({ addListener() {} });
 const storage = {};
+let popupListener, alarmListener;
+const ports = [];
+let tabList = [];
+const attaching = { now: 0, max: 0, tabs: [] };
 globalThis.chrome = {
   runtime: {
-    connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }),
-    onMessage: listener(),
+    connectNative: () => {
+      const port = { disconnect: [], postMessage() {}, onMessage: listener() };
+      port.onDisconnect = { addListener: fn => port.disconnect.push(fn) };
+      ports.push(port);
+      return port;
+    },
+    onMessage: { addListener: fn => { popupListener = fn; } },
     reload() {},
   },
   storage: { local: {
@@ -18,7 +27,7 @@ globalThis.chrome = {
   } },
   tabs: {
     onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(),
-    query: (q, cb) => { cb?.([]); return Promise.resolve([]); },
+    query: (q, cb) => { cb?.(tabList); return Promise.resolve(tabList); },
     update: async (id, props) => { calls.push(['tabs.update', id, props]); return { id, windowId: 1 }; },
     create: async (props) => { calls.push(['tabs.create', props]); return { id: 99 }; },
     get: async id => ({ id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
@@ -30,8 +39,18 @@ globalThis.chrome = {
     getAll: async () => [{ id: 2, type: 'normal' }, { id: 1, focused: true, type: 'normal' }],
     update: async (id, props) => { calls.push(['windows.update', id, props]); },
   },
-  alarms: { create() {}, onAlarm: listener() },
-  debugger: { onDetach: listener(), onEvent: listener() },
+  alarms: { create() {}, onAlarm: { addListener: fn => { alarmListener = fn; } } },
+  debugger: {
+    onDetach: listener(), onEvent: listener(),
+    // Memory scans: count attaches in flight, then refuse (the scan reads that as 0 MB)
+    attach: async ({ tabId }) => {
+      attaching.tabs.push(tabId);
+      attaching.max = Math.max(attaching.max, ++attaching.now);
+      await new Promise(r => setTimeout(r, 5));
+      attaching.now--;
+      throw new Error('refused in test');
+    },
+  },
   tabGroups: { query: async () => [] },
 };
 
@@ -99,4 +118,32 @@ assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
 u = await dispatch('getPageText', { tabId: 7 });
 assert.strictEqual(u.loaded, undefined, 'a loaded tab is not reloaded again');
 assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
-console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first)`);
+// Popup messages: a failing handler replies { error }, not nothing (the popup took that for success)
+const fromPopup = (message) => new Promise(res => { assert.strictEqual(popupListener(message, {}, res), true); });
+ACTIONS.failing = () => { throw new Error('boom'); };
+assert.deepStrictEqual(await fromPopup({ action: 'failing' }), { error: 'boom' });
+assert.strictEqual(await fromPopup({ action: 'ping' }), 'pong');
+
+// One native port at a time: the keepalive alarm reconnecting inside the reconnect delay doesn't add a second one
+assert.strictEqual(ports.length, 1);
+ports[0].disconnect.forEach(fn => fn());
+await alarmListener({ name: 'keepalive' });
+await alarmListener({ name: 'keepalive' });
+await new Promise(r => setTimeout(r, 2200)); // past the 2s reconnect delay
+assert.strictEqual(ports.length, 2, 'reconnected once');
+
+// Memory scan: never-loaded, discarded and browser-page tabs aren't attached to, and at most a few attach at once
+tabList = [
+  { id: 40, windowId: 1, url: 'https://a.example/', status: 'unloaded', discarded: false },
+  { id: 41, windowId: 1, url: 'https://b.example/', status: 'unloaded', discarded: true },
+  { id: 42, windowId: 1, url: 'edge://settings/', status: 'complete', discarded: false },
+  ...Array.from({ length: 10 }, (_, i) => ({ id: 50 + i, windowId: 1, url: `https://c${i}.example/`, status: 'complete', discarded: false })),
+];
+const mem = await dispatch('getTabsWithMemory');
+assert.strictEqual(mem.tabs.length, 13);
+assert.deepStrictEqual(attaching.tabs.sort(), Array.from({ length: 10 }, (_, i) => 50 + i));
+assert.ok(attaching.max <= 4, `attach concurrency ${attaching.max}`);
+assert.ok(mem.tabs.every(t => t.memory_mb === 0 && t.hog === false && t.hog_reason === null), 'same shape for every tab');
+tabList = [];
+
+console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, one native port, bounded memory scan)`);

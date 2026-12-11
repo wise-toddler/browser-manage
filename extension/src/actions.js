@@ -1,76 +1,55 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
-import { withDebugger, inPage, getDialog } from './cdp.js';
-import { domAction, selectorCenter, focusForTyping, markByText } from './page.js';
-import { sleep, isForeignFrameError, focusBlocked } from './util.js';
-import { refSelector } from './read.js';
-import { setVisible, isVisibleMode } from './visible.js';
+import {
+  withDebugger, inPage, getDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
+  isDebuggerUnavailable, isDebuggerMissing, unavailableReason, noDebuggerResult,
+} from './cdp.js';
+import { domAction, selectorCenter, focusForTyping, markByText, describePoint } from './page.js';
+import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete } from './util.js';
+import { refSelector, notFound } from './read.js';
+import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
+import { charEvent, keyEvent, selectAllEvent } from './keys.js';
 
-const KEY_CODES = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32 };
 const INPUT_ACTIONS = ['click', 'type', 'key', 'scroll'];
-const MODIFIER_BITS = { alt: 1, option: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, command: 4, shift: 8 };
 const HIDDEN_KEY_TIMEOUT_MS = 3000;
-// US-layout keystroke for a printable character: apps that react to keydown (Google Sheets opens a cell's editor
-// on it) need key, code and keyCode like a real keyboard sends, not just text. Shifted chars carry Shift
-const PUNCT = { '-': ['Minus', 189, '_'], '=': ['Equal', 187, '+'], '[': ['BracketLeft', 219, '{'], ']': ['BracketRight', 221, '}'],
-  '\\': ['Backslash', 220, '|'], ';': ['Semicolon', 186, ':'], "'": ['Quote', 222, '"'], ',': ['Comma', 188, '<'], '.': ['Period', 190, '>'],
-  '/': ['Slash', 191, '?'], '`': ['Backquote', 192, '~'] };
-const DIGIT_SHIFTED = ')!@#$%^&*(';
-export function charKey(ch) {
-  if (/^[a-z]$/.test(ch)) return { key: ch, code: `Key${ch.toUpperCase()}`, vk: ch.toUpperCase().charCodeAt(0), shift: false };
-  if (/^[A-Z]$/.test(ch)) return { key: ch, code: `Key${ch}`, vk: ch.charCodeAt(0), shift: true };
-  if (/^[0-9]$/.test(ch)) return { key: ch, code: `Digit${ch}`, vk: ch.charCodeAt(0), shift: false };
-  if (DIGIT_SHIFTED.includes(ch)) { const d = String(DIGIT_SHIFTED.indexOf(ch)); return { key: ch, code: `Digit${d}`, vk: d.charCodeAt(0), shift: true }; }
-  if (ch === ' ') return { key: ' ', code: 'Space', vk: 32, shift: false };
-  for (const [base, [code, vk, shifted]] of Object.entries(PUNCT)) {
-    if (ch === base) return { key: ch, code, vk, shift: false };
-    if (ch === shifted) return { key: ch, code, vk, shift: true };
-  }
-  return null;
-}
-
 // How long type waits for its target to exist, take focus and be editable (a slow app may still be booting)
 const TYPE_READY_MS = 5000;
+const LOAD_WAIT_MS = 10000;
+
+// In-page snippets, evaluated as strings: built here from shared parts, each still one self-contained expression
+// The focused element, followed into open shadow roots, as `a`
+const DEEP_ACTIVE = 'let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;';
+// `a` takes text. An iframe counts: its document can't be inspected from here
+const A_EDITABLE = "!!a && (a.tagName === 'IFRAME' || a.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled))";
+const CLEAR_EDITOR_MARK = "document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));";
 // Counts trusted input events reaching the page, so type can tell when its text went nowhere
 const INPUT_COUNTER = `(() => { if (!window.__bmInputs) { window.__bmInputs = { n: 0 }; addEventListener('input', e => { if (e.isTrusted) window.__bmInputs.n++; }, true); } window.__bmInputs.n = 0; return 0; })()`;
-// Whether the focused element takes text. An iframe counts: its document can't be inspected from here
-const ACTIVE_EDITABLE = `(() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
-  return !!a && (a.tagName === 'IFRAME' || a.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled)); })()`;
+const INPUT_COUNT = 'window.__bmInputs ? window.__bmInputs.n : -1';
+// Whether the focused element takes text
+const ACTIVE_EDITABLE = `(() => { ${DEEP_ACTIVE} return ${A_EDITABLE}; })()`;
 // Marks the editor that typing starts in; IN_EDITOR: focus is inside it, or on any other editable field
-const MARK_EDITOR = `(() => { document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
-  let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+const MARK_EDITOR = `(() => { ${CLEAR_EDITOR_MARK} ${DEEP_ACTIVE}
   if (!a) return false; let root = a; for (let e = a; e; e = e.parentElement) if (e.isContentEditable) root = e;
   root.setAttribute('data-bm-typing', '1'); return true; })()`;
-const IN_EDITOR = `(() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+const IN_EDITOR = `(() => { ${DEEP_ACTIVE}
   const root = document.querySelector('[data-bm-typing]');
   if (root && a && (root === a || root.contains(a))) return true;
-  return !!a && (a.tagName === 'IFRAME' || a.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled)); })()`;
-const SHORTCUT_RISK = 'typing would press keys on the page itself, and many sites map single keys to shortcuts (Gmail: e archives, # deletes). Pass selector/ref for the field, or use key for a deliberate shortcut';
-const NO_INPUT_WARNING = 'no input event reached the page while typing: the text probably went nowhere (focus lost, or the app still loading). Read the result back; retry after waiting for the page';
+  return ${A_EDITABLE}; })()`;
 
-// Mac editing shortcuts only act when the key event names the editing command (the renderer doesn't map them)
-const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo' };
-const IS_MAC = /Mac/.test(navigator.userAgent);
-// Tabs whose debugger session has focus emulation on (see cdpAction); the session ending resets it. Only saves
-// re-sending it: a worker restart forgets this set, and turning emulation on again is harmless
-const focusEmulated = new Set();
-chrome.debugger.onDetach.addListener(({ tabId }) => focusEmulated.delete(tabId));
+const SHORTCUT_RISK = 'typing would press keys on the page itself, and many sites map single keys to shortcuts (Gmail: e archives, # deletes). '
+  + 'Pass selector/ref for the field, or use key for a deliberate shortcut';
+const NO_INPUT_WARNING = 'no input event reached the page while typing: the text probably went nowhere (focus lost, or the app still loading). '
+  + 'Read the result back; retry after waiting for the page';
+// DOM-fallback results say so: untrusted events fill plain forms but editors ignore them, so ok alone isn't proof
+const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs and canvas apps '
+  + 'ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden tabs too)';
 
 // A hidden tab renders no frames, so requestAnimationFrame never runs and apps that apply input on the next
 // frame (Google Sheets) never do. An offscreen capture makes the renderer produce a few frames
 async function pumpFrames(cmd, n = 2) {
   for (let i = 0; i < n; i++) {
-    await cmd('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 }, captureBeyondViewport: true }, HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
-  }
-}
-
-// DOM-fallback results say so: untrusted events fill plain forms but editors ignore them, so ok alone isn't proof
-const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs and canvas apps ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden tabs too)';
-
-async function waitForLoad(tabId, ms = 10000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if ((await chrome.tabs.get(tabId)).status === 'complete') return;
-    await sleep(150);
+    // A nudge, not a step that must work: the input that follows has its own timeout guard
+    await cmd('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 }, captureBeyondViewport: true },
+      HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
   }
 }
 
@@ -81,35 +60,46 @@ async function settled(tabId, p, extra = {}) {
   return { ok: true, ...extra, ...many, url: (await chrome.tabs.get(tabId)).url };
 }
 
+// After a navigation: wait for the page to load, then say where the tab ended up
+async function afterNavigation(tabId) {
+  await sleep(300);
+  await waitForComplete(tabId, LOAD_WAIT_MS);
+  return { ok: true, url: (await chrome.tabs.get(tabId)).url };
+}
+
+// The DOM fallback's answer ('ok', { ok, hit } or a reason) as the action's result
+function domResult(tabId, p, r, mode) {
+  if (r !== 'ok' && !r?.ok) return { error: r === 'no element' && p.selector ? notFound(p) : `${p.action} (${mode}): ${r}` };
+  return settled(tabId, p, { mode, ...(r?.hit ? { hit: r.hit } : {}), warning: SYNTHETIC_WARNING });
+}
+
+// The page's own answer can't be trusted alone: emulated focus makes it report visible, and that emulation can
+// outlive this worker's memory of turning it on. Only the active tab of the focused window is surely painting
+// (an active tab in a window behind other apps is occluded, i.e. hidden)
+async function isHidden(tabId, cmd) {
+  const t = await chrome.tabs.get(tabId);
+  const vis = await evalValue(cmd, 'document.visibilityState');
+  return vis !== 'visible' || !t.active || !(await chrome.windows.get(t.windowId)).focused;
+}
+
 // With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
 async function cdpAction(tabId, p, cmd) {
-  let hidden = false;
-  if (INPUT_ACTIONS.includes(p.action)) {
-    // The page's own answer can't be trusted alone: emulated focus makes it report visible, and that emulation can
-    // outlive this worker's memory of turning it on. Only the active tab of the focused window is surely painting
-    // (an active tab in a window behind other apps is occluded, i.e. hidden)
-    const t = await chrome.tabs.get(tabId);
-    const vis = (await cmd('Runtime.evaluate', { expression: 'document.visibilityState', returnByValue: true })).result.value;
-    hidden = vis !== 'visible' || !t.active || !(await chrome.windows.get(t.windowId)).focused;
-    // Keys and text don't need a rendered frame: real CDP key events move focus and set :focus-visible on hidden
-    // tabs too (Tab/Shift+Tab traversal), and Input.insertText reaches editors (Google Sheets) that ignore
-    // synthetic events. Only mouse actions need hit-testing on a frame, so click/scroll take the DOM path there
-    // real=true asks for real CDP mouse input on a hidden tab anyway (some controls ignore synthetic clicks); it's
-    // guarded like hidden keys and gets frames pumped around it
-    // Visible mode streams frames for the tab, so its clicks and scrolls go in as real input (isTrusted) instead
-    if (hidden && !isVisibleMode(tabId) && (p.action === 'scroll' || (p.action === 'click' && !p.real))) {
-      const mode = 'dom-fallback (tab hidden)';
-      const r = (await cmd('Runtime.evaluate', { expression: `(${domAction})(${JSON.stringify(p)})`, returnByValue: true, userGesture: true })).result.value;
-      if (r !== 'ok' && !r?.ok) return { error: r === 'no element' && p.selector ? notFound(p) : `${p.action} (${mode}): ${r}` };
-      return settled(tabId, p, { mode, ...(r?.hit ? { hit: r.hit } : {}), warning: SYNTHETIC_WARNING });
-    }
+  const hidden = INPUT_ACTIONS.includes(p.action) && await isHidden(tabId, cmd);
+  // Keys and text don't need a rendered frame: real CDP key events move focus and set :focus-visible on hidden
+  // tabs too (Tab/Shift+Tab traversal), and Input.insertText reaches editors (Google Sheets) that ignore
+  // synthetic events. Only mouse actions need hit-testing on a frame, so click/scroll take the DOM path there.
+  // real=true asks for real CDP mouse input on a hidden tab anyway (some controls ignore synthetic clicks); it's
+  // guarded like hidden keys and gets frames pumped around it.
+  // Visible mode streams frames for the tab, so its clicks and scrolls go in as real input (isTrusted) instead.
+  if (hidden && !isVisibleMode(tabId) && (p.action === 'scroll' || (p.action === 'click' && !p.real))) {
+    const r = await evalValue(cmd, `(${domAction})(${JSON.stringify(p)})`, { userGesture: true });
+    return domResult(tabId, p, r, 'dom-fallback (tab hidden)');
   }
   // Editors check that their document has focus before taking input; a hidden tab's document doesn't. It stays
-  // on for the session: switching it off between steps blurs the page and editors drop their state
-  if (hidden && !focusEmulated.has(tabId)) {
-    await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    focusEmulated.add(tabId);
-  }
+  // on for the session: switching it off between steps blurs the page and editors drop their state. Sent on every
+  // hidden action (turning it on again is a no-op): a remembered "already on" outlived sessions we detached
+  // ourselves. Best effort: plain fields take input without it, and type warns when no input reached the page
+  if (hidden) await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
   const out = await cdpInput(tabId, p, cmd, hidden);
   if (hidden && !out.error) await pumpFrames(cmd);
   return out;
@@ -117,145 +107,153 @@ async function cdpAction(tabId, p, cmd) {
 
 // The real-input half of cdpAction: focus the target, then CDP mouse/keyboard/text events
 async function cdpInput(tabId, p, cmd, hidden) {
-  const mouse = (type, x, y, extra = {}) => cmd('Input.dispatchMouseEvent', { type, x, y, ...extra });
-  // A hidden tab normally answers in ms; guard anyway, and never retry: a stuck input event stays
-  // queued and fires when the tab wakes, so a retry would type it twice
-  const input = async (method, params, what) => {
-    try {
-      await cmd(method, params, hidden ? HIDDEN_KEY_TIMEOUT_MS : undefined);
-    } catch (e) {
-      if (hidden && /timed out/.test(e.message)) throw new Error(`${what} timed out on a hidden tab; not retried (it may still arrive when the tab wakes)`);
-      throw e;
-    }
-  };
-  // type/key go to the focused element, so a target given by selector/ref gets focus first. type waits (pumping
-  // frames on a hidden tab, where an app boots slowly) until the target exists, holds focus and takes text,
-  // and fails otherwise instead of typing into nothing
-  if (p.action === 'key' && p.selector) {
-    const f = (await cmd('Runtime.evaluate', { expression: `(${domAction})(${JSON.stringify({ action: 'focus', selector: p.selector })})`, returnByValue: true })).result.value;
-    if (f !== 'ok') return { error: notFound(p) };
-  }
-  if (p.action === 'type' && p.selector) {
-    const end = Date.now() + TYPE_READY_MS;
-    let f;
-    for (;;) {
-      f = (await cmd('Runtime.evaluate', { expression: `(${focusForTyping})(${JSON.stringify(p.selector)})`, returnByValue: true })).result.value;
-      if (f.found && f.focused && f.editable) break;
-      if (Date.now() > end) {
-        if (!f.found) return { error: notFound(p) };
-        return { error: `type: ${p.selector} ${!f.editable ? "isn't an editable field" : `didn't take focus (focus is on ${f.active})`} after ${TYPE_READY_MS / 1000}s; the page may still be loading. Nothing was typed` };
-      }
-      if (hidden) await pumpFrames(cmd, 1);
-      await sleep(200);
-    }
-  }
-  let { x, y } = p;
-  if (p.selector && p.action !== 'type' && p.action !== 'key') {
-    const r = await cmd('Runtime.evaluate', { expression: `(${selectorCenter})(${JSON.stringify(p.selector)})`, returnByValue: true });
-    if (!r.result.value) return { error: notFound(p) };
-    // A real click goes to whatever is on top at that point: when that isn't the target (a modal not open yet, an
-    // overlay, the target off-screen) it would land on something else, on X a feed post. Refuse instead
-    if (p.action === 'click' && !r.result.value.onTop) {
-      return { error: `click refused: ${p.ref != null ? `ref ${p.ref}` : p.selector} is not what's on top at its centre (${r.result.value.top} is); nothing was clicked. Read the page again for the right element` };
-    }
-    ({ x, y } = r.result.value);
-  }
+  const input = guardedInput(cmd, hidden);
+  const notReady = await focusTarget(p, cmd, hidden);
+  if (notReady) return notReady;
+  const point = await resolvePoint(p, cmd);
+  if (point.error) return point;
   switch (p.action) {
-    case 'click': {
-      if (x == null || y == null) return { error: 'click needs x,y, selector or ref' };
-      const button = p.button || 'left', clickCount = p.double ? 2 : 1;
-      if (hidden) {
-        // What's under the point in this tab's own layout: x,y read off another view can land beside the target
-        const hit = (await cmd('Runtime.evaluate', { expression: `(() => { const e = document.elementFromPoint(${x}, ${y}); if (!e) return null;
-          const t = (e.innerText || e.getAttribute('aria-label') || '').trim().slice(0, 40), tid = e.getAttribute('data-testid');
-          return e.tagName.toLowerCase() + (tid ? '[data-testid="' + tid + '"]' : '') + (t ? ' "' + t + '"' : ''); })()`, returnByValue: true })).result.value;
-        // real=true on a hidden tab: hit-testing needs a frame, so pump one first (guarded, no retry). Press and
-        // release go back to back: a pump in between re-lays-out the page (the capture), and on X the release then
-        // hit another element, so the click went to their common ancestor instead of the button
-        await pumpFrames(cmd, 1);
-        for (const [type, extra] of [['mouseMoved', {}], ['mousePressed', { button, clickCount }], ['mouseReleased', { button, clickCount }]]) {
-          await input('Input.dispatchMouseEvent', { type, x, y, ...extra }, `click ${type}`);
-        }
-        await pumpFrames(cmd, 1);
-        return settled(tabId, p, { mode: isVisibleMode(tabId) ? 'cdp mouse (visible mode, real)' : 'cdp mouse (tab hidden, real)', at: { x: Math.round(x), y: Math.round(y) }, hit });
-      }
-      await mouse('mouseMoved', x, y);
-      await mouse('mousePressed', x, y, { button, clickCount });
-      await mouse('mouseReleased', x, y, { button, clickCount });
-      // Viewport CSS px of the click, for recordings to mark where it landed
-      return settled(tabId, p, { at: { x: Math.round(x), y: Math.round(y) } });
-    }
-    case 'type':
-      if (typeof p.text !== 'string') return { error: 'type needs text' };
-      const editable = async () => (await cmd('Runtime.evaluate', { expression: ACTIVE_EDITABLE, returnByValue: true })).result.value;
-      if (!(await editable())) return { error: `type: no editable field has focus; ${SHORTCUT_RISK}. Nothing was typed` };
-      // The editor typing starts in (outermost contenteditable around the focus, else the field): rich editors
-      // (X's Draft.js) re-render on Enter, so focus inside it again counts as still in the field
-      await cmd('Runtime.evaluate', { expression: MARK_EDITOR, returnByValue: true });
-      const stillInField = async () => {
-        for (let i = 0; i < 6; i++) {
-          if ((await cmd('Runtime.evaluate', { expression: IN_EDITOR, returnByValue: true })).result.value) return true;
-          if (hidden) await pumpFrames(cmd, 1);
-          await sleep(100);
-        }
-        return false;
-      };
-      if (p.clear) {
-        // Select what's in the field first so the text replaces it (Cmd/Ctrl+A, with the editing command spelled out)
-        const sel = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers: IS_MAC ? 4 : 2 };
-        await input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...sel, commands: ['selectAll'] }, 'type');
-        await input('Input.dispatchKeyEvent', { type: 'keyUp', ...sel }, 'type');
-      }
-      await cmd('Runtime.evaluate', { expression: INPUT_COUNTER, returnByValue: true });
-      // Let a hidden app run what it queued for the next frame before the first keystroke
-      if (hidden) await pumpFrames(cmd, 1);
-      // One keystroke per character, as a real keyboard sends: editors that act on keydown (Sheets) ignore bare
-      // text insertion. Characters with no key (emoji, accents) are inserted as text
-      const chars = [...p.text];
-      for (const [i, ch] of chars.entries()) {
-        const k = ch === '\n' ? { key: 'Enter', code: 'Enter', vk: 13, shift: false, text: '\r' } : charKey(ch);
-        if (!k) { await input('Input.insertText', { text: ch }, 'type'); continue; }
-        const ev = { key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, modifiers: k.shift ? 8 : 0 };
-        const text = k.text ?? ch;
-        await input('Input.dispatchKeyEvent', { type: 'keyDown', ...ev, text, unmodifiedText: text }, 'type');
-        await input('Input.dispatchKeyEvent', { type: 'keyUp', ...ev }, 'type');
-        // Enter commits a line (a cell in Sheets); on a hidden tab give the app frames to finish before the next
-        if (ch === '\n' && hidden) await pumpFrames(cmd, 1);
-        // Enter can submit a form and drop focus; then the rest would land on the page as shortcuts, so stop
-        if (ch === '\n' && i < chars.length - 1 && !(await stillInField())) {
-          return { error: `type: focus left the field after typing ${JSON.stringify(chars.slice(0, i + 1).join(''))} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}` };
-        }
-      }
-      await cmd('Runtime.evaluate', { expression: "document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'))" });
-      if (/[^\n]/.test(p.text)) {
-        const n = (await cmd('Runtime.evaluate', { expression: 'window.__bmInputs ? window.__bmInputs.n : -1', returnByValue: true })).result.value;
-        if (n === 0) return settled(tabId, p, { ...(hidden ? { mode: 'cdp (tab hidden)' } : {}), warning: NO_INPUT_WARNING });
-      }
-      if (hidden) return settled(tabId, p, { mode: 'cdp (tab hidden)' });
-      break;
-    case 'key': {
-      if (!p.key) return { error: 'key needs key (e.g. Enter, Tab, Escape, ArrowDown, Shift+Tab, Meta+a)' };
-      // "Shift+Tab" / "Control+a": everything before the last + is a modifier
-      const parts = String(p.key).split('+');
-      const key = parts.pop() || '+'; const ck = key.length === 1 ? charKey(key) : null; const vk = KEY_CODES[key] ?? ck?.vk;
-      const modifiers = parts.reduce((m, x) => m | (MODIFIER_BITS[x.toLowerCase()] || 0), 0) | (ck?.shift ? 8 : 0);
-      const base = { key, code: ck?.code ?? key, modifiers, ...(vk ? { windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk } : {}) };
-      // Enter types "\r" on a real keyboard (Sheets commits a cell on it); other named keys carry no text
-      const text = key === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : key.length === 1 && !(modifiers & (2 | 4)) ? { text: key } : {};
-      const command = IS_MAC && (modifiers & 4) && MAC_COMMANDS[key.toLowerCase()];
-      if (command) text.commands = [command === 'undo' && (modifiers & 8) ? 'redo' : command];
-      await input('Input.dispatchKeyEvent', { type: text.text ? 'keyDown' : 'rawKeyDown', ...base, ...text }, `key ${p.key}`);
-      await input('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, `key ${p.key}`);
-      if (hidden) return settled(tabId, p, { mode: 'cdp (tab hidden)' });
-      break;
-    }
+    case 'click': return clickAt(tabId, p, cmd, hidden, input, point);
+    case 'type': return typeText(tabId, p, cmd, hidden, input);
+    case 'key': return pressKey(tabId, p, hidden, input);
     case 'scroll':
-      await mouse('mouseWheel', x ?? 400, y ?? 300, { deltaX: p.deltaX || 0, deltaY: p.deltaY ?? 600 });
-      break;
+      await cmd('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x ?? 400, y: point.y ?? 300, deltaX: p.deltaX || 0, deltaY: p.deltaY ?? 600 });
+      return settled(tabId, p);
     default:
       return { error: `unknown action: ${p.action}` };
   }
-  return settled(tabId, p);
+}
+
+// A hidden tab normally answers in ms; guard anyway, and never retry: a stuck input event stays
+// queued and fires when the tab wakes, so a retry would type it twice
+function guardedInput(cmd, hidden) {
+  return async (method, params, what) => {
+    try {
+      await cmd(method, params, hidden ? HIDDEN_KEY_TIMEOUT_MS : undefined);
+    } catch (e) {
+      // Still a TimeoutError, so the stuck session is dropped
+      if (hidden && isTimeout(e)) throw new TimeoutError(`${what} timed out on a hidden tab; not retried (it may still arrive when the tab wakes)`);
+      throw e;
+    }
+  };
+}
+
+// type/key go to the focused element, so a target given by selector/ref gets focus first. type waits (pumping
+// frames on a hidden tab, where an app boots slowly) until the target exists, holds focus and takes text,
+// and fails otherwise instead of typing into nothing. Returns the error result, or null when ready
+async function focusTarget(p, cmd, hidden) {
+  if (!p.selector) return null;
+  if (p.action === 'key') {
+    const f = await evalValue(cmd, `(${domAction})(${JSON.stringify({ action: 'focus', selector: p.selector })})`);
+    return f === 'ok' ? null : { error: notFound(p) };
+  }
+  if (p.action !== 'type') return null;
+  const end = Date.now() + TYPE_READY_MS;
+  for (;;) {
+    const f = await evalValue(cmd, `(${focusForTyping})(${JSON.stringify(p.selector)})`);
+    if (f.found && f.focused && f.editable) return null;
+    if (Date.now() > end) {
+      if (!f.found) return { error: notFound(p) };
+      const why = !f.editable ? "isn't an editable field" : `didn't take focus (focus is on ${f.active})`;
+      return { error: `type: ${p.selector} ${why} after ${TYPE_READY_MS / 1000}s; the page may still be loading. Nothing was typed` };
+    }
+    if (hidden) await pumpFrames(cmd, 1);
+    await sleep(200);
+  }
+}
+
+// Where a click/scroll goes: x,y as given, or the centre of the selector's element (type/key use focus instead)
+async function resolvePoint(p, cmd) {
+  if (!p.selector || p.action === 'type' || p.action === 'key') return { x: p.x, y: p.y };
+  const c = await evalValue(cmd, `(${selectorCenter})(${JSON.stringify(p.selector)})`);
+  if (!c) return { error: notFound(p) };
+  // A real click goes to whatever is on top at that point: when that isn't the target (a modal not open yet, an
+  // overlay, the target off-screen) it would land on something else, on X a feed post. Refuse instead
+  if (p.action === 'click' && !c.onTop) {
+    return { error: `click refused: ${p.ref != null ? `ref ${p.ref}` : p.selector} is not what's on top at its centre (${c.top} is); nothing was clicked. Read the page again for the right element` };
+  }
+  return { x: c.x, y: c.y };
+}
+
+async function clickAt(tabId, p, cmd, hidden, input, { x, y }) {
+  if (x == null || y == null) return { error: 'click needs x,y, selector or ref' };
+  const button = p.button || 'left', clickCount = p.double ? 2 : 1;
+  const steps = [['mouseMoved', {}], ['mousePressed', { button, clickCount }], ['mouseReleased', { button, clickCount }]];
+  // Viewport CSS px of the click, for recordings to mark where it landed
+  const at = { x: Math.round(x), y: Math.round(y) };
+  if (!hidden) {
+    for (const [type, extra] of steps) await cmd('Input.dispatchMouseEvent', { type, x, y, ...extra });
+    return settled(tabId, p, { at });
+  }
+  // What's under the point in this tab's own layout: x,y read off another view can land beside the target
+  const hit = await evalValue(cmd, `(${describePoint})(${JSON.stringify(x)}, ${JSON.stringify(y)})`);
+  // real=true on a hidden tab: hit-testing needs a frame, so pump one first (guarded, no retry). Press and
+  // release go back to back: a pump in between re-lays-out the page (the capture), and on X the release then
+  // hit another element, so the click went to their common ancestor instead of the button
+  await pumpFrames(cmd, 1);
+  for (const [type, extra] of steps) await input('Input.dispatchMouseEvent', { type, x, y, ...extra }, `click ${type}`);
+  await pumpFrames(cmd, 1);
+  return settled(tabId, p, { mode: isVisibleMode(tabId) ? 'cdp mouse (visible mode, real)' : 'cdp mouse (tab hidden, real)', at, hit });
+}
+
+async function typeText(tabId, p, cmd, hidden, input) {
+  if (typeof p.text !== 'string') return { error: 'type needs text' };
+  if (!(await evalValue(cmd, ACTIVE_EDITABLE))) return { error: `type: no editable field has focus; ${SHORTCUT_RISK}. Nothing was typed` };
+  // The editor typing starts in (outermost contenteditable around the focus, else the field): rich editors
+  // (X's Draft.js) re-render on Enter, so focus inside it again counts as still in the field
+  await evalValue(cmd, MARK_EDITOR);
+  if (p.clear) {
+    // Select what's in the field first so the text replaces it (Cmd/Ctrl+A, with the editing command spelled out)
+    const sel = selectAllEvent();
+    await input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...sel, commands: ['selectAll'] }, 'type');
+    await input('Input.dispatchKeyEvent', { type: 'keyUp', ...sel }, 'type');
+  }
+  await evalValue(cmd, INPUT_COUNTER);
+  // Let a hidden app run what it queued for the next frame before the first keystroke
+  if (hidden) await pumpFrames(cmd, 1);
+  // One keystroke per character, as a real keyboard sends: editors that act on keydown (Sheets) ignore bare
+  // text insertion
+  const chars = [...p.text];
+  for (const [i, ch] of chars.entries()) {
+    await typeChar(input, ch);
+    // Enter commits a line (a cell in Sheets); on a hidden tab give the app frames to finish before the next
+    if (ch === '\n' && hidden) await pumpFrames(cmd, 1);
+    // Enter can submit a form and drop focus; then the rest would land on the page as shortcuts, so stop
+    if (ch === '\n' && i < chars.length - 1 && !(await backInField(cmd, hidden))) {
+      return { error: `type: focus left the field after typing ${JSON.stringify(chars.slice(0, i + 1).join(''))} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}` };
+    }
+  }
+  await cmd('Runtime.evaluate', { expression: CLEAR_EDITOR_MARK });
+  const mode = hidden ? { mode: 'cdp (tab hidden)' } : {};
+  if (/[^\n]/.test(p.text) && (await evalValue(cmd, INPUT_COUNT)) === 0) return settled(tabId, p, { ...mode, warning: NO_INPUT_WARNING });
+  return settled(tabId, p, mode);
+}
+
+// One character as a real keyboard sends it; characters with no key (emoji, accents) are inserted as text
+async function typeChar(input, ch) {
+  const k = charEvent(ch);
+  if (!k) return input('Input.insertText', { text: ch }, 'type');
+  await input('Input.dispatchKeyEvent', { type: 'keyDown', ...k.ev, text: k.text, unmodifiedText: k.text }, 'type');
+  await input('Input.dispatchKeyEvent', { type: 'keyUp', ...k.ev }, 'type');
+}
+
+// After an Enter: focus is (back) in the field typing started in, or another editable one. Rich editors re-render
+// and refocus a moment later, so this waits a little
+async function backInField(cmd, hidden) {
+  for (let i = 0; i < 6; i++) {
+    if (await evalValue(cmd, IN_EDITOR)) return true;
+    if (hidden) await pumpFrames(cmd, 1);
+    await sleep(100);
+  }
+  return false;
+}
+
+async function pressKey(tabId, p, hidden, input) {
+  if (!p.key) return { error: 'key needs key (e.g. Enter, Tab, Escape, ArrowDown, Shift+Tab, Meta+a)' };
+  const { base, extra } = keyEvent(p.key);
+  await input('Input.dispatchKeyEvent', { type: extra.text ? 'keyDown' : 'rawKeyDown', ...base, ...extra }, `key ${p.key}`);
+  await input('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, `key ${p.key}`);
+  return settled(tabId, p, hidden ? { mode: 'cdp (tab hidden)' } : {});
 }
 
 // Reload through CDP. A beforeunload "Reload site?" prompt is accepted, the one this reload raises and one left
@@ -264,25 +262,25 @@ async function reloadTab(tabId, p) {
   let accepted = false;
   const onEvent = ({ tabId: t }, method, params) => {
     if (t === tabId && method === 'Page.javascriptDialogOpening' && params.type === 'beforeunload') {
-      accepted = true;
-      chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+      // acceptedBeforeunload is reported only for an accept that went through
+      sendDebuggerCommand(tabId, 'Page.handleJavaScriptDialog', { accept: true }).then(() => { accepted = true; }, () => {});
     }
   };
-  chrome.debugger.onEvent.addListener(onEvent);
+  const unsubscribe = onDebuggerEvent(onEvent);
   try {
     const r = await withDebugger(tabId, async cmd => {
       const open = getDialog(tabId);
       if (open && open.type !== 'beforeunload') return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
-      if (open) { accepted = true; await cmd('Page.handleJavaScriptDialog', { accept: true }); return {}; }
+      if (open) { await cmd('Page.handleJavaScriptDialog', { accept: true }); accepted = true; return {}; }
       await cmd('Page.enable');
       await cmd('Page.reload', { ignoreCache: !!p.hard });
       return {};
     }, { allowDialog: true });
     if (r.error) return r;
-    await sleep(300); await waitForLoad(tabId);
-    return { ok: true, url: (await chrome.tabs.get(tabId)).url, ...(accepted ? { acceptedBeforeunload: true } : {}) };
+    const out = await afterNavigation(tabId);
+    return accepted ? { ...out, acceptedBeforeunload: true } : out;
   } finally {
-    chrome.debugger.onEvent.removeListener(onEvent);
+    unsubscribe();
   }
 }
 
@@ -293,26 +291,37 @@ async function paintFor(tabId, p) {
   const ms = Math.min(Math.max(Number(p.ms) || 3000, 100), 15000);
   return withDebugger(tabId, async cmd => {
     await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    focusEmulated.add(tabId);
     const end = Date.now() + ms;
     let frames = 0;
     if (p.method === 'pump') {
-      while (Date.now() < end) { await pumpFrames(cmd, 1); frames++; await sleep(50); }
+      while (Date.now() < end) {
+        await pumpFrames(cmd, 1);
+        frames++;
+        await sleep(50);
+      }
       return { ok: true, method: 'pump', ms, frames };
+    }
+    // Visible mode already streams frames for this tab through the same session's screencast: starting or stopping
+    // one here would end its stream, so the page just gets the time
+    if (isVisibleMode(tabId)) {
+      const before = visibleFrames(tabId);
+      await sleep(ms);
+      return { ok: true, method: 'visible-mode', ms, frames: Math.max(0, visibleFrames(tabId) - before) };
     }
     const onEvent = ({ tabId: t }, method, params) => {
       if (t !== tabId || method !== 'Page.screencastFrame') return;
       frames++;
-      chrome.debugger.sendCommand({ tabId }, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+      ackFrame(tabId, params);
     };
-    chrome.debugger.onEvent.addListener(onEvent);
+    const unsubscribe = onDebuggerEvent(onEvent);
     try {
       await cmd('Page.enable');
-      await cmd('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 });
+      await cmd('Page.startScreencast', SCREENCAST_TINY);
       await sleep(Math.max(0, end - Date.now()));
     } finally {
-      await cmd('Page.stopScreencast').catch(() => {});
-      chrome.debugger.onEvent.removeListener(onEvent);
+      // Visible mode may have started meanwhile, on this same screencast: leave it running then
+      if (!isVisibleMode(tabId)) await cmd('Page.stopScreencast').catch(() => {});
+      unsubscribe();
     }
     return { ok: true, method: 'screencast', ms, frames };
   });
@@ -327,8 +336,6 @@ async function handleDialog(tabId, p) {
     return { ok: true, dialog: d, accepted: p.accept !== false };
   }, { allowDialog: true });
 }
-
-const notFound = p => (p.ref != null ? `ref ${p.ref} not found (page changed? read the page again)` : `selector not found: ${p.selector}`);
 
 export async function doAction(tabId, p, ctx) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
@@ -359,8 +366,7 @@ export async function doAction(tabId, p, ctx) {
     if (p.action === 'navigate') {
       if (!/^https?:\/\//.test(p.url || '')) return { error: 'navigate needs an http(s) url' };
       await chrome.tabs.update(tabId, { url: p.url });
-      await sleep(300); await waitForLoad(tabId);
-      return { ok: true, url: (await chrome.tabs.get(tabId)).url };
+      return await afterNavigation(tabId);
     }
     if (p.action === 'reload') return await reloadTab(tabId, p);
     if (p.action === 'paint') return await paintFor(tabId, p);
@@ -368,24 +374,25 @@ export async function doAction(tabId, p, ctx) {
     if (p.action === 'dialog') return await handleDialog(tabId, p);
     if (p.action === 'back' || p.action === 'forward') {
       await (p.action === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
-      await sleep(300); await waitForLoad(tabId);
-      return { ok: true, url: (await chrome.tabs.get(tabId)).url };
+      return await afterNavigation(tabId);
     }
   } catch (e) {
-    return { error: e.message };
+    return isDebuggerMissing(e) ? noDebuggerResult(p.action) : { error: e.message };
   }
+  let refused;
   try {
     return await withDebugger(tabId, cmd => cdpAction(tabId, p, cmd));
   } catch (e) {
-    if (!isForeignFrameError(e)) return { error: e.message };
+    if (!isDebuggerUnavailable(e)) return { error: e.message };
+    refused = e;
   }
-  // Debugger refused by another extension's frame: DOM fallback through chrome.scripting
-  if (!INPUT_ACTIONS.includes(p.action)) return { error: `${p.action} needs the debugger, which is blocked by another extension's frame in this tab` };
-  const mode = "dom-fallback (debugger blocked by another extension's frame)";
+  // Debugger refused by another extension's frame, or none in this browser: DOM fallback through chrome.scripting
+  if (!INPUT_ACTIONS.includes(p.action)) {
+    return isDebuggerMissing(refused) ? noDebuggerResult(p.action) : { error: `${p.action} needs the debugger, which is blocked by another extension's frame in this tab` };
+  }
+  const mode = `dom-fallback (${unavailableReason(refused)})`;
   try {
-    const r = await inPage(tabId, domAction, [p]);
-    if (r !== 'ok' && !r?.ok) return { error: r === 'no element' && p.selector ? notFound(p) : `${p.action} (${mode}): ${r}` };
-    return await settled(tabId, p, { mode, ...(r?.hit ? { hit: r.hit } : {}), warning: SYNTHETIC_WARNING });
+    return await domResult(tabId, p, await inPage(tabId, domAction, [p]), mode);
   } catch (e) {
     return { error: e.message };
   }

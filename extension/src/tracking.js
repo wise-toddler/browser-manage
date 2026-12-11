@@ -1,6 +1,7 @@
 // --- Tab time tracking, decision log, domain stats, periodic checkpoint ---
 import { getDomainFromUrl } from './util.js';
 import { getTabs } from './tabs.js';
+import { tabFeatures } from './shared.js';
 
 // All mutable module state lives here; storage writes go only through the Persistence section below
 const state = {
@@ -18,6 +19,10 @@ export const getTabTracking = () => state.tabTracking;
 // Closes we initiate are logged as 'extension', not as the user's own 'manual' decisions
 export function markExtensionClosing(tabIds) {
   tabIds.forEach(id => state.extensionClosing.add(id));
+}
+
+export function unmarkExtensionClosing(tabIds) {
+  tabIds.forEach(id => state.extensionClosing.delete(id));
 }
 
 // Skip internal/noise pages from decision logging
@@ -49,14 +54,12 @@ function newTrackingEntry(tab) {
 // --- Persistence: one writer per storage key ---
 // 'tabTracking' is written only by persistTracking; 'decisionLog' + 'domainStats' only by flushDecisions
 
-chrome.storage.local.get('tabTracking', (data) => {
-  state.tabTracking = data.tabTracking || {};
-});
-
 function persistTracking() {
-  // Debounce: batch writes within 5s
-  if (state.persistTimer) clearTimeout(state.persistTimer);
+  // Batch writes: at most one per 5s, at most 5s after a change (a debounce that restarted on every change never
+  // wrote while tabs kept changing, and the worker could stop before it did)
+  if (state.persistTimer) return;
   state.persistTimer = setTimeout(() => {
+    state.persistTimer = null;
     chrome.storage.local.set({ tabTracking: state.tabTracking });
   }, 5000);
 }
@@ -76,15 +79,21 @@ function enqueue(op) {
 }
 
 // Apply everything queued; serialized so two flushes never interleave their read-modify-writes
-export function flushDecisions() {
+function flushDecisions() {
   clearTimeout(state.flushTimer);
   state.flushTimer = null;
   state.flushChain = state.flushChain.then(async () => {
     if (!state.pendingOps.length) return;
     const ops = state.pendingOps.splice(0);
-    const { decisionLog = [], domainStats = {} } = await chrome.storage.local.get(['decisionLog', 'domainStats']);
-    for (const op of ops) op(decisionLog, domainStats);
-    await chrome.storage.local.set({ decisionLog: decisionLog.slice(-DECISION_LOG_CAP), domainStats });
+    try {
+      const { decisionLog = [], domainStats = {} } = await chrome.storage.local.get(['decisionLog', 'domainStats']);
+      for (const op of ops) op(decisionLog, domainStats);
+      await chrome.storage.local.set({ decisionLog: decisionLog.slice(-DECISION_LOG_CAP), domainStats });
+    } catch (e) {
+      // Nothing was written: keep the ops (ahead of newer ones) for the next flush instead of dropping them
+      state.pendingOps.unshift(...ops);
+      throw e;
+    }
   }).catch(e => console.error('decision flush failed', e));
   return state.flushChain;
 }
@@ -118,10 +127,8 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
     }
     entry.focusStartedAt = now;
   } else {
-    state.tabTracking[activeInfo.tabId] = newTrackingEntry({ id: activeInfo.tabId, url: '' });
-    state.tabTracking[activeInfo.tabId].focusStartedAt = now;
-    state.tabTracking[activeInfo.tabId].activationCount = 1;
-    state.tabTracking[activeInfo.tabId].activationTimestamps = [now];
+    const fresh = newTrackingEntry({ id: activeInfo.tabId, url: '' });
+    state.tabTracking[activeInfo.tabId] = { ...fresh, focusStartedAt: now, activationCount: 1, activationTimestamps: [now] };
   }
   state.activeTabId = activeInfo.tabId;
   persistTracking();
@@ -154,64 +161,51 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 });
 
-// Backfill existing tabs that predate tracking + migrate old entries
-chrome.tabs.query({}, (tabs) => {
+// Startup: stored entries, then backfill existing tabs that predate tracking + migrate old entries. One sequence:
+// the listeners above may already have added entries, which a late storage load must not wipe; stored entries
+// whose tab is gone are dropped (tab ids are reused after a browser restart, so a new tab would inherit them)
+async function initTracking() {
+  const { tabTracking: stored = {} } = await chrome.storage.local.get('tabTracking');
+  const tabs = await chrome.tabs.query({});
+  const live = new Set(tabs.map(t => String(t.id)));
+  for (const [id, e] of Object.entries(stored)) if (live.has(id) && !state.tabTracking[id]) state.tabTracking[id] = e;
   for (const tab of tabs) {
     if (!state.tabTracking[tab.id]) {
       state.tabTracking[tab.id] = newTrackingEntry(tab);
     } else {
-      // Migrate old entries
+      // Migrate old entries: fields added since they were stored get a new entry's defaults
       const e = state.tabTracking[tab.id];
-      if (e.totalFocusMs === undefined) e.totalFocusMs = 0;
-      if (e.focusStartedAt === undefined) e.focusStartedAt = null;
-      if (e.activationCount === undefined) e.activationCount = 0;
-      if (e.activationTimestamps === undefined) e.activationTimestamps = [];
-      if (e.sessionCount === undefined) e.sessionCount = 1;
-      if (e.domain === undefined) e.domain = getDomainFromUrl(tab.url || '');
-      if (e.openerTabId === undefined) e.openerTabId = null;
-      if (e.openerDomain === undefined) e.openerDomain = '';
-      if (e.redirectCount === undefined) e.redirectCount = 0;
-      if (e.redirectedFrom === undefined) e.redirectedFrom = '';
+      for (const [k, v] of Object.entries(newTrackingEntry(tab))) if (e[k] === undefined) e[k] = v;
     }
   }
   persistTracking();
-});
+}
+initTracking().catch(e => console.error('tab tracking init failed', e));
 
-// Extract full feature vector from a tab's tracking data
+// Full feature vector of a tab, as logged with each decision: the shared features (the popup's classifier reads
+// them back) rounded, plus a few logged-only fields
 function extractFeatures(tabId) {
   const entry = state.tabTracking[tabId];
   if (!entry) return {};
   const now = Date.now();
-  let totalFocus = entry.totalFocusMs || 0;
-  if (entry.focusStartedAt) totalFocus += (now - entry.focusStartedAt);
-  const ageMinutes = (now - entry.createdAt) / 60000;
-  const idleMinutes = (now - entry.lastVisitedAt) / 60000;
-  const ts = entry.activationTimestamps || [];
-  let avgGap = 0, maxGap = 0;
-  if (ts.length > 1) {
-    const gaps = [];
-    for (let i = 1; i < ts.length; i++) gaps.push(ts[i] - ts[i - 1]);
-    avgGap = gaps.reduce((a, b) => a + b, 0) / gaps.length / 60000;
-    maxGap = Math.max(...gaps) / 60000;
-  }
-  let domainTabCount = 0;
-  for (const [, t] of Object.entries(state.tabTracking)) {
-    if (t.domain === entry.domain) domainTabCount++;
-  }
+  // A focus still running counts too
+  const focusMs = (entry.totalFocusMs || 0) + (entry.focusStartedAt ? now - entry.focusStartedAt : 0);
+  const f = tabFeatures(entry, state.tabTracking, now, focusMs);
+  const tenth = x => Math.round(x * 10) / 10;
   return {
-    ageMinutes: Math.round(ageMinutes * 10) / 10,
-    idleMinutes: Math.round(idleMinutes * 10) / 10,
-    activationCount: entry.activationCount || 0,
-    avgGapMinutes: Math.round(avgGap * 10) / 10,
-    maxGapMinutes: Math.round(maxGap * 10) / 10,
-    totalFocusMs: Math.round(totalFocus),
-    avgFocusPerVisit: entry.activationCount > 0 ? Math.round(totalFocus / entry.activationCount) : 0,
-    sessionCount: entry.sessionCount || 1,
+    ageMinutes: tenth(f.ageMinutes),
+    idleMinutes: tenth(f.idleMinutes),
+    activationCount: f.activationCount,
+    avgGapMinutes: tenth(f.avgGapMinutes),
+    maxGapMinutes: tenth(f.maxGapMinutes),
+    totalFocusMs: Math.round(f.totalFocusMs),
+    avgFocusPerVisit: Math.round(f.avgFocusPerVisit),
+    sessionCount: f.sessionCount,
     hasOpener: entry.openerTabId !== null,
     openerDomain: entry.openerDomain || '',
-    domainTabCount,
-    isDuplicate: domainTabCount > 1,
-    redirectCount: entry.redirectCount || 0,
+    domainTabCount: f.domainTabCount,
+    isDuplicate: f.domainTabCount > 1,
+    redirectCount: f.redirectCount,
     isGrouped: false,
   };
 }

@@ -10,15 +10,13 @@ import {
 import {
   getTabTracking, getTabActivity, getStaleTabs, getDecisionLog, getDomainStats, recordCleanupResult, runCheckpoint,
 } from './tracking.js';
-// P2 debug
 import { debugCapture, readConsole, readNetwork } from './debug.js';
-// P1 page
 import { readPage, findInPage, getPageText, waitFor, uploadFiles } from './read.js';
-// feedback: capture
 import { setViewport } from './viewport.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
 let port = null;
+let reconnectTimer = null;
 
 // handler(payload, ctx): ctx.source is 'native' (an agent via the host) or 'popup' (a human, via an
 // extension page); ctx.sender is the runtime sender for popup calls
@@ -27,11 +25,13 @@ export const ACTIONS = {
   ping: () => 'pong',
   getTabs: () => getTabs(),
   getTabsWithMemory: () => getTabsWithMemory(),
+  // getTabMetrics, previewChanges and updatePendingChanges have no caller in the popup or the MCP server any more;
+  // kept for older callers (registry.test locks them in)
   getTabMetrics: p => getTabMemoryViaDebugger(p.tabId, true),
   closeTabs: p => closeTabs(p.tabIds),
   action: (p, ctx) => doAction(p.tabId, p, ctx),
   screenshot: p => screenshotTab(p.tabId, p),
-  runScript: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full), // feedback: small (timeoutMs); full: no result cap (out_path)
+  runScript: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full), // full: no result cap (out_path)
   getScriptInfo: () => getScriptInfo(),
   openTabs: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active),
   createGroup: p => createGroup(p.name, p.color, p.tabIds),
@@ -50,17 +50,17 @@ export const ACTIONS = {
     setTimeout(() => chrome.runtime.reload(), 200);
     return { reloading: true };
   },
-  // P1 page
+  // page reading, wait_for, upload
   readPage: p => readPage(p.tabId, p),
   findInPage: p => findInPage(p.tabId, p.query),
   getPageText: p => getPageText(p.tabId, p.maxChars),
   waitFor: p => waitFor(p.tabId, p),
   uploadFiles: p => uploadFiles(p.tabId, p),
-  // P2 debug
+  // console/network capture
   debugCapture: p => debugCapture(p.tabId, p),
   readConsole: p => readConsole(p.tabId, p),
   readNetwork: p => readNetwork(p.tabId, p),
-  // feedback: capture
+  // viewport / device emulation
   setViewport: p => setViewport(p.tabId, p),
 
   // popup / extension pages
@@ -80,9 +80,11 @@ const IN_PAGE = new Set(['screenshot', 'action', 'runScript', 'readPage', 'findI
   'debugCapture', 'readConsole', 'readNetwork', 'setViewport']);
 const TAB_LEVEL_ACTIONS = new Set(['navigate', 'back', 'forward', 'activate', 'reload', 'dialog', 'paint']);
 
+// An action that works inside a tab's page (browser_action's tab-level ones, like navigate, don't)
+const inPageCall = (action, p) => IN_PAGE.has(action) && typeof p.tabId === 'number' && !(action === 'action' && TAB_LEVEL_ACTIONS.has(p.action));
+
 async function browserPageError(action, payload) {
-  if (!IN_PAGE.has(action) || typeof payload.tabId !== 'number') return null;
-  if (action === 'action' && TAB_LEVEL_ACTIONS.has(payload.action)) return null;
+  if (!inPageCall(action, payload)) return null;
   const tab = await chrome.tabs.get(payload.tabId).catch(() => null);
   const url = tab && (tab.url || tab.pendingUrl);
   if (!isBrowserPage(url)) return null;
@@ -95,8 +97,7 @@ export async function dispatch(action, payload = {}, ctx = { source: 'native' })
   try {
     const blocked = await browserPageError(action, payload);
     if (blocked) return blocked;
-    const loaded = IN_PAGE.has(action) && typeof payload.tabId === 'number' && !(action === 'action' && TAB_LEVEL_ACTIONS.has(payload.action))
-      ? await ensureLoaded(payload.tabId) : null;
+    const loaded = inPageCall(action, payload) ? await ensureLoaded(payload.tabId) : null;
     const out = await handler(payload, ctx);
     return loaded && out && typeof out === 'object' && !Array.isArray(out) ? { ...out, loaded } : out;
   } catch (err) {
@@ -120,55 +121,70 @@ async function getBrowserInfo() {
   return { browser, profile: profileId, name: data.profileName || null };
 }
 
-// Connect to native host on startup
-function connectNative() {
-  try {
-    port = chrome.runtime.connectNative(NATIVE_HOST);
-    console.log('Connected to native host');
-
-    // Identify browser+profile on connect
-    getBrowserInfo().then(info => port.postMessage({ action: 'identify', payload: info }));
-
-    port.onMessage.addListener(async (message) => {
-      console.log('Received from native:', message);
-      const { action, id, payload } = message;
-      const result = await dispatch(action, payload || {}, { source: 'native' });
-      // Send result back to native host
-      if (port) port.postMessage({ id, result });
-    });
-
-    port.onDisconnect.addListener(() => {
-      console.log('Native host disconnected:', chrome.runtime.lastError?.message);
-      port = null;
-      // Reconnect after 2 seconds
-      setTimeout(connectNative, 2000);
-    });
-  } catch (err) {
-    console.error('Failed to connect to native host:', err);
-    setTimeout(connectNative, 5000);
-  }
+function scheduleReconnect(ms) {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(connectNative, ms);
 }
 
-// Messages from the popup and other extension pages. Unknown actions get no reply,
-// and a failing handler replies with nothing, as before (preview.js treats a missing reply as empty)
+// Connect to native host on startup
+function connectNative() {
+  // One port per worker: the keepalive alarm and a pending reconnect can both get here, and a second port
+  // would register a second host for this profile
+  if (port) return;
+  clearTimeout(reconnectTimer);
+  let p;
+  try {
+    p = chrome.runtime.connectNative(NATIVE_HOST);
+  } catch (err) {
+    console.error('Failed to connect to native host:', err);
+    scheduleReconnect(5000);
+    return;
+  }
+  port = p;
+  console.log('Connected to native host');
+  // The listeners below use this connection's own port: the global one may already be null or a newer one
+
+  // Identify browser+profile on connect
+  getBrowserInfo().then(info => p.postMessage({ action: 'identify', payload: info }))
+    .catch(e => console.error('identify failed:', e?.message));
+
+  p.onMessage.addListener(async (message) => {
+    const { action, id, payload } = message;
+    // The action only: payloads carry whole scripts and base64 files
+    console.log('Received from native:', action);
+    const result = await dispatch(action, payload || {}, { source: 'native' });
+    // Back to the host that asked; it may have gone meanwhile
+    try { p.postMessage({ id, result }); } catch (e) { console.warn(`reply to ${action} dropped:`, e?.message); }
+  });
+
+  p.onDisconnect.addListener(() => {
+    console.log('Native host disconnected:', chrome.runtime.lastError?.message);
+    if (port === p) port = null;
+    scheduleReconnect(2000);
+  });
+}
+
+// Messages from the popup and other extension pages. Unknown actions get no reply; a failing handler replies
+// { error } like dispatch does, so the popup can tell a failure from an empty result
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = ACTIONS[message?.action];
   if (!handler) return;
   const { action, ...payload } = message;
   Promise.resolve()
     .then(() => handler(payload, { source: 'popup', sender }))
-    .then(sendResponse, () => sendResponse());
+    .then(sendResponse, e => sendResponse({ error: e?.message || String(e) }));
   return true;
 });
 
-// MV3 keepalive: 20s alarm keeps service worker alive (SW suspends after 30s idle)
+// MV3 keepalive: a 20s alarm wakes the worker before its 30s idle suspend (Chrome may round alarm periods up to
+// 30s; the open native port keeps the worker alive on its own as well)
 chrome.alarms.create('keepalive', { periodInMinutes: 20/60 });
 // Periodic checkpoint: tabs still alive = survived signal
 chrome.alarms.create('checkpoint', { periodInMinutes: 30 });
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'keepalive') {
-    // Ping native port to keep both SW and connection alive
-    if (!port) connectNative();
+    // Reconnect the native port if it dropped (the alarm itself is what keeps the worker awake)
+    connectNative();
     return;
   }
   if (alarm.name === 'checkpoint') await runCheckpoint();

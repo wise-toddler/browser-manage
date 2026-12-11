@@ -1,4 +1,8 @@
-// Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage
+// Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage.
+// A module: it shares the hog list, duplicate rule and classifier maths with the worker through src/shared.js.
+// Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
+import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance } from './src/shared.js';
+
 let allTabs = [];
 let memoryData = null;
 let staleData = [];
@@ -9,18 +13,16 @@ let currentView = 'all';
 let toastTimer = null;
 
 const STALE_THRESHOLD_HOURS = 2;
-// Hogs view fallback before memory loads (src/tabs.js has the worker's own list)
-const HOG_URL_PATTERNS = ['console.cloud.google.com', 'bigquery', 'figma.com', 'sentry.io', 'datadoghq.com', 'colab.research', 'vscode.dev', 'github.dev'];
-// Close Duplicates also closes every new tab page
-const NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank'];
-const FEATURE_KEYS = ['ageMinutes','idleMinutes','activationCount','avgGapMinutes','maxGapMinutes','totalFocusMs','avgFocusPerVisit','sessionCount','domainTabCount','redirectCount'];
 
 const $ = id => document.getElementById(id);
 
-// One request to the worker; resolves with its reply (nothing when the handler failed)
+// One request to the worker; resolves with its reply ({ error } when the handler failed)
 function send(action, payload = {}) {
   return chrome.runtime.sendMessage({ action, ...payload });
 }
+
+// A reply that should be a list: anything else (an { error } reply) shows as empty
+const asList = r => (Array.isArray(r) ? r : []);
 
 // --- Data loading ---
 
@@ -28,8 +30,8 @@ async function init() {
   try {
     // Load tabs and pending changes in parallel
     const [tabs, pending] = await Promise.all([send('getTabs'), send('getPendingChanges')]);
-    allTabs = tabs || [];
-    pendingChanges = pending;
+    allTabs = asList(tabs);
+    pendingChanges = pending?.error ? null : pending;
 
     // Set profile badge
     const data = await chrome.storage.local.get(['profileId', 'profileName']);
@@ -43,7 +45,7 @@ async function init() {
     renderTabs();
     updateTabCounts();
 
-    // Load memory and stale data in background
+    // Tracking-derived views (stale, disposable) in the background; memory is measured only on demand
     loadExtendedData();
   } catch (e) {
     renderListMessage(`Error: ${e.message}`);
@@ -52,7 +54,7 @@ async function init() {
 
 // Re-fetch tabs and everything derived from them (Refresh)
 async function reloadTabs() {
-  allTabs = (await send('getTabs')) || [];
+  allTabs = asList(await send('getTabs'));
   memoryData = null; // stale after a refetch; measured again only on demand
   renderStats();
   renderStatsLoading();
@@ -61,10 +63,9 @@ async function reloadTabs() {
   if (currentView === 'hogs') await loadMemory();
 }
 
+// Stale and disposable views, read straight from the tracking data and decision log in storage
 async function loadExtendedData() {
-  // These use the background script's internal functions via message passing
   try {
-    // Get tab tracking data and decision log from storage
     const store = await chrome.storage.local.get(['tabTracking', 'decisionLog']);
     tabTrackingData = store.tabTracking || {};
     const decisionLog = store.decisionLog || [];
@@ -135,55 +136,18 @@ function computeDisposable(tabs, tracking, log) {
   return results.filter(t => t.dispose_probability > 0.6).sort((a, b) => b.dispose_probability - a.dispose_probability);
 }
 
-function centroid(decisions) {
-  const c = {};
-  for (const k of FEATURE_KEYS) c[k] = 0;
-  for (const d of decisions) for (const k of FEATURE_KEYS) c[k] += (d.features?.[k] || 0);
-  const n = decisions.length || 1;
-  for (const k of FEATURE_KEYS) c[k] /= n;
-  return c;
-}
-
-function distance(a, b) {
-  return Math.sqrt(FEATURE_KEYS.reduce((s, k) => s + (a[k] - b[k]) ** 2, 0));
-}
-
-// A tab's features from its tracking entry (unrounded subset of extractFeatures in src/tracking.js)
-function tabFeatures(tr, tracking, now) {
-  const totalFocus = tr.totalFocusMs || 0;
-  const actCount = tr.activationCount || 0;
-  const ts = tr.activationTimestamps || [];
-  let avgGap = 0, maxGap = 0;
-  if (ts.length > 1) {
-    const gaps = [];
-    for (let i = 1; i < ts.length; i++) gaps.push(ts[i] - ts[i-1]);
-    avgGap = gaps.reduce((a, b) => a + b, 0) / gaps.length / 60000;
-    maxGap = Math.max(...gaps) / 60000;
-  }
-  const domain = tr.domain || '';
-  const domainCount = Object.values(tracking).filter(v => v.domain === domain).length;
-  return {
-    ageMinutes: (now - tr.createdAt) / 60000,
-    idleMinutes: (now - tr.lastVisitedAt) / 60000,
-    activationCount: actCount,
-    avgGapMinutes: avgGap,
-    maxGapMinutes: maxGap,
-    totalFocusMs: totalFocus,
-    avgFocusPerVisit: actCount > 0 ? totalFocus / actCount : 0,
-    sessionCount: tr.sessionCount || 1,
-    domainTabCount: domainCount,
-    redirectCount: tr.redirectCount || 0,
-  };
-}
-
 // New tab pages, plus every tab of a URL after its first
 function findDuplicates(tabs) {
-  const urlToTabs = {};
-  for (const tab of tabs) (urlToTabs[tab.url] ||= []).push(tab);
+  const sameKey = new Map();
+  for (const tab of tabs) {
+    const key = duplicateKey(tab.url);
+    if (!sameKey.has(key)) sameKey.set(key, []);
+    sameKey.get(key).push(tab);
+  }
   const toClose = [];
-  for (const [url, sameUrl] of Object.entries(urlToTabs)) {
-    if (NEW_TAB_URLS.some(nt => url.startsWith(nt))) toClose.push(...sameUrl.map(t => t.id));
-    else if (sameUrl.length > 1) toClose.push(...sameUrl.slice(1).map(t => t.id));
+  for (const same of sameKey.values()) {
+    if (NEW_TAB_URLS.some(nt => same[0].url.startsWith(nt))) toClose.push(...same.map(t => t.id));
+    else if (same.length > 1) toClose.push(...same.slice(1).map(t => t.id));
   }
   return toClose;
 }
@@ -217,10 +181,14 @@ function renderStatsLoading() {
   $('stat-stale').textContent = '-';
 }
 
+// Memory hogs as measured, or before memory is measured the URL-pattern guess
+function hogTabs() {
+  if (memoryData?.tabs) return memoryData.tabs.filter(t => t.hog);
+  return allTabs.filter(t => hogReason(t.url));
+}
+
 function updateTabCounts() {
-  // Before memory is measured, the URL-pattern guess (same as the Hogs view shows)
-  const hogs = memoryData?.tabs ? memoryData.tabs.filter(t => t.hog).length : allTabs.filter(t => HOG_URL_PATTERNS.some(p => t.url.includes(p))).length;
-  const counts = { all: allTabs.length, hogs, stale: staleData.length, disposable: disposableData.length };
+  const counts = { all: allTabs.length, hogs: hogTabs().length, stale: staleData.length, disposable: disposableData.length };
   document.querySelectorAll('.tab-btn').forEach(btn => {
     const count = counts[btn.dataset.view] || 0;
     const countEl = btn.querySelector('.count');
@@ -251,10 +219,7 @@ function renderPending() {
 
 function tabsForView(view) {
   switch (view) {
-    case 'hogs':
-      if (memoryData && memoryData.tabs) return memoryData.tabs.filter(t => t.hog);
-      // Fallback before memory loads: match known heavy URL patterns
-      return allTabs.filter(t => HOG_URL_PATTERNS.some(p => t.url.includes(p)));
+    case 'hogs': return hogTabs();
     case 'stale': return staleData;
     case 'disposable': return disposableData;
     default: return allTabs;
@@ -401,6 +366,7 @@ async function withBusy(btn, busyLabel, fn) {
 $('profile-name').addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter') return;
   const r = await send('setProfileName', { name: $('profile-name').value });
+  if (r?.error) { showToast('Error: ' + r.error); return; }
   $('profile-name').value = r?.name || '';
   showToast(r?.name ? `Profile named "${r.name}"` : 'Profile name cleared');
 });
@@ -412,7 +378,9 @@ $('btn-dupes').addEventListener('click', () => withBusy($('btn-dupes'), 'Finding
     showToast('No duplicates found');
     return;
   }
-  await chrome.tabs.remove(toClose);
+  // Through the worker: retried while the user drags a tab, and logged as the extension's close, not a manual one
+  const r = await send('closeTabs', { tabIds: toClose });
+  if (r?.error) { showToast('Error: ' + r.error); return; }
   dropTabs(toClose);
   rerender();
   showToast(`Closed ${toClose.length} duplicate tabs`);
@@ -435,7 +403,7 @@ $('apply-btn').addEventListener('click', async () => {
   dropTabs(pendingChanges?.toClose || []);
   pendingChanges = null;
   renderPending();
-  allTabs = (await send('getTabs')) || [];
+  allTabs = asList(await send('getTabs'));
   rerender();
   showToast('Changes applied');
 });
@@ -456,12 +424,16 @@ async function renderScriptAllowlist() {
   el.innerHTML = scriptAllowlist.map(d =>
     `<div class="tab-item"><div class="info"><div class="title">${escapeHtml(d)}</div></div><button class="btn-close-tab" data-domain="${escapeHtml(d)}" title="Remove">&times;</button></div>`
   ).join('') || '<div class="empty">No domains allowed — scripts are blocked everywhere</div>';
-  el.querySelectorAll('[data-domain]').forEach(btn => btn.addEventListener('click', async () => {
-    const cur = await getScriptAllowlist();
-    await chrome.storage.local.set({ scriptAllowlist: cur.filter(x => x !== btn.dataset.domain) });
-    renderScriptAllowlist();
-  }));
 }
+
+// Remove buttons: one delegated handler, like the tab list (the list is re-rendered on every change)
+$('script-allow-list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-domain]');
+  if (!btn) return;
+  const cur = await getScriptAllowlist();
+  await chrome.storage.local.set({ scriptAllowlist: cur.filter(x => x !== btn.dataset.domain) });
+  renderScriptAllowlist();
+});
 
 $('script-allow-add').addEventListener('click', async () => {
   const input = $('script-allow-input');
