@@ -2,7 +2,7 @@
 
 import json
 
-from ipc import get_active_profiles, send_extension_command, send_to_entry
+from ipc import get_active_profiles, profile_key, send_extension_command, send_to_entry
 from tools import tool, schema, text, as_json
 
 
@@ -22,7 +22,7 @@ async def search_all_tabs(args):
         if isinstance(tabs, list):
             for t in tabs:
                 if query in t.get('title', '').lower() or query in t.get('url', '').lower():
-                    t['profile'] = f"{p['browser']}-{p['profile']}"
+                    t['profile'] = profile_key(p)
                     all_results.append(t)
     return as_json(all_results)
 

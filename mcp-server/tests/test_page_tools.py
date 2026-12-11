@@ -113,6 +113,52 @@ with tempfile.TemporaryDirectory() as d:
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": "relative.txt"}).startswith("Error: out_path must be an absolute path")
 print("PASS run_script out_path")
 
+# Profiles: popup name (any case), exact key or a unique part of it; an ambiguous one is refused, never guessed; stale entries ignored
+import socket  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+
+def key_of(p):
+    """Registry key of a resolved entry, or None."""
+    return p and ipc.profile_key(p)
+
+
+with tempfile.TemporaryDirectory() as d:
+    registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
+    now = time.time()
+    with open(ipc.REGISTRY_FILE, "w") as f:
+        json.dump({"edge-54f24d93": {"browser": "edge", "profile": "54f24d93", "name": "work", "sock": os.path.join(d, "w.sock"), "last_seen": now},
+                   "edge-59a2f80d": {"browser": "edge", "profile": "59a2f80d", "name": None, "sock": os.path.join(d, "p.sock"), "last_seen": now},
+                   "chrome-0ld": {"browser": "chrome", "profile": "0ld", "name": "stale", "sock": "/nope", "last_seen": now - 400}}, f)
+    assert key_of(ipc.resolve_profile("work")) == key_of(ipc.resolve_profile(" WORK ")) == key_of(ipc.resolve_profile("edge-54f24d93")) == "edge-54f24d93"
+    assert key_of(ipc.resolve_profile("59a2")) == "edge-59a2f80d" and ipc.resolve_profile("stale") is None and ipc.resolve_profile("edge") is None
+    for amb in ("edge", "e", "5"):
+        r = ipc.send_extension_command("getTabs", {}, profile=amb)
+        assert "matches several" in r["error"] and "work (edge-54f24d93)" in r["error"] and "edge-59a2f80d" in r["error"], (amb, r)
+    assert "not found" in ipc.send_extension_command("getTabs", {}, profile="chrome")["error"]
+    # Transport: a socket file nobody listens on is a host that isn't running; a host hanging up mid-request is an error, not an exception
+    dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    dead.bind(os.path.join(d, "w.sock"))
+    dead.close()
+    t0 = time.time()
+    r = ipc.send_extension_command("getTabs", {}, profile="work")
+    assert "native host for profile work (edge-54f24d93) isn't running" in r["error"] and r["retryable"] and time.time() - t0 < 1, r
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(os.path.join(d, "p.sock"))
+    srv.listen(1)
+
+    def hang_up():
+        """Read one request, then close without answering."""
+        conn = srv.accept()[0]
+        conn.recv(1 << 16)
+        conn.close()
+    threading.Thread(target=hang_up, daemon=True).start()
+    assert ipc.send_extension_command("getTabs", {}, profile="59a2") == {"error": "native host closed the connection"}
+    srv.close()
+    ipc.REGISTRY_FILE = registry_file
+print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
+
 # A lost answer: a ping tells a stuck command (extension alive) from a silent extension; reads are retried once it's back
 replies = []
 ipc.send_to_entry = lambda entry, action, payload, timeout=10: replies.pop(0)
