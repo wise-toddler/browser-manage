@@ -273,6 +273,9 @@ def main():
         assert isinstance(out, list) and out, (n, out)
         bad = [c.text for c in out if getattr(c, "text", "").startswith(("Error", "Screenshot error"))]
         assert not bad, (n, bad)
+        # A tool can also fail without an "Error" prefix (sheets_write aborts a cell, ok:false): not with these answers
+        failed = [c.text for c in out if '"ok": false' in getattr(c, "text", "") or "aborted" in getattr(c, "text", "")]
+        assert not failed, (n, failed)
     tools.record._discard(1)
     print(f"PASS all {len(names)} tools dispatch through the registry")
 
