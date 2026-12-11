@@ -113,27 +113,43 @@ def tab_id_error(args: dict) -> str | None:
     return None if isinstance(args.get("tab_id"), int) else "Error: tab_id (integer) is required"
 
 
-def path_policy_error(path: str) -> str | None:
-    """Why a caller-given path is off limits to read or write (hidden, or inside ~/Library), else None."""
+def guarded_dirs() -> list[tuple[str, str]]:
+    """(folder, label) pairs no caller-given path may be in: ~/Library on macOS, the XDG config/data/state dirs on Linux."""
     # $HOME's Library and the account's real one: overriding HOME must not move the guard
-    libraries = {os.path.join(h, "Library") for h in (os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir)}
-    # The path as given (.. resolved) and where its symlinks lead: neither may be a dotfile/dotdir or under ~/Library
+    homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
+    dirs = [(os.path.join(h, "Library"), "~/Library") for h in homes]
+    # Linux keeps app config, autostart entries and systemd user units there. The defaults (~/.config, ~/.local/...) are
+    # hidden folders, refused anyway, but these variables can point anywhere (one set to the home itself is ignored)
+    for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
+        v = os.environ.get(var, "")
+        if os.path.isabs(v) and os.path.normpath(v) not in {*homes, os.sep}:
+            dirs.append((os.path.normpath(v), f"${var}"))
+    return dirs
+
+
+def path_policy_error(path: str) -> str | None:
+    """Why a caller-given path is off limits to read or write (hidden, ~/Library, XDG config/data/state), else None."""
+    dirs = guarded_dirs()
+    # The path as given (.. resolved) and where its symlinks lead: neither may be a dotfile/dotdir or in a guarded dir
     for p in {os.path.abspath(path), os.path.realpath(path)}:
         if any(part.startswith(".") for part in p.split(os.sep)):
             return "it is hidden or inside a hidden folder (a path part starts with '.')"
-        if any(p.casefold() == lib.casefold() or p.casefold().startswith(lib.casefold() + os.sep) for lib in libraries):
-            return "it is inside ~/Library"
-    # The same folder under another name (macOS firmlinks: /System/Volumes/Data/Users/<u>/Library): compare the
-    # identity of every existing ancestor with the Library folders'
-    ids = set()
-    for lib in libraries:
+        for d, label in dirs:
+            if p.casefold() == d.casefold() or p.casefold().startswith(d.casefold() + os.sep):
+                return f"it is inside {label}"
+    # The same folder under another name (macOS firmlinks: /System/Volumes/Data/Users/<u>/Library; bind mounts): compare
+    # the identity of every existing ancestor with the guarded folders'
+    ids = {}
+    for d, label in dirs:
         with contextlib.suppress(OSError):
-            ids.add((os.stat(lib).st_dev, os.stat(lib).st_ino))
+            st = os.stat(d)
+            ids[(st.st_dev, st.st_ino)] = label
     a = os.path.realpath(path)
     while ids:
         with contextlib.suppress(OSError):
-            if (os.stat(a).st_dev, os.stat(a).st_ino) in ids:
-                return "it is inside ~/Library"
+            st = os.stat(a)
+            if (hit := ids.get((st.st_dev, st.st_ino))):
+                return f"it is inside {hit}"
         if (parent := os.path.dirname(a)) == a:
             break
         a = parent
@@ -153,7 +169,7 @@ def out_path_error(path: str, overwrite: bool = False) -> str | None:
 
 def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False) -> str | None:
     """Write data to path (new files 0600); 'Error: ...' text or None. own: a file the server made in its run dir."""
-    # Caller-given paths: never a hidden or ~/Library path, never over an existing file unless overwrite
+    # Caller-given paths: never hidden, ~/Library or an XDG config/data/state path, never over an existing file unless overwrite
     if not own and (why := path_policy_error(path)):
         return f"Error: refusing to write {path}: {why}"
     # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them
