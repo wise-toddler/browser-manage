@@ -99,7 +99,8 @@ async def browser_read_console(args: dict) -> list:
     "limit": {"type": "integer", "description": "Most recent N matches", "default": READ_LIMIT},
     "clear": {"type": "boolean", "description": "Empty the network buffer after reading", "default": False},
     "request_id": {"type": "string", "description": "Return this request's response body instead of the list"},
-    "out_path": {"type": "string", "description": "With request_id: absolute file path to write the full body to (no 20KB cap)"},
+    "out_path": {"type": "string", "description": "With request_id: absolute file path to write the full body to (no 20KB cap); not a hidden path or under ~/Library"},
+    "overwrite": {"type": "boolean", "description": "With out_path: replace an existing file (refused otherwise)", "default": False},
 }, ["tab_id"]))
 async def browser_read_network(args: dict) -> list:
     tab_id = args.get("tab_id")
@@ -107,8 +108,8 @@ async def browser_read_network(args: dict) -> list:
         return fail(err)
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
                "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "requestId": args.get("request_id")}
-    out_path = args.get("out_path") if args.get("request_id") else None
-    if out_path and (err := out_path_error(out_path)):
+    out_path, overwrite = (args.get("out_path") if args.get("request_id") else None), bool(args.get("overwrite"))
+    if out_path and (err := out_path_error(out_path, overwrite)):
         return fail(err)
     r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=ACTION_TIMEOUT_S + (TRANSFER_S if out_path else 0), profile=args.get("profile"))
     if (err := ext_error(r, dict)):
@@ -121,7 +122,7 @@ async def browser_read_network(args: dict) -> list:
             data = base64.b64decode(body, validate=True) if r.get("base64") else body.encode("utf-8")
         except (binascii.Error, ValueError) as e:
             return fail(f"Error: response body is not valid base64: {e}")
-        if (err := write_out(out_path, data)):
+        if (err := write_out(out_path, data, overwrite)):
             return fail(err)
         return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 64 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):

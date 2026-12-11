@@ -6,7 +6,7 @@ import mimetypes
 import os
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, TAB_ID, REF_PROP
+from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, path_policy_error, TAB_ID, REF_PROP
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
 # in-page upload fallback (debugger blocked) only gets file bytes up to this much in total (~930KB once encoded;
@@ -111,6 +111,9 @@ def _upload_files(paths: list) -> tuple[list[str], list[dict] | None]:
         full = os.path.expanduser(p) if isinstance(p, str) else ""
         if not os.path.isabs(full):
             raise ValueError(f"path must be absolute (~ allowed): {p}")
+        # Before isfile: a refused path's existence isn't revealed either
+        if (why := path_policy_error(full)):
+            raise ValueError(f"refusing to read {p}: {why}")
         if not os.path.isfile(full):
             raise ValueError(f"not a file: {p}")
         resolved.append(full)
@@ -128,7 +131,7 @@ def _upload_files(paths: list) -> tuple[list[str], list[dict] | None]:
       "fires input/change). Target it by ref from browser_read_page/browser_find, or a CSS selector. "
       "Don't click file inputs: that opens a native picker you can't see.", schema({
     **TAB_ID,
-    "paths": {"type": "array", "items": {"type": "string"}, "description": "Local file paths (~ allowed)"},
+    "paths": {"type": "array", "items": {"type": "string"}, "description": "Local file paths (~ allowed; not hidden files or folders, nothing under ~/Library)"},
     **REF_PROP,
     "selector": {"type": "string"},
 }, ["tab_id", "paths"]))

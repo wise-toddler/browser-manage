@@ -1,5 +1,6 @@
 """Tool registry: each module registers its tools with @tool; server.py lists and dispatches from REGISTRY."""
 
+import contextlib
 import json
 import os
 import stat
@@ -111,28 +112,54 @@ def tab_id_error(args: dict) -> str | None:
     return None if isinstance(args.get("tab_id"), int) else "Error: tab_id (integer) is required"
 
 
-def out_path_error(path: str) -> str | None:
-    """'Error: ...' text when an out_path isn't an absolute path in an existing directory, else None."""
-    if os.path.isabs(path) and os.path.isdir(os.path.dirname(path)):
-        return None
-    return f"Error: out_path must be an absolute path in an existing directory: {path}"
+def path_policy_error(path: str) -> str | None:
+    """Why a caller-given path is off limits to read or write (hidden, or inside ~/Library), else None."""
+    library = os.path.join(os.path.expanduser("~"), "Library").casefold()
+    # The path as given (.. resolved) and where its symlinks lead: neither may be a dotfile/dotdir or under ~/Library
+    for p in {os.path.abspath(path), os.path.realpath(path)}:
+        if any(part.startswith(".") for part in p.split(os.sep)):
+            return "it is hidden or inside a hidden folder (a path part starts with '.')"
+        if p.casefold() == library or p.casefold().startswith(library + os.sep):
+            return "it is inside ~/Library"
+    return None
 
 
-def write_out(path: str, data: bytes) -> str | None:
-    """Write data to path (new files 0600), never through a symlink or into a special or hard-linked file; 'Error: ...' text or None."""
+def out_path_error(path: str, overwrite: bool = False) -> str | None:
+    """'Error: ...' text when an output path isn't allowed (see write_out), else None."""
+    if not (os.path.isabs(path) and os.path.isdir(os.path.dirname(path))):
+        return f"Error: out_path must be an absolute path in an existing directory: {path}"
+    if (why := path_policy_error(path)):
+        return f"Error: refusing to write {path}: {why}"
+    if os.path.lexists(path) and not overwrite:
+        return f"Error: {path} already exists; pass overwrite=true to replace it"
+    return None
+
+
+def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False) -> str | None:
+    """Write data to path (new files 0600); 'Error: ...' text or None. own: a file the server made in its run dir."""
+    # Caller-given paths: never a hidden or ~/Library path, never over an existing file unless overwrite
+    if not own and (why := path_policy_error(path)):
+        return f"Error: refusing to write {path}: {why}"
     # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them
     if os.path.islink(path):
         return f"Error: refusing to write {path}: it is a symlink"
+    existed = os.path.lexists(path)
     try:
-        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open; O_EXCL: no overwrite
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | (0 if overwrite or own else os.O_EXCL), 0o600)
         with os.fdopen(fd, "wb") as f:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
                 return f"Error: refusing to write {path}: not a regular file, or it has other hard links"
             f.truncate()
             f.write(data)
+    except FileExistsError:
+        return f"Error: {path} already exists; pass overwrite=true to replace it"
     except OSError as e:
+        # A file this call created doesn't stay behind empty or half-written
+        if not existed:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
         return f"Error: could not write {path}: {e.strerror or e}"
     return None
 

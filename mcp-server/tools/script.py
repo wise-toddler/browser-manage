@@ -25,7 +25,9 @@ SCRIPT_TIMEOUT_MAX_MS = 60000
     **TAB_ID,
     "code": {"type": "string", "description": "JS: last expression is the result; top-level await and return both work"},
     "timeout_ms": {"type": "integer", "description": f"Max run time, {SCRIPT_TIMEOUT_MIN_MS}-{SCRIPT_TIMEOUT_MAX_MS}", "default": SCRIPT_TIMEOUT_MS},
-    "out_path": {"type": "string", "description": "Absolute file path: write the full result there (a string result as-is, anything else as JSON) and return only a summary"},
+    "out_path": {"type": "string", "description": "Absolute file path: write the full result there (a string result as-is, anything else as JSON) and return only a summary. "
+                 "Not a hidden path or under ~/Library"},
+    "overwrite": {"type": "boolean", "description": "With out_path: replace an existing file (refused otherwise)", "default": False},
     "out_encoding": {"type": "string", "enum": ["text", "base64"], "description": "With out_path: base64 decodes a base64 string result into bytes", "default": "text"},
 }, ["tab_id", "code"]))
 async def run_script(args: dict) -> list:
@@ -34,8 +36,8 @@ async def run_script(args: dict) -> list:
         return fail("Error: tab_id (integer) and code (non-empty string) are required")
     # Allowlist is enforced inside the extension against the tab's real hostname
     timeout_ms = min(max(int(args.get("timeout_ms") or SCRIPT_TIMEOUT_MS), SCRIPT_TIMEOUT_MIN_MS), SCRIPT_TIMEOUT_MAX_MS)
-    out_path = args.get("out_path")
-    if out_path and (err := out_path_error(out_path)):
+    out_path, overwrite = args.get("out_path"), bool(args.get("overwrite"))
+    if out_path and (err := out_path_error(out_path, overwrite)):
         return fail(err)
     # IPC wait outlives the script timeout (plus a debugger attach and the frozen-tab probe) so the extension's own
     # timeout/frozen error comes back, not ours; plus time to move a big result when it goes to a file
@@ -45,10 +47,10 @@ async def run_script(args: dict) -> list:
         return fail(f"Error: {result['error']}", result)
     if not out_path or not isinstance(result, dict):
         return as_json(result)
-    return _write_result(result, out_path, args.get("out_encoding") or "text")
+    return _write_result(result, out_path, args.get("out_encoding") or "text", overwrite)
 
 
-def _write_result(result: dict, path: str, encoding: str) -> list:
+def _write_result(result: dict, path: str, encoding: str, overwrite: bool) -> list:
     """Write a run_script result to `path`; a one-line JSON summary back (or the error)."""
     value = result.get("result")
     if encoding == "base64":
@@ -60,7 +62,7 @@ def _write_result(result: dict, path: str, encoding: str) -> list:
             return fail(f"Error: result is not valid base64: {e}")
     else:
         data = (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).encode("utf-8")
-    if (err := write_out(path, data)):
+    if (err := write_out(path, data, overwrite)):
         return fail(err)
     extra = {k: v for k, v in result.items() if k in ("woke", "truncated", "length", "mode")}
     return [text(json.dumps({"path": path, "bytes": len(data), "type": result.get("type"), **extra}))]

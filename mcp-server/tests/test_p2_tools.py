@@ -154,6 +154,10 @@ def test_record():
     path = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "rec.gif")
     out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path}))[0]
     assert out.startswith(f"Saved {path}: 3 frames"), out
+    out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path}))[0]
+    assert out == f"Error: {path} already exists; pass overwrite=true to replace it", out
+    out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path, "overwrite": True}))[0]
+    assert out.startswith(f"Saved {path}: 3 frames"), out
     gif = Image.open(path)
     assert gif.n_frames == 3 and gif.width == 960 and gif.height == 600 + record.BAR_H, (gif.n_frames, gif.size)
     assert [gif.seek(i) or gif.info["duration"] for i in range(3)] == [800, 800, 2000]
@@ -208,7 +212,21 @@ def test_shot_paths():
         assert os.path.dirname(p) == capture.SHOT_DIR and os.path.basename(p).startswith("tab-manager-shot-3-"), p
         assert os.stat(p).st_mode & 0o777 == 0o600 and os.path.getsize(p) > 0, p
         os.remove(p)
-    print("PASS default screenshot paths: unguessable, unique per shot, 0600")
+    # A given path: never over an existing file without overwrite, never hidden; the server's own default files are exempt
+    d = tempfile.mkdtemp(prefix="tm-p2-")
+    shot = os.path.join(d, "s.jpg")
+    assert texts(run("browser_screenshot", {"tab_id": 3, "path": shot}))[0].startswith(f"Saved {shot} ")
+    assert texts(run("browser_screenshot", {"tab_id": 3, "path": shot}))[0] == f"Error: {shot} already exists; pass overwrite=true to replace it"
+    assert texts(run("browser_screenshot", {"tab_id": 3, "path": shot, "overwrite": True}))[0].startswith(f"Saved {shot} ")
+    os.mkdir(os.path.join(d, ".hidden"))
+    out = texts(run("browser_screenshot", {"tab_id": 3, "path": os.path.join(d, ".hidden", "s.jpg")}))[0]
+    assert out.startswith("Error: refusing to write") and "hidden" in out, out
+    saved = tools.BASE_DIR, capture.SHOT_DIR
+    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(d, ".hidden", "run")
+    out = texts(run("browser_screenshot", {"tab_id": 3}))[0]
+    tools.BASE_DIR, capture.SHOT_DIR = saved
+    assert out.startswith(f"Saved {os.path.join(d, '.hidden', 'run')}/tab-manager-shot-3-"), out
+    print("PASS default screenshot paths: unguessable, unique per shot, 0600; given paths need overwrite=true and mustn't be hidden; own files exempt")
 
 
 def test_shot_errors():

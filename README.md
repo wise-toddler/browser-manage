@@ -65,6 +65,10 @@ Note: before #55 (2026-10-19), typing several refs into the Sheets name box coul
 
 Focus-changing calls (`activate`, `open_tabs active=true`) need `allow_focus=true`.
 
+File paths the caller gives (`out_path` of `browser_run_script` / `browser_read_network`, `path` of `browser_screenshot` / `browser_record` export, `browser_upload` paths) may not be hidden (any path part starting with `.`, e.g. `~/.zshrc`, `~/.ssh/...`) or under `~/Library`, also after following symlinks. Writes never replace an existing file unless the call passes `overwrite=true`. The server's own default screenshot and recording files in its run dir are exempt.
+
+Failed calls come back as MCP errors (`isError`): the `Error: ...` text first, then any extra fields the extension or transport reported (`retryable`, `extension_alive`, `frozen`, `unsupported`...) as a JSON line.
+
 All extension-based tools take `--profile`: the name you gave the profile in the popup (e.g. `--profile=work`, set it in the field next to the profile badge) or its ID (`edge-54f24d93`). Leaving it out fails at once with the list of connected profiles.
 
 ## Setup

@@ -16,7 +16,7 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 from ipc import BASE_DIR, private_dir, profile_key, resolve_profile
-from tools import tool, schema, text, fail, tab_id_error, write_out, new_tmp_file, TAB_ID
+from tools import tool, schema, text, fail, tab_id_error, out_path_error, write_out, new_tmp_file, TAB_ID
 from tools import capture
 
 MAX_FRAMES = 300
@@ -49,7 +49,7 @@ def on_capture(tab_id: int, profile: str | None, result: dict, label: str, at: d
         ext = "png" if result.get("format") == "png" else "jpg"
         path = os.path.join(rec["dir"], f"{len(rec['frames']):04d}.{ext}")
         # Under the lock: two screenshots at once would otherwise take the same frame number
-        if (err := write_out(path, base64.b64decode(result["data"]))):
+        if (err := write_out(path, base64.b64decode(result["data"]), own=True)):
             print(f"browser_record: frame dropped: {err}", file=sys.stderr)
             return
         rec["frames"].append({"file": path, "label": label or "screenshot", "at": at, "dpr": result.get("dpr"), "full": bool(result.get("fullPage"))})
@@ -78,7 +78,7 @@ def _render(frame: dict, width: int, height: int, index: int, total: int, font: 
     return canvas.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
 
 
-def export_gif(frames: list[dict], path: str, fps: float | None = None) -> dict:
+def export_gif(frames: list[dict], path: str, fps: float | None = None, overwrite: bool = False, own: bool = False) -> dict:
     """Write the frames as an animated GIF; returns path, frames, size and duration (or {error})."""
     try:
         first = Image.open(frames[0]["file"])
@@ -94,7 +94,7 @@ def export_gif(frames: list[dict], path: str, fps: float | None = None) -> dict:
     buf = io.BytesIO()
     images[0].save(buf, format="GIF", save_all=True, append_images=images[1:], duration=durations, loop=0, optimize=True)
     data = buf.getvalue()
-    if (err := write_out(path, data)):
+    if (err := write_out(path, data, overwrite, own)):
         return {"error": err}
     return {"path": path, "frames": len(images), "kb": len(data) // 1024, "seconds": sum(durations) / 1000}
 
@@ -122,7 +122,8 @@ def _discard_all() -> None:
     **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "export", "status"]},
     "path": {"type": "string", "description": "export: output .gif path; default tab-manager-rec-<tab_id>-<ts>-<random>.gif in the "
-                                              "private runtime dir (~/Library/Application Support/tab-manager on macOS)"},
+                                              "private runtime dir (~/Library/Application Support/tab-manager on macOS); not a hidden path or under ~/Library"},
+    "overwrite": {"type": "boolean", "description": "export: replace an existing file at path (refused otherwise)", "default": False},
     "fps": {"type": "number", "description": "export: frames per second (default 1.25, i.e. 0.8s per frame)"},
 }, ["tab_id", "action"]))
 async def browser_record(args: dict) -> list:
@@ -162,11 +163,14 @@ async def browser_record(args: dict) -> list:
     if action == "export":
         if not state["frames"]:
             return fail("Error: no frames recorded yet")
+        given, overwrite = args.get("path"), bool(args.get("overwrite"))
+        if given and (err := out_path_error(given, overwrite)):
+            return fail(err)
         try:
-            path = args.get("path") or new_tmp_file(f"tab-manager-rec-{tab_id}-{int(time.time())}-", ".gif")
+            path = given or new_tmp_file(f"tab-manager-rec-{tab_id}-{int(time.time())}-", ".gif")
         except OSError as e:
             return fail(f"Error: couldn't create a file for the GIF in {BASE_DIR}: {e.strerror or e}")
-        r = export_gif(state["frames"], path, args.get("fps"))
+        r = export_gif(state["frames"], path, args.get("fps"), overwrite, own=not given)
         if "error" in r:
             return fail(r["error"])
         return [text(f"Saved {r['path']}: {r['frames']} frames, {r['kb']} KB, {r['seconds']:.1f}s")]

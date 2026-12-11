@@ -141,21 +141,51 @@ with tempfile.TemporaryDirectory() as d:
     new = os.path.join(d, "new.bin")
     assert write_out(new, b"abc") is None and read(new) == b"abc" and os.stat(new).st_mode & 0o777 == 0o600
     os.chmod(new, 0o644)
-    assert write_out(new, b"x") is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # overwrite keeps the mode
+    assert write_out(new, b"x") == f"Error: {new} already exists; pass overwrite=true to replace it" and read(new) == b"abc"
+    assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # keeps the mode
     victim, link, hard, fifo = (os.path.join(d, n) for n in ("victim", "link", "hard", "fifo"))
     with open(victim, "wb") as f:
         f.write(b"keep")
     os.symlink(victim, link)
     os.link(victim, hard)
     os.mkfifo(fifo)
-    assert write_out(link, b"evil").startswith("Error: refusing to write") and read(victim) == b"keep"
-    assert write_out(hard, b"evil").startswith("Error: refusing to write") and read(victim) == b"keep"
-    assert write_out(fifo, b"x").startswith("Error:")  # and doesn't hang waiting for a reader
+    assert write_out(link, b"evil", overwrite=True).startswith("Error: refusing to write") and read(victim) == b"keep"
+    assert write_out(hard, b"evil", overwrite=True).startswith("Error: refusing to write") and read(victim) == b"keep"
+    assert write_out(fifo, b"x", overwrite=True).startswith("Error:")  # and doesn't hang waiting for a reader
     assert write_out(os.path.join(d, "missing", "f"), b"x").startswith("Error: could not write")
     script.send_extension_command = lambda a, p, timeout=10, profile=None: {"result": "page data", "type": "string"}
-    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith("Error: refusing to write")
+    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith(f"Error: {link} already exists; pass overwrite=true")
+    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link, "overwrite": True}).startswith("Error: refusing to write")
     assert read(victim) == b"keep"
-print("PASS write_out: 0600, overwrite, symlink/hard link/FIFO refused, errors as text")
+print("PASS write_out: 0600, no overwrite without overwrite=true, symlink/hard link/FIFO refused, errors as text")
+
+# Path policy: hidden paths and ~/Library are never written or read; the server's own run-dir files are exempt
+with tempfile.TemporaryDirectory() as d:
+    hidden = os.path.join(d, ".secret")
+    os.mkdir(hidden)
+    os.mkdir(os.path.join(d, "sub"))
+    key = os.path.join(hidden, "id_rsa")
+    with open(key, "w") as f:
+        f.write("KEY")
+    escape = os.path.join(d, "innocent.txt")
+    os.symlink(key, escape)  # a plain-looking name that leads into a hidden dir
+    library = os.path.join(os.path.expanduser("~"), "Library", "tm-policy-test.txt")
+    for p, why in ((key, "hidden"), (os.path.join(d, ".zshrc"), "hidden"), (escape, "hidden"), (library, "inside ~/Library"),
+                   (os.path.join(d, "sub", "..", ".x"), "hidden")):
+        assert why in (write_out(p, b"evil", overwrite=True) or ""), p
+        out = run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": p, "overwrite": True})
+        assert out.startswith(f"Error: refusing to write {p}: ") and why in out, (p, out)
+        out = run("browser_upload", {"tab_id": 5, "paths": [p], "ref": 1})
+        assert out.startswith(f"Error: refusing to read {p}: ") and why in out, (p, out)
+    assert not os.path.exists(library) and read(key) == b"KEY"
+    home_lib = "~/Library/Preferences/x.plist"
+    assert "inside ~/Library" in run("browser_upload", {"tab_id": 5, "paths": [home_lib], "ref": 1})
+    # Elsewhere is fine, as before; and files the server makes in its own run dir are exempt even under a hidden dir
+    ok = os.path.join(d, "out.txt")
+    assert json.loads(run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": ok}))["path"] == ok and read(ok) == b"page data"
+    own = os.path.join(hidden, "shot.jpg")
+    assert write_out(own, b"img", own=True) is None and read(own) == b"img"
+print("PASS path policy: hidden files/dirs (also via .. or a symlink) and ~/Library refused for writing and upload; the rest and own files allowed")
 
 # Profiles: popup name (any case), exact key or a unique part of it; an ambiguous one is refused, never guessed; stale entries ignored
 import socket  # noqa: E402

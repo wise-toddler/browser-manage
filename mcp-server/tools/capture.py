@@ -14,7 +14,7 @@ from collections.abc import Callable
 from mcp.types import ImageContent
 
 from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, write_out, new_tmp_file, TAB_ID, REF_PROP
+from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, out_path_error, write_out, new_tmp_file, TAB_ID, REF_PROP
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here
@@ -59,10 +59,10 @@ def _prune_shots() -> None:
                 pass
 
 
-def _save(result: dict, path: str) -> tuple[int, str | None]:
+def _save(result: dict, path: str, overwrite: bool, own: bool) -> tuple[int, str | None]:
     """Write the image; (its size in KB, 'Error: ...' text or None)."""
     data = base64.b64decode(result["data"])
-    return len(data) // 1024, write_out(path, data)
+    return len(data) // 1024, write_out(path, data, overwrite, own)
 
 
 def _tile_fields(result: dict) -> bool:
@@ -85,7 +85,7 @@ def _describe(result: dict) -> str:
 
 def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: str = "jpeg", path: str | None = None,
                label: str = "screenshot", at: dict | None = None, selector: str | None = None, ref: str | int | None = None,
-               clip: dict | None = None, tile: bool = False) -> list:
+               clip: dict | None = None, tile: bool = False, overwrite: bool = False) -> list:
     """Capture a tab via the extension; return ImageContent(s) + saved path(s), or an error TextContent."""
     ext = "jpg" if fmt == "jpeg" else "png"
     payload = {"fullPage": full_page, "format": fmt}
@@ -111,7 +111,7 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
                            ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}")])
 
     if not (full_page and tile and result.get("truncated")):
-        kb, err = _save(result, path)
+        kb, err = _save(result, path, overwrite, default_path)
         image = ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}")
         if err:
             return Failed([text(err), image])
@@ -134,7 +134,7 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
     while True:
         n += 1
         tile_path = f"{stem}_{n}{suffix or '.' + ext}"
-        kb, err = _save(result, tile_path)
+        kb, err = _save(result, tile_path, overwrite, default_path)
         y0 = result["tileY"]
         out.append(ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}"))
         saved = err or f"{tile_path} ({kb} KB)"
@@ -171,8 +171,9 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
              "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}},
              "required": ["width", "height"]},
     "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg"},
-    "path": {"type": "string", "description": "Where to save; default tab-manager-shot-<tab_id>-<ts>-<random>.<ext> in the private "
-                                              "runtime dir (~/Library/Application Support/tab-manager on macOS), pruned after a day"},
+    "path": {"type": "string", "description": "Where to save (absolute, not a hidden path or under ~/Library); default tab-manager-shot-<tab_id>-<ts>-<random>.<ext> "
+                                              "in the private runtime dir (~/Library/Application Support/tab-manager on macOS), pruned after a day"},
+    "overwrite": {"type": "boolean", "description": "With path: replace existing files (refused otherwise)", "default": False},
 }, ["tab_id"]))
 async def browser_screenshot(args: dict) -> list:
     if (err := tab_id_error(args)):
@@ -180,8 +181,12 @@ async def browser_screenshot(args: dict) -> list:
     clip = args.get("clip")
     if clip is not None and not (isinstance(clip, dict) and clip.get("width") and clip.get("height")):
         return fail("Error: clip needs width and height (CSS px, viewport-relative)")
-    return screenshot(args["tab_id"], args.get("profile"), args.get("full_page", False), args.get("format", "jpeg"), args.get("path"),
-                      selector=args.get("selector"), ref=args.get("ref"), clip=clip, tile=args.get("tile", False))
+    path, overwrite = args.get("path"), bool(args.get("overwrite"))
+    # Tiles (<path>_1, _2…) are checked again as each is written
+    if path and (err := out_path_error(path, overwrite)):
+        return fail(err)
+    return screenshot(args["tab_id"], args.get("profile"), args.get("full_page", False), args.get("format", "jpeg"), path,
+                      selector=args.get("selector"), ref=args.get("ref"), clip=clip, tile=args.get("tile", False), overwrite=overwrite)
 
 
 @tool("browser_set_viewport", "Emulate a viewport/device on a tab (works on background tabs, no focus change): width × height CSS px, "
