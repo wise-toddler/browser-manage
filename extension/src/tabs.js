@@ -2,31 +2,12 @@
 import { withDebugger } from './cdp.js';
 import { editTabs, isBrowserPage, waitForComplete } from './util.js';
 import { markExtensionClosing, unmarkExtensionClosing } from './tracking.js';
+import { hogReason } from './shared.js';
 
-// Known memory-heavy URL patterns
-const MEMORY_HOG_PATTERNS = [
-  { pattern: 'console.cloud.google.com/logs', reason: 'GCP Logs Explorer' },
-  { pattern: 'console.cloud.google.com/bigquery', reason: 'BigQuery' },
-  { pattern: 'console.cloud.google.com/sql', reason: 'Cloud SQL Studio' },
-  { pattern: 'console.cloud.google.com/kubernetes', reason: 'GKE Workloads' },
-  { pattern: 'vscode.dev', reason: 'VS Code Web' },
-  { pattern: 'github.dev', reason: 'GitHub Codespace' },
-  { pattern: 'colab.research.google.com', reason: 'Google Colab' },
-  { pattern: 'sentry.io', reason: 'Sentry' },
-  { pattern: 'app.datadoghq.com', reason: 'Datadog' },
-  { pattern: 'one.newrelic.com', reason: 'New Relic' },
-  { pattern: 'grafana.com', reason: 'Grafana' },
-  { pattern: 'figma.com/design', reason: 'Figma Design' },
-  { pattern: 'stackblitz.com', reason: 'StackBlitz' },
-  { pattern: 'replit.com', reason: 'Replit' },
-  { pattern: 'idx.google.com', reason: 'Project IDX' },
-];
-
+// Known memory-heavy apps by URL (the list is shared with the popup)
 function checkMemoryHog(url) {
-  for (const { pattern, reason } of MEMORY_HOG_PATTERNS) {
-    if (url.includes(pattern)) return { hog: true, reason };
-  }
-  return { hog: false, reason: null };
+  const reason = hogReason(url);
+  return { hog: !!reason, reason };
 }
 
 export async function getTabs() {

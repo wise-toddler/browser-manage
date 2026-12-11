@@ -1,4 +1,7 @@
-// Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage
+// Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage.
+// A module: it shares the hog list, duplicate rule and classifier maths with the worker through src/shared.js
+import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance } from './src/shared.js';
+
 let allTabs = [];
 let memoryData = null;
 let staleData = [];
@@ -9,11 +12,6 @@ let currentView = 'all';
 let toastTimer = null;
 
 const STALE_THRESHOLD_HOURS = 2;
-// Hogs view fallback before memory loads (src/tabs.js has the worker's own list)
-const HOG_URL_PATTERNS = ['console.cloud.google.com', 'bigquery', 'figma.com', 'sentry.io', 'datadoghq.com', 'colab.research', 'vscode.dev', 'github.dev'];
-// Close Duplicates also closes every new tab page
-const NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank'];
-const FEATURE_KEYS = ['ageMinutes','idleMinutes','activationCount','avgGapMinutes','maxGapMinutes','totalFocusMs','avgFocusPerVisit','sessionCount','domainTabCount','redirectCount'];
 
 const $ = id => document.getElementById(id);
 
@@ -137,55 +135,18 @@ function computeDisposable(tabs, tracking, log) {
   return results.filter(t => t.dispose_probability > 0.6).sort((a, b) => b.dispose_probability - a.dispose_probability);
 }
 
-function centroid(decisions) {
-  const c = {};
-  for (const k of FEATURE_KEYS) c[k] = 0;
-  for (const d of decisions) for (const k of FEATURE_KEYS) c[k] += (d.features?.[k] || 0);
-  const n = decisions.length || 1;
-  for (const k of FEATURE_KEYS) c[k] /= n;
-  return c;
-}
-
-function distance(a, b) {
-  return Math.sqrt(FEATURE_KEYS.reduce((s, k) => s + (a[k] - b[k]) ** 2, 0));
-}
-
-// A tab's features from its tracking entry (unrounded subset of extractFeatures in src/tracking.js)
-function tabFeatures(tr, tracking, now) {
-  const totalFocus = tr.totalFocusMs || 0;
-  const actCount = tr.activationCount || 0;
-  const ts = tr.activationTimestamps || [];
-  let avgGap = 0, maxGap = 0;
-  if (ts.length > 1) {
-    const gaps = [];
-    for (let i = 1; i < ts.length; i++) gaps.push(ts[i] - ts[i-1]);
-    avgGap = gaps.reduce((a, b) => a + b, 0) / gaps.length / 60000;
-    maxGap = Math.max(...gaps) / 60000;
-  }
-  const domain = tr.domain || '';
-  const domainCount = Object.values(tracking).filter(v => v.domain === domain).length;
-  return {
-    ageMinutes: (now - tr.createdAt) / 60000,
-    idleMinutes: (now - tr.lastVisitedAt) / 60000,
-    activationCount: actCount,
-    avgGapMinutes: avgGap,
-    maxGapMinutes: maxGap,
-    totalFocusMs: totalFocus,
-    avgFocusPerVisit: actCount > 0 ? totalFocus / actCount : 0,
-    sessionCount: tr.sessionCount || 1,
-    domainTabCount: domainCount,
-    redirectCount: tr.redirectCount || 0,
-  };
-}
-
 // New tab pages, plus every tab of a URL after its first
 function findDuplicates(tabs) {
-  const urlToTabs = {};
-  for (const tab of tabs) (urlToTabs[tab.url] ||= []).push(tab);
+  const sameKey = new Map();
+  for (const tab of tabs) {
+    const key = duplicateKey(tab.url);
+    if (!sameKey.has(key)) sameKey.set(key, []);
+    sameKey.get(key).push(tab);
+  }
   const toClose = [];
-  for (const [url, sameUrl] of Object.entries(urlToTabs)) {
-    if (NEW_TAB_URLS.some(nt => url.startsWith(nt))) toClose.push(...sameUrl.map(t => t.id));
-    else if (sameUrl.length > 1) toClose.push(...sameUrl.slice(1).map(t => t.id));
+  for (const same of sameKey.values()) {
+    if (NEW_TAB_URLS.some(nt => same[0].url.startsWith(nt))) toClose.push(...same.map(t => t.id));
+    else if (same.length > 1) toClose.push(...same.slice(1).map(t => t.id));
   }
   return toClose;
 }
@@ -222,7 +183,7 @@ function renderStatsLoading() {
 // Memory hogs as measured, or before memory is measured the URL-pattern guess
 function hogTabs() {
   if (memoryData?.tabs) return memoryData.tabs.filter(t => t.hog);
-  return allTabs.filter(t => HOG_URL_PATTERNS.some(p => t.url.includes(p)));
+  return allTabs.filter(t => hogReason(t.url));
 }
 
 function updateTabCounts() {

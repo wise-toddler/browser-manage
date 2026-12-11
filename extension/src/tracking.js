@@ -1,6 +1,7 @@
 // --- Tab time tracking, decision log, domain stats, periodic checkpoint ---
 import { getDomainFromUrl } from './util.js';
 import { getTabs } from './tabs.js';
+import { tabFeatures } from './shared.js';
 
 // All mutable module state lives here; storage writes go only through the Persistence section below
 const state = {
@@ -181,41 +182,30 @@ async function initTracking() {
 }
 initTracking().catch(e => console.error('tab tracking init failed', e));
 
-// Extract full feature vector from a tab's tracking data
+// Full feature vector of a tab, as logged with each decision: the shared features (the popup's classifier reads
+// them back) rounded, plus a few logged-only fields
 function extractFeatures(tabId) {
   const entry = state.tabTracking[tabId];
   if (!entry) return {};
   const now = Date.now();
-  let totalFocus = entry.totalFocusMs || 0;
-  if (entry.focusStartedAt) totalFocus += (now - entry.focusStartedAt);
-  const ageMinutes = (now - entry.createdAt) / 60000;
-  const idleMinutes = (now - entry.lastVisitedAt) / 60000;
-  const ts = entry.activationTimestamps || [];
-  let avgGap = 0, maxGap = 0;
-  if (ts.length > 1) {
-    const gaps = [];
-    for (let i = 1; i < ts.length; i++) gaps.push(ts[i] - ts[i - 1]);
-    avgGap = gaps.reduce((a, b) => a + b, 0) / gaps.length / 60000;
-    maxGap = Math.max(...gaps) / 60000;
-  }
-  let domainTabCount = 0;
-  for (const [, t] of Object.entries(state.tabTracking)) {
-    if (t.domain === entry.domain) domainTabCount++;
-  }
+  // A focus still running counts too
+  const focusMs = (entry.totalFocusMs || 0) + (entry.focusStartedAt ? now - entry.focusStartedAt : 0);
+  const f = tabFeatures(entry, state.tabTracking, now, focusMs);
+  const tenth = x => Math.round(x * 10) / 10;
   return {
-    ageMinutes: Math.round(ageMinutes * 10) / 10,
-    idleMinutes: Math.round(idleMinutes * 10) / 10,
-    activationCount: entry.activationCount || 0,
-    avgGapMinutes: Math.round(avgGap * 10) / 10,
-    maxGapMinutes: Math.round(maxGap * 10) / 10,
-    totalFocusMs: Math.round(totalFocus),
-    avgFocusPerVisit: entry.activationCount > 0 ? Math.round(totalFocus / entry.activationCount) : 0,
-    sessionCount: entry.sessionCount || 1,
+    ageMinutes: tenth(f.ageMinutes),
+    idleMinutes: tenth(f.idleMinutes),
+    activationCount: f.activationCount,
+    avgGapMinutes: tenth(f.avgGapMinutes),
+    maxGapMinutes: tenth(f.maxGapMinutes),
+    totalFocusMs: Math.round(f.totalFocusMs),
+    avgFocusPerVisit: Math.round(f.avgFocusPerVisit),
+    sessionCount: f.sessionCount,
     hasOpener: entry.openerTabId !== null,
     openerDomain: entry.openerDomain || '',
-    domainTabCount,
-    isDuplicate: domainTabCount > 1,
-    redirectCount: entry.redirectCount || 0,
+    domainTabCount: f.domainTabCount,
+    isDuplicate: f.domainTabCount > 1,
+    redirectCount: f.redirectCount,
     isGrouped: false,
   };
 }
