@@ -21,6 +21,10 @@ RECOVER_WAIT_S = 30
 STALE_ENTRY_S = 300
 # The browser closes the native port on a host-to-extension message over 1MB (host.py refuses those too)
 MAX_REQUEST_BYTES = 1 << 20
+# A reply must start arriving within the call's timeout; once its bytes flow, each gap may last REPLY_IDLE_S and the
+# whole transfer REPLY_TRANSFER_S more (a multi-MB screenshot can still be arriving when the timeout is up)
+REPLY_IDLE_S = 5
+REPLY_TRANSFER_S = 30
 
 
 def get_active_profiles() -> list[dict]:
@@ -33,7 +37,9 @@ def get_active_profiles() -> list[dict]:
     if not isinstance(registry, dict):
         return []
     now = time.time()
-    return [v for v in registry.values() if isinstance(v, dict) and now - v.get('last_seen', 0) < STALE_ENTRY_S]
+    # A hand-edited or corrupt entry (last_seen not a number) is skipped like a stale one
+    return [v for v in registry.values() if isinstance(v, dict) and isinstance(v.get('last_seen'), (int, float))
+            and now - v['last_seen'] < STALE_ENTRY_S]
 
 
 def profile_key(p: dict) -> str:
@@ -148,12 +154,20 @@ def _send_to_socket(path: str, action: str, payload: dict, timeout: float) -> An
     if len(line) > MAX_REQUEST_BYTES:
         return {"error": f"request too large ({len(line) >> 10} KB): native messaging carries at most 1MB per message to the "
                          "extension (send less code or smaller files)", "retryable": False}
+    # A deadline for the whole call, not per recv: a host dribbling bytes can't hold it open indefinitely
+    end = time.monotonic() + timeout
+    cap = end + REPLY_TRANSFER_S
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         s.connect(path)
+        s.settimeout(max(0.001, end - time.monotonic()))
         s.sendall(line)
         buf = bytearray()
         while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(TIMEOUT_ERROR)
+            s.settimeout(left)
             chunk = s.recv(1 << 20)
             if not chunk:
                 return {"error": "native host closed the connection"}
@@ -161,8 +175,10 @@ def _send_to_socket(path: str, action: str, payload: dict, timeout: float) -> An
             # Only the new chunk can hold the terminator; rescanning the whole buffer is quadratic on big screenshots
             if b'\n' in chunk:
                 break
+            # The answer is arriving: give it time while bytes keep coming, within the cap
+            end = min(max(end, time.monotonic() + REPLY_IDLE_S), cap)
     try:
-        resp = json.loads(bytes(buf).split(b'\n', 1)[0])
+        resp = json.loads(buf[:buf.index(b'\n')])
     except ValueError as e:
         return {"error": f"native host sent a bad reply: {e}"}
     if not isinstance(resp, dict):

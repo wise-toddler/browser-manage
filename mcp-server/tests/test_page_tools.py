@@ -197,6 +197,54 @@ with tempfile.TemporaryDirectory() as d:
     ipc.REGISTRY_FILE = registry_file
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
 
+# Deadline: the reply must start within the timeout; bytes still flowing extend it (big replies finish), a dribble is cut at the cap
+with tempfile.TemporaryDirectory() as d:
+    srv_path = os.path.join(d, "h.sock")
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(srv_path)
+    srv.listen(4)
+
+    def serve(chunks, gap):
+        """Answer one request with `chunks` (bytes), `gap` seconds apart."""
+        conn = srv.accept()[0]
+        conn.recv(1 << 16)
+        try:
+            for c in chunks:
+                time.sleep(gap)
+                conn.sendall(c)
+            time.sleep(3)
+        except OSError:
+            pass  # the client gave up
+        conn.close()
+
+    def call(chunks, gap, timeout):
+        """One request against serve(); (result, seconds)."""
+        threading.Thread(target=serve, args=(chunks, gap), daemon=True).start()
+        t0 = time.time()
+        return ipc.send_to_entry({"sock": srv_path}, "x", {}, timeout), time.time() - t0
+    idle, transfer = ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S
+    ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = 0.3, 0.8
+    r, dt = call([], 0, 0.3)
+    assert r == {"error": ipc.TIMEOUT_ERROR} and 0.25 < dt < 0.6, (r, dt)
+    body = json.dumps({"id": 1, "result": "y" * 600_000}).encode() + b"\n"
+    r, dt = call([body[i:i + 100_000] for i in range(0, len(body), 100_000)], 0.1, 0.3)
+    assert r == "y" * 600_000 and dt > 0.6, dt  # still arriving past the timeout: kept
+    r, dt = call([b"x"] * 100, 0.05, 0.3)
+    assert r == {"error": ipc.TIMEOUT_ERROR} and 1.0 < dt < 1.5, (r, dt)  # timeout + transfer cap, not 100 x 0.05s
+    ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = idle, transfer
+    srv.close()
+print("PASS socket deadline: no reply times out on time, a flowing big reply completes, a dribble is cut at the cap")
+
+# A corrupt registry entry (last_seen not a number) is skipped, not a TypeError
+with tempfile.TemporaryDirectory() as d:
+    registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
+    with open(ipc.REGISTRY_FILE, "w") as f:
+        json.dump({"edge-a": {"browser": "edge", "profile": "a", "last_seen": "yesterday"},
+                   "edge-b": {"browser": "edge", "profile": "b", "last_seen": time.time()}}, f)
+    assert [ipc.profile_key(p) for p in ipc.get_active_profiles()] == ["edge-b"]
+    ipc.REGISTRY_FILE = registry_file
+print("PASS registry entry with a non-numeric last_seen is skipped")
+
 # Tool calls run off the event loop: two slow calls overlap, and the loop keeps ticking while they block on IPC
 import tools.tabs as tabs  # noqa: E402
 
