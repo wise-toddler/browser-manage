@@ -3,7 +3,7 @@
 import json
 
 from ipc import get_active_profiles, match_profiles, profile_key, profile_label, send_extension_command, send_to_entry
-from tools import tool, schema, text, fail, as_json, ext_error, tab_list
+from tools import tool, schema, text, fail, as_json, ext_error, tab_list, tab_row
 
 # An optional filter here, not the target every other tool requires
 PROFILE_FILTER = {"profile": {"type": "string", "description": "Only this profile (popup name or key)"}}
@@ -38,8 +38,7 @@ async def search_all_tabs(args: dict) -> list:
         if isinstance(tabs, list):
             for t in tab_list(tabs):
                 if query in t['title'].lower() or query in t['url'].lower():
-                    t['profile'] = profile_key(p)
-                    all_results.append(t)
+                    all_results.append({**tab_row(t), 'profile': profile_key(p)})
     return as_json(all_results)
 
 

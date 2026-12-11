@@ -4,12 +4,17 @@ import json
 
 from analysis import find_duplicates
 from ipc import DEFAULT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, TAB_IDS
+from tools import tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, tab_row, TAB_IDS
 
 
 # Tabs not visited for this long are stale (the extension's getStaleTabs falls back to the same, main.js)
 STALE_HOURS = 2
 GROUP_COLOR = "blue"
+# Keys browser_get_tabs_ext fields= can pick (group: the group's title)
+TAB_FIELDS = ("tab_id", "id", "title", "url", "group", "groupId", "groupInfo", "windowId", "active", "pinned", "discarded", "status", "handle")
+# open_tabs wait_until=load: all tabs load in parallel within this total (ms)
+OPEN_TIMEOUT_MS = 20000
+OPEN_TIMEOUT_MAX_MS = 60000
 
 
 def _close_timeout(n: int) -> float:
@@ -42,20 +47,33 @@ async def create_group(args: dict) -> list:
     return [text(f"Created group '{group_name}' with {len(tab_ids)} tabs")]
 
 
-@tool("browser_get_tabs_ext", "Get tabs via extension with Chrome tab IDs (required for grouping). Optional filters: group title, URL substring.", schema({
+@tool("browser_get_tabs_ext", "List tabs with their ids (tab_id; id is an alias until v3.3) and handle names. "
+      "Filters: group title, url_contains, title_contains; fields= picks keys.", schema({
     "group": {"type": "string", "description": "Only tabs in groups with this exact title"},
     "url_contains": {"type": "string", "description": "Only tabs whose URL contains this substring"},
+    "title_contains": {"type": "string", "description": "Only tabs whose title contains this (any case)"},
+    "fields": {"type": ["string", "array"], "items": {"type": "string"}, "description": f"Keys per tab, e.g. tab_id,url,title; of {','.join(TAB_FIELDS)}"},
 }))
 async def get_tabs_ext(args: dict) -> list:
+    fields = args.get("fields")
+    fields = [f.strip() for f in (fields.split(",") if isinstance(fields, str) else as_list(fields)) if isinstance(f, str) and f.strip()]
+    if bad := [f for f in fields if f not in TAB_FIELDS]:
+        return fail(f"Error: unknown fields {bad}; valid: {', '.join(TAB_FIELDS)}")
     result = send_extension_command("getTabs", {}, profile=args.get("profile"))
     if (err := ext_error(result, list)):
         return fail(err, result)
-    group, needle = args.get("group"), args.get("url_contains")
+    tabs = tab_list(result)
+    group, needle, title = args.get("group"), args.get("url_contains"), (args.get("title_contains") or "").lower()
     if group is not None:
-        result = [t for t in tab_list(result) if (t["groupInfo"] or {}).get("title") == group]
+        tabs = [t for t in tabs if (t["groupInfo"] or {}).get("title") == group]
     if needle:
-        result = [t for t in tab_list(result) if needle in t["url"]]
-    return as_json(result)
+        tabs = [t for t in tabs if needle in t["url"]]
+    if title:
+        tabs = [t for t in tabs if title in t["title"].lower()]
+    rows = [tab_row(t) for t in tabs]
+    if fields:
+        rows = [{f: (r["groupInfo"] or {}).get("title") if f == "group" else r.get(f) for f in fields} for r in rows]
+    return as_json(rows)
 
 
 @tool("browser_close_group", "Close every tab in the tab group(s) titled `name` "
@@ -116,8 +134,8 @@ async def get_stale_tabs(args: dict) -> list:
     return ext_result(send_extension_command("getStaleTabs", {"thresholdHours": args.get("threshold_hours", STALE_HOURS)}, profile=args.get("profile")))
 
 
-@tool("browser_close_by_ids", "Close specific tabs by their Chrome tab IDs.", schema({
-    "tab_ids": {**TAB_IDS, "description": "List of tab IDs to close"},
+@tool("browser_close_by_ids", "Close tabs by id or handle name. Ids already gone are reported, not an error.", schema({
+    "tab_ids": {**TAB_IDS, "description": "Tab ids to close (a list, one id, or \"1,2,3\")"},
 }, ["tab_ids"]))
 async def close_by_ids(args: dict) -> list:
     tab_ids = args.get("tab_ids", [])
@@ -126,16 +144,24 @@ async def close_by_ids(args: dict) -> list:
     result = send_extension_command("closeTabs", {"tabIds": tab_ids}, timeout=_close_timeout(len(tab_ids)), profile=args.get("profile"))
     if (err := ext_error(result)):
         return fail(err, result)
-    return [text(f"Closed {len(tab_ids)} tabs")]
+    # The extension skips ids that no longer exist (closed meanwhile, or renumbered by a browser restart)
+    info = result if isinstance(result, dict) else {}
+    gone = [i for i in as_list(info.get("alreadyClosed")) if isinstance(i, int)]
+    closed = info.get("closed")
+    closed = len(closed) if isinstance(closed, list) else closed if isinstance(closed, int) else len(tab_ids) - len(gone)
+    return [text(f"Closed {closed} tabs" + (f"; {len(gone)} {'was' if len(gone) == 1 else 'were'} already closed: {gone}" if gone else ""))]
 
 
 @tool("browser_open_tabs", "Open URLs as new background tabs (any URL the browser accepts, incl. edge://, "
       "chrome:// and extension pages; the browser lets no extension read or click its own pages). "
-      "Optionally add them to a named group (reuses an existing group with that name). "
-      "Returns the new tabs as JSON [{tab_id, url, group_id}] after the summary line.", schema({
+      "Optionally add them to a named group (reuses an existing group with that name). Waits for them to load "
+      "(wait_until=none returns at once). Returns the new tabs as JSON [{tab_id, url, group_id, ready, title}] after the summary line; "
+      "refused URLs follow as {failed: [...]}.", schema({
     "urls": {"type": "array", "description": "URLs to open", "items": {"type": "string"}},
     "group": {"type": "string", "description": "Optional group name to put the new tabs in"},
     "color": {"type": "string", "description": "Group color if a new group is created", "default": GROUP_COLOR},
+    "wait_until": {"type": "string", "enum": ["load", "none"], "default": "load", "description": "load: wait for all tabs to load (in parallel)"},
+    "timeout_ms": {"type": "integer", "default": OPEN_TIMEOUT_MS, "description": f"Total load wait, max {OPEN_TIMEOUT_MAX_MS}"},
     "active": {"type": "boolean", "description": "Focus the first opened tab (also needs allow_focus)", "default": False},
     "allow_focus": {"type": "boolean", "description": "Permit stealing the user's window focus; refused by the extension otherwise", "default": False},
 }, ["urls"]))
@@ -144,15 +170,17 @@ async def open_tabs(args: dict) -> list:
     # Any scheme: an agent with a shell can open edge:// anyway (stealing focus, wrong profile); the browser rejects what it can't open
     if not urls or not all(isinstance(u, str) and u for u in urls):
         return fail("Error: urls must be a non-empty list of URL strings")
-    payload = {"urls": urls, "active": args.get("active", False), "allowFocus": args.get("allow_focus", False)}
-    result = send_extension_command("openTabs", payload, profile=profile)
+    wait_until = args.get("wait_until") or "load"
+    timeout_ms = min(max(int(args.get("timeout_ms") or OPEN_TIMEOUT_MS), 1000), OPEN_TIMEOUT_MAX_MS)
+    payload = {"urls": urls, "active": args.get("active", False), "allowFocus": args.get("allow_focus", False),
+               "waitUntil": wait_until, "timeoutMs": timeout_ms}
+    result = send_extension_command("openTabs", payload, timeout=DEFAULT_TIMEOUT_S + (timeout_ms / 1000 if wait_until == "load" else 0), profile=profile)
     if (err := ext_error(result, dict)):
         return fail(err, result)
-    msg = f"Opened {result.get('opened', 0)} tabs"
     tab_ids = [i for i in as_list(result.get("tabIds")) if isinstance(i, int)]
-    # URLs the browser refused; the tabs that did open are still listed below
-    if failed := [f for f in as_list(result.get("failed")) if isinstance(f, dict)]:
-        msg += "; NOT opened: " + "; ".join(f"{f.get('url')} ({f.get('error')})" for f in failed)
+    # URLs the browser refused; the tabs that did open are still listed
+    failed = [{"url": f.get("url"), "error": f.get("error")} for f in as_list(result.get("failed")) if isinstance(f, dict)]
+    msg = f"Opened {result.get('opened', 0)} tabs" + (f" ({len(failed)} refused)" if failed else "")
     # Older extensions return only tabIds; strict=False because a URL the browser refused has no id
     opened = [t for t in as_list(result.get("tabs")) if isinstance(t, dict) and isinstance(t.get("tabId"), int)] \
         or [{"tabId": i, "url": u} for i, u in zip(tab_ids, urls, strict=False)]
@@ -162,5 +190,6 @@ async def open_tabs(args: dict) -> list:
         grouped = await dispatch("browser_create_group", {"name": group, "color": args.get("color", GROUP_COLOR), "tab_ids": tab_ids, "profile": profile})
         msg += f"; {grouped[0].text}"
         group_ids = {t["id"]: t.get("groupId", -1) for t in tab_list(send_extension_command("getTabs", {}, profile=profile))}
-    tabs = [{"tab_id": t["tabId"], "url": t.get("url"), "group_id": group_ids.get(t["tabId"], -1)} for t in opened]
-    return [text(msg), text(json.dumps(tabs))]
+    tabs = [{"tab_id": t["tabId"], "url": t.get("url"), "group_id": group_ids.get(t["tabId"], -1), "ready": t.get("ready"), "title": t.get("title")}
+            for t in opened]
+    return [text(msg), text(json.dumps(tabs))] + ([text(json.dumps({"failed": failed}))] if failed else [])

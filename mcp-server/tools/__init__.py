@@ -227,6 +227,11 @@ def tab_list(result: Any) -> list[dict]:
             for t in as_list(result) if isinstance(t, dict) and isinstance(t.get("id"), int)]
 
 
+def tab_row(t: dict) -> dict:
+    """A tab as the tools list it: tab_id first (id stays as an alias until v3.3), handle (its name or None) last."""
+    return {"tab_id": t["id"], **{k: v for k, v in t.items() if k != "handle"}, "handle": t.get("handle")}
+
+
 def tab_id_error(args: dict) -> str | None:
     """'Error: ...' text when args has no integer tab_id, else None."""
     return None if isinstance(args.get("tab_id"), int) else "Error: tab_id (integer) is required"
