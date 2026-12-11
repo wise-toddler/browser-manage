@@ -66,9 +66,11 @@ const png = b64 => { const b = Buffer.from(b64, 'base64'); return { w: b.readUIn
 
 try {
   let ver;
-  for (let i = 0; i < 50 && !ver; i++) {
+  // Chrome can take several seconds to open its DevTools port (CI runners, a busy machine)
+  for (let i = 0; i < 300 && !ver; i++) {
     try { ver = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); } catch { await new Promise(r => setTimeout(r, 100)); }
   }
+  if (!ver?.webSocketDebuggerUrl) throw new Error(`Chrome never opened its DevTools port ${port} (CHROME=${CHROME})`);
   ws = new WebSocket(ver.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0; const waiting = new Map();

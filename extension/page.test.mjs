@@ -68,10 +68,12 @@ process.on('exit', cleanup);
 
 try {
   let target;
-  for (let i = 0; i < 50 && !target; i++) {
+  // Chrome can take several seconds to open its DevTools port (CI runners, a busy machine)
+  for (let i = 0; i < 300 && !target; i++) {
     try { target = await (await fetch(`http://127.0.0.1:${port}/json/new?file://${page}`, { method: 'PUT' })).json(); }
     catch { await new Promise(r => setTimeout(r, 100)); }
   }
+  if (!target?.webSocketDebuggerUrl) throw new Error(`Chrome never opened its DevTools port ${port} (CHROME=${CHROME})`);
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0; const waiting = new Map();
