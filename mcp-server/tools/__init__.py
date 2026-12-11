@@ -27,9 +27,9 @@ PROFILE_PROP = {
 TAB_IDS = {"type": "array", "items": {"type": ["integer", "string"]}}
 # Schema entries shared by in-tab tools: spread with **TAB_ID / **REF_PROP. A name is resolved in dispatch(), so handlers see an int
 TAB_ID = {"tab_id": {"type": ["integer", "string"], "description": "Tab id or handle name"}}
+REF_PROP = {"ref": {"type": ["string", "integer"]}}
 # Tab handle names: a letter first, so a shell CLI can't turn one into a number
 HANDLE_RE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
-REF_PROP = {"ref": {"type": ["string", "integer"]}}
 
 # A tool handler: args -> content list (a Failed list when the call failed)
 Handler = Callable[[dict], Awaitable[list]]
@@ -64,7 +64,7 @@ class Failed(list):
 class Entry:
     tool: Tool
     handler: Handler
-    # Left out of tools/list (and the README) but still callable, so old scripts keep working; deleted in v3.3
+    # Left out of tools/list (and the README's table) but still callable, so old scripts keep working
     hidden: bool = False
 
 
