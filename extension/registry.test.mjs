@@ -29,7 +29,11 @@ globalThis.chrome = {
     onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(),
     query: (q, cb) => { cb?.(tabList); return Promise.resolve(tabList); },
     update: async (id, props) => { calls.push(['tabs.update', id, props]); return { id, windowId: 1 }; },
-    create: async (props) => { calls.push(['tabs.create', props]); return { id: 99 }; },
+    create: async (props) => {
+      calls.push(['tabs.create', props]);
+      if (props.url === 'bad:url') throw new Error('Invalid url: bad:url');
+      return { id: 99 };
+    },
     get: async id => ({ id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
       status: id === 7 && !reloaded.has(7) ? 'unloaded' : 'complete', discarded: false }),
     reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
@@ -93,6 +97,11 @@ assert.strictEqual(r.tabs[0].tabId, 99);
 assert.strictEqual(focusCalls().length, 0);
 // Opens in the focused normal window, not just the first one listed
 assert.strictEqual(calls.find(([w]) => w === 'tabs.create')[1].windowId, 1);
+// A refused URL doesn't hide the tabs already opened: they're reported with the failure listed; none opened is an error
+r = await dispatch('openTabs', { urls: ['https://example.com/', 'bad:url'] }, native);
+assert.deepStrictEqual([r.opened, r.tabIds, r.failed, r.error], [1, [99], [{ url: 'bad:url', error: 'Invalid url: bad:url' }], undefined], JSON.stringify(r));
+r = await dispatch('openTabs', { urls: ['bad:url'] }, native);
+assert.deepStrictEqual([r.opened, /no tab opened: bad:url: Invalid url/.test(r.error)], [0, true], JSON.stringify(r));
 
 // Browser pages: openTabs passes any scheme through; in-page actions get a clear refusal, tab-level ones still run
 r = await dispatch('openTabs', { urls: ['edge://settings/system/managePerformance'] }, native);

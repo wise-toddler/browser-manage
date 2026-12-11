@@ -150,6 +150,9 @@ async def open_tabs(args):
     if (err := ext_error(result)):
         return [text(err)]
     msg = f"Opened {result.get('opened', 0)} tabs"
+    # URLs the browser refused; the tabs that did open are still listed below
+    if failed := result.get("failed"):
+        msg += "; NOT opened: " + "; ".join(f"{f.get('url')} ({f.get('error')})" for f in failed)
     # Older extensions return only tabIds; strict=False because a URL the browser refused has no id
     opened = result.get("tabs") or [{"tabId": i, "url": u} for i, u in zip(result.get("tabIds", []), urls, strict=False)]
     group_ids = {}

@@ -141,20 +141,28 @@ export async function closeTabs(tabIds) {
   return { closed: tabIds.length };
 }
 
-// Open URLs in the focused normal window (else any normal one), in the background unless active is set (callers gate focus)
+// Open URLs in the focused normal window (else any normal one), in the background unless active is set (callers gate focus).
+// A URL the browser refuses doesn't stop the rest: it's listed under failed, and the tabs that did open are still
+// reported (the caller has to know them to use or close them); error only when none opened
 export async function openTabs(urls, active) {
   if (!urls || urls.length === 0) return { error: 'No URLs provided' };
   const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
   const win = windows.find(w => w.focused) || windows[0];
-  const tabIds = [], tabs = [];
+  const tabIds = [], tabs = [], failed = [];
   for (const url of urls) {
-    const tab = await editTabs(() => chrome.tabs.create({ url, active: false, ...(win ? { windowId: win.id } : {}) }));
-    tabIds.push(tab.id);
-    // The requested URL: a just-created tab's own url is often still empty while it starts loading
-    tabs.push({ tabId: tab.id, url, windowId: tab.windowId });
+    try {
+      const tab = await editTabs(() => chrome.tabs.create({ url, active: false, ...(win ? { windowId: win.id } : {}) }));
+      tabIds.push(tab.id);
+      // The requested URL: a just-created tab's own url is often still empty while it starts loading
+      tabs.push({ tabId: tab.id, url, windowId: tab.windowId });
+    } catch (e) {
+      failed.push({ url, error: e?.message || String(e) });
+    }
   }
+  const out = { opened: tabIds.length, tabIds, tabs, ...(failed.length ? { failed } : {}) };
+  if (!tabIds.length) return { ...out, error: `no tab opened: ${failed.map(f => `${f.url}: ${f.error}`).join('; ')}` };
   if (active) await editTabs(() => chrome.tabs.update(tabIds[0], { active: true }));
-  return { opened: tabIds.length, tabIds, tabs };
+  return out;
 }
 
 export async function createGroup(name, color, tabIds) {
