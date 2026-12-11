@@ -51,6 +51,13 @@ export function keyEvent(spec, isMac = IS_MAC) {
   const parts = String(spec).split('+');
   const named = parts.pop() || '+';
   const key = KEY_ALIASES[named] ?? named;
+  // A misspelled modifier used to count as none, so "Ctl+a" typed a plain "a" (and fired single-key site shortcuts);
+  // an unknown key name was sent as a key nothing handles and still reported ok
+  const badMods = parts.filter(x => x && !(x.toLowerCase() in MODIFIER_BITS)); // empty parts: the "+" key itself
+  if (badMods.length) throw new Error(`unknown modifier ${badMods.map(x => `"${x}"`).join(', ')} in key "${spec}": use Shift, Control (Ctrl), Alt (Option) or Meta (Cmd)`);
+  if (key.length > 1 && !(key in KEY_CODES) && !(key.toLowerCase() in MODIFIER_BITS)) {
+    throw new Error(`unknown key "${named}": use one character or Enter, Tab, Escape, Backspace, Delete, Insert, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12, Space, or a bare modifier`);
+  }
   const ck = key.length === 1 ? charKey(key) : null;
   const vk = KEY_CODES[key] ?? ck?.vk;
   const modifiers = parts.reduce((m, x) => m | (MODIFIER_BITS[x.toLowerCase()] || 0), 0) | (ck?.shift ? MODIFIER_BITS.shift : 0);

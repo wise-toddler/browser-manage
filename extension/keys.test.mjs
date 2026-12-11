@@ -29,6 +29,10 @@ k = keyEvent('Escape', false);
 assert.deepStrictEqual(k.extra, {});
 // A single character types itself, unless it's a Ctrl/Cmd shortcut
 assert.deepStrictEqual(keyEvent('a', false).extra, { text: 'a' });
+// Misspelled modifiers and unknown key names are refused instead of typing the bare letter or sending a dead key
+for (const bad of ['Ctl+a', 'Super+a', 'Escp', 'PgDn']) assert.throws(() => keyEvent(bad, false), /unknown (modifier|key)/, bad);
+// Every key the agents used in four weeks of transcripts still works
+for (const ok of ['Escape', 'Enter', 'Tab', 'End', 'Delete', 'Backspace', 'ArrowDown', 'd', 'Shift', 'Meta+a', 'Shift+F11', 'Meta+Shift+9', 'Meta+Alt+9', 'Esc', 'ctrl+Enter', '+', 'Shift++']) keyEvent(ok, false);
 assert.deepStrictEqual(keyEvent('Control+a', false).extra, {});
 assert.strictEqual(keyEvent('Control+a', false).base.modifiers, CTRL);
 // "+" itself, and a shifted character adds Shift
