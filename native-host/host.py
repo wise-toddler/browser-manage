@@ -17,6 +17,7 @@ import traceback
 import atexit
 import contextlib
 from collections.abc import Callable
+from typing import cast
 
 # All paths live under one dir; TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
 BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
@@ -214,11 +215,15 @@ class Host:
             self.sock_path = self.sock_ino = None
 
     def update_registry(self, browser: str, profile: str) -> None:
-        """Register this profile in the shared registry."""
+        """Register this profile in the shared registry; a failed write is logged, never fatal."""
         def put(r: dict) -> None:
             r[f"{browser}-{profile}"] = {"browser": browser, "profile": profile, "name": self.name, "sock": self.sock_path,
                                          "pid": os.getpid(), "last_seen": time.time()}
-        _edit_registry(put)
+        try:
+            _edit_registry(put)
+        except OSError as e:
+            # Disk full or the dir went away: connected clients keep being served, and the next pong tries again
+            log(f"Registry update failed: {e}")
 
     def remove_from_registry(self) -> None:
         """Remove this profile from the registry on exit."""
@@ -238,13 +243,25 @@ class Host:
         self.remove_from_registry()
 
     def accept_client(self) -> None:
-        """Accept a waiting MCP server connection."""
+        """Accept a waiting MCP server connection; a failed accept (e.g. out of file descriptors) is logged, never fatal."""
+        if self.listener is None:
+            return
         try:
             conn, _ = self.listener.accept()
         except BlockingIOError:
             return
-        conn.setblocking(False)
-        self.sel.register(conn, selectors.EVENT_READ, 'client')
+        except OSError as e:
+            log(f"Accept failed: {e}")
+            # EMFILE leaves the connection queued and the listener readable: pause so the loop doesn't spin on it
+            time.sleep(0.1)
+            return
+        try:
+            conn.setblocking(False)
+            self.sel.register(conn, selectors.EVENT_READ, 'client')
+        except OSError as e:
+            log(f"Couldn't watch a new client: {e}")
+            conn.close()
+            return
         self.clients[conn] = bytearray()
 
     def drop_client(self, conn: socket.socket) -> None:
@@ -369,15 +386,24 @@ class Host:
                     self.read_stdin()
                     # Drain every complete frame: several replies can arrive in one read
                     while (message := self.next_message()) is not None:
-                        self.handle_extension_message(message)
+                        try:
+                            self.handle_extension_message(message)
+                        except Exception:
+                            # One message this code didn't expect must not end the host for every client
+                            log(f"Error handling an extension message:\n{traceback.format_exc()}")
                 elif key.data == 'listener':
                     self.accept_client()
                 else:
-                    # An earlier event in this batch may have dropped this client
-                    if events & selectors.EVENT_WRITE:
-                        self.flush_client(key.fileobj)
-                    if events & selectors.EVENT_READ and key.fileobj in self.clients:
-                        self.read_client(key.fileobj)
+                    conn = cast(socket.socket, key.fileobj)
+                    try:
+                        # An earlier event in this batch may have dropped this client
+                        if events & selectors.EVENT_WRITE:
+                            self.flush_client(conn)
+                        if events & selectors.EVENT_READ and conn in self.clients:
+                            self.read_client(conn)
+                    except Exception:
+                        log(f"Dropped a client after an unexpected error:\n{traceback.format_exc()}")
+                        self.drop_client(conn)
 
             # Ping extension every HEARTBEAT_S; registry last_seen updates only on pong
             now = time.time()

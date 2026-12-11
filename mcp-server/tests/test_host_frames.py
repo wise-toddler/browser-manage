@@ -1,5 +1,6 @@
 """Host frame reassembly from split stdin chunks, in-process. Run: cd mcp-server && uv run python3 tests/test_host_frames.py"""
 
+import errno
 import json
 import os
 import struct
@@ -44,6 +45,22 @@ def main():
     except SystemExit as e:
         assert e.code == 1, e.code
     print("PASS a frame length past 64MB (corrupt stream) exits instead of stalling every reply")
+
+    class Refusing:
+        """A listener whose accept fails like a process out of file descriptors."""
+
+        def accept(self):
+            raise OSError(errno.EMFILE, "Too many open files")
+    h = host.Host()
+    h.listener = Refusing()  # type: ignore[assignment]
+    h.accept_client()
+    registry, host.REGISTRY_FILE = host.REGISTRY_FILE, os.path.join(host.BASE_DIR, "gone", "registry.json")
+    h.update_registry("edge", "x")
+    host.REGISTRY_FILE = registry
+    with open(host.LOG_FILE) as f:
+        log = f.read()
+    assert "Accept failed: [Errno 24]" in log and "Registry update failed: [Errno 2]" in log, log[-500:]
+    print("PASS a failing accept (EMFILE) and registry write are logged, not raised")
 
 
 if __name__ == "__main__":

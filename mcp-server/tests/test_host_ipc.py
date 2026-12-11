@@ -164,6 +164,19 @@ def check_oversized_request(ext):
     print("PASS a request over 1MB is refused with an error (host and client side); one just under it goes through")
 
 
+def check_registry_unwritable(ext):
+    """S2: a registry write that fails (here: the dir turned read-only) is logged; the host keeps serving."""
+    os.chmod(TMP, 0o500)
+    try:
+        ext.send({"action": "rename", "payload": {"name": "Work"}})
+        assert wait_for(lambda: "Registry update failed" in host_log()), host_log()[-500:]
+        assert ipc.send_extension_command("echo", {"n": "still up"}, profile=PROFILE) == {"n": "still up"}
+        assert ext.proc.poll() is None, ext.proc.returncode
+    finally:
+        os.chmod(TMP, 0o700)
+    print("PASS host survives a failed registry write and keeps serving")
+
+
 def check_late_reply():
     """B1: a reply that comes after its client timed out is logged and dropped, never handed to anyone else."""
     # Socket request ids are 's<pid>-<n>' strings; the non-object message in check_bad_requests logs id None
@@ -294,6 +307,7 @@ def main():
 
     check_bad_requests(ext)
     check_oversized_request(ext)
+    check_registry_unwritable(ext)
     check_late_reply()
     check_stalled_client(sock)
     ext2 = check_host_restart(ext, sock)
