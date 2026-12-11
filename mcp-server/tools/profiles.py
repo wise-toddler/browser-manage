@@ -27,7 +27,8 @@ async def search_all_tabs(args):
     return as_json(all_results)
 
 
-@tool("browser_reload_extension", "Reload the extension from disk in one profile (what the edge://extensions refresh button does). Use after extension code changes.", schema())
+@tool("browser_reload_extension", "Reload the extension from disk in one profile (what the edge://extensions "
+      "refresh button does). Use after extension code changes.", schema())
 async def reload_extension(args):
     result = send_extension_command("reloadExtension", {}, profile=args.get("profile"))
     return [text(ext_error(result) or json.dumps(result))]

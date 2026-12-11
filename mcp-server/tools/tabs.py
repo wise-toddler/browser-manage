@@ -52,7 +52,8 @@ async def get_tabs_ext(args):
     return as_json(result)
 
 
-@tool("browser_close_group", "Close every tab in the tab group(s) titled `name` (e.g. clean up the tabs an agent opened with browser_open_tabs group=...). Refuses a name that matches no group.", schema({
+@tool("browser_close_group", "Close every tab in the tab group(s) titled `name` "
+      "(e.g. clean up the tabs an agent opened with browser_open_tabs group=...). Refuses a name that matches no group.", schema({
     "name": {"type": "string", "description": "Exact group title"},
 }, ["name"]))
 async def close_group(args):
@@ -129,7 +130,10 @@ async def close_by_ids(args):
     return [text(f"Closed {len(tab_ids)} tabs")]
 
 
-@tool("browser_open_tabs", "Open URLs as new background tabs (any URL the browser accepts, incl. edge://, chrome:// and extension pages; the browser lets no extension read or click its own pages). Optionally add them to a named group (reuses an existing group with that name). Returns the new tabs as JSON [{tab_id, url, group_id}] after the summary line.", schema({
+@tool("browser_open_tabs", "Open URLs as new background tabs (any URL the browser accepts, incl. edge://, "
+      "chrome:// and extension pages; the browser lets no extension read or click its own pages). "
+      "Optionally add them to a named group (reuses an existing group with that name). "
+      "Returns the new tabs as JSON [{tab_id, url, group_id}] after the summary line.", schema({
     "urls": {"type": "array", "description": "URLs to open", "items": {"type": "string"}},
     "group": {"type": "string", "description": "Optional group name to put the new tabs in"},
     "color": {"type": "string", "description": "Group color if a new group is created", "default": "blue"},

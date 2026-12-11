@@ -126,10 +126,20 @@ def _landed(expected: str, got: str) -> bool:
         return False
 
 
-@tool("browser_sheets_write", "Write values into Google Sheets cells of the sheet open in a tab (a background tab works; no focus change), then read every cell back via gviz and report per cell whether it landed. Cells that didn't land are retried once. ok is true only when every read-back matches. Values starting with = are formulas (landed = a non-error result); start a value with ' to store it as literal text. A Sheets dialog (protected range, rejected input) is reported per cell as `dialog` and closed; warning-only protection is accepted only with accept_protection_warning=true.", schema({
+@tool("browser_sheets_write", "Write values into Google Sheets cells of the sheet open in a tab "
+      "(a background tab works; no focus change), then read every cell back via gviz and report per cell whether it landed. "
+      "Cells that didn't land are retried once. ok is true only when every read-back matches. "
+      "Values starting with = are formulas (landed = a non-error result); "
+      "start a value with ' to store it as literal text. A Sheets dialog (protected range, rejected input) "
+      "is reported per cell as `dialog` and closed; warning-only protection is accepted only with "
+      "accept_protection_warning=true.", schema({
     **TAB_ID,
-    "cells": {"type": "object", "description": "Cell ref -> value on the sheet tab currently shown, e.g. {\"F25\": \"Asked infra\", \"H25\": \"done\"}; any text: line breaks stay inside the cell", "additionalProperties": {"type": "string"}},
-    "accept_protection_warning": {"type": "boolean", "description": "Click OK on Sheets' 'edit anyway?' warning for a warning-only protected range (the owner set it on purpose; only when the user asked)", "default": False},
+    "cells": {"type": "object", "additionalProperties": {"type": "string"},
+              "description": "Cell ref -> value on the sheet tab currently shown, e.g. {\"F25\": \"Asked infra\", \"H25\": \"done\"}; "
+                             "any text: line breaks stay inside the cell"},
+    "accept_protection_warning": {"type": "boolean", "default": False,
+                                  "description": "Click OK on Sheets' 'edit anyway?' warning for a warning-only protected range "
+                                                 "(the owner set it on purpose; only when the user asked)"},
 }, ["tab_id", "cells"]))
 async def browser_sheets_write(args):
     if (err := tab_id_error(args)):

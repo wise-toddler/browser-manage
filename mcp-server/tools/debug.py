@@ -35,7 +35,11 @@ def _header(r, noun):
     return h + (f"\nNote: {r['note']}" if r.get("note") else "")
 
 
-@tool("browser_debug", f"Start, stop or check console + network capture on a tab. start pins a debugger session and records console logs, exceptions, browser log entries and network requests (last 500 each); reload=true reloads after enabling to capture from page load; duration_ms makes it one-shot (capture that long, then stop so the infobar goes away; reads still work). {INFOBAR} Tabs where another extension has a frame refuse the debugger.", schema({
+@tool("browser_debug", "Start, stop or check console + network capture on a tab. "
+      "start pins a debugger session and records console logs, exceptions, "
+      "browser log entries and network requests (last 500 each); reload=true reloads after enabling to capture from "
+      "page load; duration_ms makes it one-shot (capture that long, then stop so the infobar goes away; "
+      f"reads still work). {INFOBAR} Tabs where another extension has a frame refuse the debugger.", schema({
     **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "status"], "default": "status"},
     "reload": {"type": "boolean", "description": "start only: reload the tab after enabling capture", "default": False},
@@ -51,7 +55,9 @@ async def browser_debug(args):
     return [text(ext_error(result, dict) or json.dumps(result))]
 
 
-@tool("browser_read_console", f"Read a tab's console: console.* calls, uncaught exceptions and browser log entries (failed loads, violations). Starts capture if it isn't on (that first read only has messages logged so far). {INFOBAR}", schema({
+@tool("browser_read_console", "Read a tab's console: console.* calls, uncaught exceptions and browser log entries "
+      "(failed loads, violations). Starts capture if it isn't on (that first read only has messages logged so far). "
+      f"{INFOBAR}", schema({
     **TAB_ID,
     "pattern": {"type": "string", "description": "Regex (case-insensitive) matched against message text and source URL; plain substring if not a valid regex"},
     "only_errors": {"type": "boolean", "default": False},
@@ -76,7 +82,11 @@ async def browser_read_console(args):
     return [text("\n".join(lines))]
 
 
-@tool("browser_read_network", f"Read a tab's network requests (method, status, type, size, duration, failure). Pass request_id to get that response body (text decoded, capped 20KB; with out_path the whole body is written to that file, binary bodies as bytes). Starts capture if it isn't on; requests made before that aren't recorded (use browser_debug start with reload=true). {INFOBAR}", schema({
+@tool("browser_read_network", "Read a tab's network requests (method, status, type, size, duration, failure). "
+      "Pass request_id to get that response body (text decoded, capped 20KB; "
+      "with out_path the whole body is written to that file, binary bodies as bytes). "
+      "Starts capture if it isn't on; requests made before that aren't recorded (use browser_debug start with "
+      f"reload=true). {INFOBAR}", schema({
     **TAB_ID,
     "url_pattern": {"type": "string", "description": "Substring the request URL must contain"},
     "only_failed": {"type": "boolean", "description": "Only network errors and HTTP status >= 400", "default": False},

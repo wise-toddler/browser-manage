@@ -13,7 +13,10 @@ from tools import tool, schema, text, ext_error, tab_id_error, TAB_ID, REF_PROP
 UPLOAD_FALLBACK_MAX = 700 * 1024
 
 
-@tool("browser_read_page", "Accessibility-style tree of a tab: one line per element, `role \"name\" [ref=N]` plus value/checked/href. Use refs with browser_action(ref=...), browser_upload and browser_wait_for. filter=interactive (default) lists only things you can act on; all adds headings, landmarks and text. Works on background tabs; no focus change.", schema({
+@tool("browser_read_page", "Accessibility-style tree of a tab: one line per element, "
+      "`role \"name\" [ref=N]` plus value/checked/href. Use refs with browser_action(ref=...), "
+      "browser_upload and browser_wait_for. filter=interactive (default) lists only things you can act on; "
+      "all adds headings, landmarks and text. Works on background tabs; no focus change.", schema({
     **TAB_ID,
     "filter": {"type": "string", "enum": ["interactive", "all"], "default": "interactive"},
     "max_chars": {"type": "integer", "default": 30000, "description": "Truncate the tree at a line boundary past this size"},
@@ -34,7 +37,8 @@ async def browser_read_page(args):
     return [text(f"{head}\n{body}{tail}")]
 
 
-@tool("browser_find", "Find elements by words (\"login button\", \"search box\", \"email\"): matches role, name, value and placeholder, returns up to 20 lines with refs. No LLM involved; works on background tabs.", schema({
+@tool("browser_find", "Find elements by words (\"login button\", \"search box\", \"email\"): matches role, name, "
+      "value and placeholder, returns up to 20 lines with refs. No LLM involved; works on background tabs.", schema({
     **TAB_ID,
     "query": {"type": "string"},
 }, ["tab_id", "query"]))
@@ -67,7 +71,9 @@ async def browser_get_page_text(args):
     return [text(f"url: {r.get('url')}\ntitle: {r.get('title')}\nsource: <{r.get('source')}>\n\n{r.get('text')}{tail}")]
 
 
-@tool("browser_wait_for", "Wait until a tab satisfies a condition instead of sleeping: an element (selector or ref) or text appears — or disappears with gone=true — and/or the URL contains a string. All given conditions must hold. Polls every 200ms; works on background tabs.", schema({
+@tool("browser_wait_for", "Wait until a tab satisfies a condition instead of sleeping: an element (selector or ref) "
+      "or text appears — or disappears with gone=true — and/or the URL contains a string. "
+      "All given conditions must hold. Polls every 200ms; works on background tabs.", schema({
     **TAB_ID,
     "selector": {"type": "string"},
     **REF_PROP,
@@ -110,7 +116,9 @@ def _upload_files(paths: list):
     return resolved, files
 
 
-@tool("browser_upload", "Put local files into a page's <input type=file> (like the user picking them; fires input/change). Target it by ref from browser_read_page/browser_find, or a CSS selector. Don't click file inputs: that opens a native picker you can't see.", schema({
+@tool("browser_upload", "Put local files into a page's <input type=file> (like the user picking them; "
+      "fires input/change). Target it by ref from browser_read_page/browser_find, or a CSS selector. "
+      "Don't click file inputs: that opens a native picker you can't see.", schema({
     **TAB_ID,
     "paths": {"type": "array", "items": {"type": "string"}, "description": "Local file paths (~ allowed)"},
     **REF_PROP,

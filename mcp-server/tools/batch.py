@@ -44,7 +44,10 @@ async def run_step(name: str, args: dict) -> list:
         return [text(f"Error: {type(e).__name__}: {e}")]
 
 
-@tool("browser_batch", f"Run up to {MAX_STEPS} browser tools in one round trip, in order: each action is {{tool, args}} with the same args you'd pass that tool directly. Outputs (screenshots included) come back labelled by step. Stops at the first failing step unless stop_on_error=false. A top-level profile applies to every step that doesn't set its own.", schema({
+@tool("browser_batch", f"Run up to {MAX_STEPS} browser tools in one round trip, in order: "
+      f"each action is {{tool, args}} with the same args you'd pass that tool directly. "
+      "Outputs (screenshots included) come back labelled by step. Stops at the first failing step unless "
+      "stop_on_error=false. A top-level profile applies to every step that doesn't set its own.", schema({
     "actions": {"type": "array", "description": "Steps to run, e.g. [{\"tool\": \"browser_action\", \"args\": {\"tab_id\": 1, \"action\": \"click\", \"selector\": \"#go\"}}]",
                 "items": {"type": "object", "properties": {"tool": {"type": "string"}, "args": {"type": "object"}}, "required": ["tool"]}},
     "stop_on_error": {"type": "boolean", "default": True},

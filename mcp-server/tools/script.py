@@ -8,7 +8,15 @@ from ipc import send_extension_command
 from tools import tool, schema, text, as_json, ext_result, out_path_error, write_out, TAB_ID
 
 
-@tool("browser_run_script", "Run JavaScript in a tab's page context (like the DevTools console) and return the result. Plain code returns its last expression; top-level `await` works; code with a top-level `return` runs as an async function body and returns that value. A sleeping (frozen) background tab is woken first, or you get a clear 'tab is frozen' error. Results over 20,000 characters come back cut (`truncated`, with the full `length`); pass out_path to get the whole result written to a file instead (up to 64 MB; out_encoding=base64 decodes a base64 string result into bytes, e.g. a PDF fetched in the page). In a background tab that never painted, innerText can be empty: use textContent. Allowed on all sites by default; the allowlist can be narrowed from the extension popup. Every run is logged.", schema({
+@tool("browser_run_script", "Run JavaScript in a tab's page context (like the DevTools console) "
+      "and return the result. Plain code returns its last expression; top-level `await` works; "
+      "code with a top-level `return` runs as an async function body and returns that value. "
+      "A sleeping (frozen) background tab is woken first, or you get a clear 'tab is frozen' error. "
+      "Results over 20,000 characters come back cut (`truncated`, with the full `length`); "
+      "pass out_path to get the whole result written to a file instead (up to 64 MB; "
+      "out_encoding=base64 decodes a base64 string result into bytes, e.g. a PDF fetched in the page). "
+      "In a background tab that never painted, innerText can be empty: use textContent. "
+      "Allowed on all sites by default; the allowlist can be narrowed from the extension popup. Every run is logged.", schema({
     **TAB_ID,
     "code": {"type": "string", "description": "JS: last expression is the result; top-level await and return both work"},
     "timeout_ms": {"type": "integer", "description": "Max run time, 1000-60000", "default": 8000},

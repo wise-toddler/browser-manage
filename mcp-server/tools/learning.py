@@ -22,7 +22,8 @@ def predict_tabs(tabs, decision_log, domain_stats, tab_tracking):
         yield t, features, predict_dispose_probability(features, decision_log, domain_stats)
 
 
-@tool("browser_smart_cleanup", "Auto-categorize tabs: checks GitHub PR merge status, finds duplicates, sign-in pages, search results, one-time tabs. Returns categorized report with tab IDs ready for closing.", schema({
+@tool("browser_smart_cleanup", "Auto-categorize tabs: checks GitHub PR merge status, finds duplicates, "
+      "sign-in pages, search results, one-time tabs. Returns categorized report with tab IDs ready for closing.", schema({
     "check_prs": {"type": "boolean", "description": "Check GitHub PR statuses via gh CLI (slower but accurate)", "default": True},
 }))
 async def smart_cleanup(args):

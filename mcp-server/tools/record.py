@@ -95,7 +95,11 @@ def _discard(tab_id):
         shutil.rmtree(rec["dir"], ignore_errors=True)
 
 
-@tool("browser_record", "Record what happens in a tab as a GIF storyboard. start grabs a first frame; after that every screenshot of the tab (including the automatic one after each browser_action) becomes a labelled frame, with a red circle where clicks landed. stop pauses, export writes the GIF (≤960px wide, ~0.8s per frame), status reports frame count. No video: frames only appear when screenshots are taken.", schema({
+@tool("browser_record", "Record what happens in a tab as a GIF storyboard. start grabs a first frame; "
+      "after that every screenshot of the tab (including the automatic one after each browser_action) "
+      "becomes a labelled frame, with a red circle where clicks landed. stop pauses, "
+      "export writes the GIF (≤960px wide, ~0.8s per frame), status reports frame count. No video: "
+      "frames only appear when screenshots are taken.", schema({
     **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "export", "status"]},
     "path": {"type": "string", "description": "export: output .gif path; default /tmp/tab-manager-rec-<tab_id>-<ts>-<random>.gif"},
