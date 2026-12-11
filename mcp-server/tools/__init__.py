@@ -25,8 +25,12 @@ TAB_IDS = {"type": "array", "items": {"type": "integer"}}
 TAB_ID = {"tab_id": {"type": "integer", "description": "Chrome tab ID"}}
 REF_PROP = {"ref": {"type": ["string", "integer"], "description": "Element ref from browser_read_page / browser_find (e.g. 12 or 'ref_12')"}}
 
-# A tool handler: args -> content list
+# A tool handler: args -> content list (a Failed list when the call failed)
 Handler = Callable[[dict], Awaitable[list]]
+
+
+class Failed(list):
+    """Content of a failed tool call: server.py sends it with MCP isError set, browser_batch counts the step as failed."""
 
 
 @dataclass
@@ -59,7 +63,7 @@ async def dispatch(name: str, arguments: dict) -> list:
     """Run a registered tool (also used by tools that compose others)."""
     entry = REGISTRY.get(name)
     if not entry:
-        return [text(f"Error: unknown tool: {name}")]
+        return fail(f"Error: unknown tool: {name}")
     return await entry.handler(arguments or {})
 
 
@@ -71,6 +75,14 @@ def text(s: str) -> TextContent:
 def as_json(obj: Any, indent: int | None = 2) -> list:
     """Content list holding obj as JSON."""
     return [text(json.dumps(obj, indent=indent))]
+
+
+def fail(message: str, result: Any = None) -> Failed:
+    """A failed call's content: the 'Error: ...' text first, then the error's other fields (retryable, frozen...) as JSON."""
+    out = Failed([text(message)])
+    if isinstance(result, dict) and (extra := {k: v for k, v in result.items() if k != "error"}):
+        out.append(text(json.dumps(extra)))
+    return out
 
 
 def ext_error(result: Any, expect: type | tuple[type, ...] = object) -> str | None:
@@ -135,7 +147,7 @@ def new_tmp_file(prefix: str, suffix: str) -> str:
 def ext_result(result: Any) -> list:
     """Return extension result as JSON, or its error text."""
     err = ext_error(result)
-    return [text(err)] if err else as_json(result)
+    return fail(err, result) if err else as_json(result)
 
 
 def unwrap(value: Any, kind: type) -> Any:

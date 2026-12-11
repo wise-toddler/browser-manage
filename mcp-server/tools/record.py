@@ -16,7 +16,7 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 from ipc import BASE_DIR, profile_key, resolve_profile
-from tools import tool, schema, text, tab_id_error, write_out, new_tmp_file, TAB_ID
+from tools import tool, schema, text, fail, tab_id_error, write_out, new_tmp_file, TAB_ID
 from tools import capture
 
 MAX_FRAMES = 300
@@ -126,7 +126,7 @@ def _discard_all() -> None:
 }, ["tab_id", "action"]))
 async def browser_record(args: dict) -> list:
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     tab_id, profile, action = args["tab_id"], args.get("profile"), args.get("action")
     key = _key(profile, tab_id)
     if action == "start":
@@ -134,7 +134,7 @@ async def browser_record(args: dict) -> list:
         try:
             frames_dir = tempfile.mkdtemp(prefix=f"tab-manager-rec-{tab_id}-", dir=BASE_DIR)
         except OSError as e:
-            return [text(f"Error: couldn't create a folder for the frames in {BASE_DIR}: {e.strerror or e}")]
+            return fail(f"Error: couldn't create a folder for the frames in {BASE_DIR}: {e.strerror or e}")
         with _LOCK:
             RECORDINGS[key] = {"active": True, "started": time.time(), "frames": [], "capped": False, "dir": frames_dir}
         shot = capture.screenshot(tab_id, profile, label="start")
@@ -144,7 +144,7 @@ async def browser_record(args: dict) -> list:
     with _LOCK:
         same_tab = [k for k in RECORDINGS if k[1] == tab_id]
         if not profile and len(same_tab) > 1:
-            return [text(f"Error: tab {tab_id} is recorded in several profiles {[k[0] for k in same_tab]}; pass profile")]
+            return fail(f"Error: tab {tab_id} is recorded in several profiles {[k[0] for k in same_tab]}; pass profile")
         # No profile: the one recording of this tab (start needs one; stop, status and export can do without)
         rec = RECORDINGS.get(same_tab[0] if not profile and same_tab else key)
         if rec and action == "stop":
@@ -152,7 +152,7 @@ async def browser_record(args: dict) -> list:
         # A snapshot: frames may keep arriving on other threads while this call reports or exports
         state = rec and {**rec, "frames": list(rec["frames"])}
     if not state:
-        return [text(f"Error: tab {tab_id} isn't being recorded; use action=start")]
+        return fail(f"Error: tab {tab_id} isn't being recorded; use action=start")
     if action == "stop":
         return [text(f"Stopped recording tab {tab_id}: {len(state['frames'])} frame(s) kept; export to write the GIF")]
     if action == "status":
@@ -160,13 +160,13 @@ async def browser_record(args: dict) -> list:
                      f"{f', capped at {MAX_FRAMES}' if state['capped'] else ''}, started {time.strftime('%H:%M:%S', time.localtime(state['started']))}")]
     if action == "export":
         if not state["frames"]:
-            return [text("Error: no frames recorded yet")]
+            return fail("Error: no frames recorded yet")
         try:
             path = args.get("path") or new_tmp_file(f"tab-manager-rec-{tab_id}-{int(time.time())}-", ".gif")
         except OSError as e:
-            return [text(f"Error: couldn't create a file for the GIF in {BASE_DIR}: {e.strerror or e}")]
+            return fail(f"Error: couldn't create a file for the GIF in {BASE_DIR}: {e.strerror or e}")
         r = export_gif(state["frames"], path, args.get("fps"))
         if "error" in r:
-            return [text(r["error"])]
+            return fail(r["error"])
         return [text(f"Saved {r['path']}: {r['frames']} frames, {r['kb']} KB, {r['seconds']:.1f}s")]
-    return [text(f"Error: unknown action {action!r}")]
+    return fail(f"Error: unknown action {action!r}")

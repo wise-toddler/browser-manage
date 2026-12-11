@@ -6,7 +6,7 @@ import mimetypes
 import os
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, as_list, TAB_ID, REF_PROP
+from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, TAB_ID, REF_PROP
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
 # in-page upload fallback (debugger blocked) only gets file bytes up to this much in total (~930KB once encoded;
@@ -25,11 +25,11 @@ UPLOAD_FALLBACK_MAX = 700 * 1024
 }, ["tab_id"]))
 async def browser_read_page(args: dict) -> list:
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     r = send_extension_command("readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
                                             "maxChars": args.get("max_chars", 30000), "ref": args.get("ref")}, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
-        return [text(err)]
+        return fail(err, r)
     s = r.get("scroll") if isinstance(r.get("scroll"), dict) else {}
     head = (f"url: {r.get('url')}\ntitle: {r.get('title')}\n"
             f"scroll: y={s.get('y')} of {s.get('height')} (viewport {s.get('viewport')}) · {r.get('nodes')} nodes")
@@ -45,12 +45,12 @@ async def browser_read_page(args: dict) -> list:
 }, ["tab_id", "query"]))
 async def browser_find(args: dict) -> list:
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     if not args.get("query"):
-        return [text("Error: query is required")]
+        return fail("Error: query is required")
     r = send_extension_command("findInPage", {"tabId": args["tab_id"], "query": args["query"]}, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
-        return [text(err)]
+        return fail(err, r)
     lines = [str(line) for line in as_list(r.get("lines"))]
     if not lines:
         return [text(f"No elements match {args['query']!r} on {r.get('url')}")]
@@ -65,10 +65,10 @@ async def browser_find(args: dict) -> list:
 }, ["tab_id"]))
 async def browser_get_page_text(args: dict) -> list:
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     r = send_extension_command("getPageText", {"tabId": args["tab_id"], "maxChars": args.get("max_chars", 50000)}, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
-        return [text(err)]
+        return fail(err, r)
     tail = f"\n[truncated at {args.get('max_chars', 50000)} of {r.get('chars')} chars]" if r.get("truncated") else ""
     return [text(f"url: {r.get('url')}\ntitle: {r.get('title')}\nsource: <{r.get('source')}>\n\n{r.get('text')}{tail}")]
 
@@ -86,15 +86,15 @@ async def browser_get_page_text(args: dict) -> list:
 }, ["tab_id"]))
 async def browser_wait_for(args: dict) -> list:
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     if not any(args.get(k) is not None for k in ("selector", "ref", "text", "url_contains")):
-        return [text("Error: give at least one of selector, ref, text, url_contains")]
+        return fail("Error: give at least one of selector, ref, text, url_contains")
     timeout_ms = min(int(args.get("timeout_ms", 10000)), 60000)
     payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "text": args.get("text"),
                "urlContains": args.get("url_contains"), "gone": bool(args.get("gone")), "timeoutMs": timeout_ms}
     r = send_extension_command("waitFor", payload, timeout=timeout_ms / 1000 + 5, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
-        return [text(err)]
+        return fail(err, r)
     return [text(json.dumps(r))]
 
 
@@ -128,20 +128,20 @@ def _upload_files(paths: list) -> tuple[list[str], list[dict] | None]:
 }, ["tab_id", "paths"]))
 async def browser_upload(args: dict) -> list:
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     paths = args.get("paths")
     if not isinstance(paths, list) or not paths:
-        return [text("Error: paths must be a non-empty list")]
+        return fail("Error: paths must be a non-empty list")
     if args.get("ref") is None and not args.get("selector"):
-        return [text("Error: give ref or selector of the file input")]
+        return fail("Error: give ref or selector of the file input")
     try:
         resolved, files = _upload_files(paths)
     except ValueError as e:
-        return [text(f"Error: {e}")]
+        return fail(f"Error: {e}")
     payload = {"tabId": args["tab_id"], "paths": resolved, "ref": args.get("ref"), "selector": args.get("selector")}
     if files:
         payload["files"] = files
     r = send_extension_command("uploadFiles", payload, timeout=30, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
-        return [text(err)]
+        return fail(err, r)
     return [text(json.dumps(r))]

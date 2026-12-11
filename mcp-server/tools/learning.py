@@ -5,7 +5,7 @@ from typing import Any
 
 from analysis import categorize_tabs, extract_features_server_side, predict_dispose_probability
 from ipc import send_extension_command
-from tools import tool, schema, text, as_json, ext_result, ext_error, tab_list, unwrap
+from tools import tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
 
 
 def learning_data(profile: str | None) -> tuple[list[dict], dict, dict]:
@@ -35,7 +35,7 @@ async def smart_cleanup(args: dict) -> list:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
-        return [text(err)]
+        return fail(err, tabs)
     tabs = tab_list(tabs)
     decision_log, domain_stats, tab_tracking = learning_data(profile)
     cats = categorize_tabs(tabs, check_prs=args.get("check_prs", True))
@@ -95,7 +95,7 @@ async def get_predictions(args: dict) -> list:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
-        return [text(err)]
+        return fail(err, tabs)
     tabs = tab_list(tabs)
     predictions = [
         {'id': t['id'], 'title': t.get('title', '')[:60], 'domain': f.get('domain', ''),

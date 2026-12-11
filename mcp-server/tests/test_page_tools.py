@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ipc  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.page as page  # noqa: E402
-from tools import REGISTRY, dispatch, ext_error, ext_result, tab_id_error, write_out  # noqa: E402
+from tools import REGISTRY, Failed, dispatch, ext_error, ext_result, fail, tab_id_error, write_out  # noqa: E402
 from tools.sheets import _landed, _first_cell  # noqa: E402
 
 sent = []
@@ -109,7 +109,11 @@ assert ext_error({"error": "boom"}) == "Error: boom" and ext_error([1]) is None 
 assert ext_error("oops", dict) == "Error: unexpected result: oops"
 assert ext_result({"error": "boom"})[0].text == "Error: boom" and ext_result([1])[0].text == "[\n  1\n]"
 assert tab_id_error({"tab_id": 5}) is None and tab_id_error({"tab_id": "5"}) == "Error: tab_id (integer) is required"
-print("PASS error helpers")
+# A failure is flagged (Failed: MCP isError) and keeps the error's other fields as a JSON line after the text
+out = ext_result({"error": "tab is frozen", "frozen": True, "retryable": True})
+assert isinstance(out, Failed) and [c.text for c in out] == ["Error: tab is frozen", '{"frozen": true, "retryable": true}'], out
+assert isinstance(fail("Error: x"), Failed) and len(fail("Error: x", {"error": "x"})) == 1 and not isinstance(ext_result([1]), Failed)
+print("PASS error helpers (Failed flag, extra error fields kept)")
 
 assert _first_cell('"can\'t stop"') == "can't stop" and _first_cell("") == "" and _first_cell('"a,b"') == "a,b"
 assert _first_cell('{"version":"0.6","status":"error"}') == "" and _first_cell("/*O_o*/ google.visualization.Query.setResponse({})") == ""

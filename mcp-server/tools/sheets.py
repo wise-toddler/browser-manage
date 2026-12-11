@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, tab_list, TAB_ID
+from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, tab_list, TAB_ID
 
 CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
@@ -154,20 +154,20 @@ def _landed(expected: str, got: str) -> bool:
 }, ["tab_id", "cells"]))
 async def browser_sheets_write(args: dict) -> list:
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     tab_id, profile, cells = args["tab_id"], args.get("profile"), args.get("cells") or {}
     if not isinstance(cells, dict) or not cells:
-        return [text("Error: cells must be a non-empty object of cell ref -> value")]
+        return fail("Error: cells must be a non-empty object of cell ref -> value")
     bad = [k for k, v in cells.items() if not CELL_RE.match(str(k)) or not isinstance(v, str)]
     if bad:
-        return [text(f"Error: bad cells {bad}: refs like F25, values strings")]
+        return fail(f"Error: bad cells {bad}: refs like F25, values strings")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
-        return [text(err)]
+        return fail(err, tabs)
     url = next((t["url"] for t in tab_list(tabs) if t["id"] == tab_id), "")
     m = SHEET_RE.search(url)
     if "docs.google.com" not in url or not m:
-        return [text(f"Error: tab {tab_id} isn't a Google Sheet ({url[:80]})")]
+        return fail(f"Error: tab {tab_id} isn't a Google Sheet ({url[:80]})")
     gid = (GID_RE.search(url) or [None, None])[1]
 
     # A basic filter hides rows; the name box can't select a hidden cell (it jumps to the next visible one)
@@ -183,7 +183,7 @@ async def browser_sheets_write(args: dict) -> list:
         await asyncio.sleep(SAVE_WAIT_S)
         read = _read(tab_id, profile, m[1], gid, pending)
         if isinstance(read, str):
-            return [text(read)]
+            return fail(read)
         got.update(read)
         pending = [ref for ref in pending if not _landed(cells[ref], got.get(ref, ""))]
         # Aborted cells and refusals would only repeat (and an abort must never turn into a guess): retry the rest
@@ -200,4 +200,6 @@ async def browser_sheets_write(args: dict) -> list:
         summary += f"; Sheets refused {blocked} with a dialog: {stops[blocked[0]]['dialog']['text'][:160]}"
     if filter_on:
         summary += "; a filter is on in this sheet tab: rows it hides can't be selected (filtered rows are also missing from the read-back)"
-    return [text(summary), text(json.dumps({"ok": not pending, "filter_on": filter_on, "cells": report}))]
+    content = [text(summary), text(json.dumps({"ok": not pending, "filter_on": filter_on, "cells": report}))]
+    # A cell that didn't land fails the call (batch stops on it, MCP isError); the report stays the same
+    return Failed([text(f"Error: {summary}"), content[1]]) if pending else content

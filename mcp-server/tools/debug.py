@@ -6,7 +6,7 @@ import json
 import time
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, out_path_error, write_out, as_list, TAB_ID
+from tools import tool, schema, text, fail, ext_error, tab_id_error, out_path_error, write_out, as_list, TAB_ID
 
 INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
 
@@ -48,11 +48,13 @@ def _header(r: dict, noun: str) -> str:
 async def browser_debug(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     duration_ms = min(int(args.get("duration_ms") or 0), 60000)
     result = send_extension_command("debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
                                                      "durationMs": duration_ms}, timeout=30 + duration_ms / 1000, profile=args.get("profile"))
-    return [text(ext_error(result, dict) or json.dumps(result))]
+    if (err := ext_error(result, dict)):
+        return fail(err, result)
+    return [text(json.dumps(result))]
 
 
 @tool("browser_read_console", "Read a tab's console: console.* calls, uncaught exceptions and browser log entries "
@@ -68,12 +70,12 @@ async def browser_debug(args: dict) -> list:
 async def browser_read_console(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     payload = {"tabId": tab_id, "pattern": args.get("pattern"), "onlyErrors": args.get("only_errors", False),
                "limit": args.get("limit", 100), "clear": args.get("clear", False), "pageOnly": args.get("page_only", True)}
     r = send_extension_command("readConsole", payload, timeout=30, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
-        return [text(err)]
+        return fail(err, r)
     lines = [_header(r, "console messages")]
     for m in (m for m in as_list(r.get("messages")) if isinstance(m, dict)):
         where = f"  ({m['url']}:{m['line']})" if m.get("url") and m.get("line") else f"  ({m['url']})" if m.get("url") else ""
@@ -98,25 +100,25 @@ async def browser_read_console(args: dict) -> list:
 async def browser_read_network(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
                "limit": args.get("limit", 100), "clear": args.get("clear", False), "requestId": args.get("request_id")}
     out_path = args.get("out_path") if args.get("request_id") else None
     if out_path and (err := out_path_error(out_path)):
-        return [text(err)]
+        return fail(err)
     r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=60 if out_path else 30, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
-        return [text(err)]
+        return fail(err, r)
     if out_path:
         body = r.get("body") or ""
         if not isinstance(body, str):
-            return [text(f"Error: unexpected response body: {body!r:.200}")]
+            return fail(f"Error: unexpected response body: {body!r:.200}")
         try:
             data = base64.b64decode(body, validate=True) if r.get("base64") else body.encode("utf-8")
         except (binascii.Error, ValueError) as e:
-            return [text(f"Error: response body is not valid base64: {e}")]
+            return fail(f"Error: response body is not valid base64: {e}")
         if (err := write_out(out_path, data)):
-            return [text(err)]
+            return fail(err)
         return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 64 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):
         head = f"{r.get('status')} {r.get('mime')} {r.get('url')} ({r.get('length')} chars{', truncated to 20000' if r.get('truncated') else ''}{', base64' if r.get('base64') else ''})"

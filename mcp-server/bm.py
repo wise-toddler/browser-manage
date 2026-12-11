@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import server
+from tools import Failed
 
 
 PROFILES = {
@@ -29,7 +30,7 @@ def resolve_profile(name: str | None = None) -> str:
 async def call(tool: str, args: dict | None = None) -> Any:
     """Call an MCP tool and return parsed JSON; exit with its message when the tool reports an error."""
     result = await server.call_tool(tool, args or {})
-    if result[0].text.startswith('Error'):
+    if isinstance(result, Failed):
         sys.exit(f'{tool}: {result[0].text}')
     data = json.loads(result[0].text)
     if isinstance(data, dict) and 'data' in data:

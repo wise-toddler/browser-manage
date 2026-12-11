@@ -99,7 +99,8 @@ def test_batch():
         {"tool": "browser_screenshot", "args": {"tab_id": 1}},
     ]})
     t = texts(out)
-    assert t[0] == "[0] browser_screenshot" and len(images(out)) == 2, t
+    assert isinstance(out, tools.Failed) and t[0] == "Error: 1 of 4 step(s) failed: [2] browser_screenshot", t
+    assert t[1] == "[0] browser_screenshot" and len(images(out)) == 2, t
     assert [c[2] for c in CALLS] == ["edge-aaa", "edge-other", "edge-other", "edge-aaa"], CALLS  # injected unless set
     assert "[2] browser_screenshot FAILED" in t and t[-1].startswith("Stopped at step 2; 1 step(s) not run"), t
     assert len(CALLS) == 4  # step 3 never ran
@@ -108,6 +109,7 @@ def test_batch():
         {"tool": "browser_screenshot", "args": {"tab_id": 404}}, {"tool": "browser_batch", "args": {}},
         {"tool": "nope"}, {"tool": "browser_screenshot", "args": {"tab_id": 1}}]})
     t = texts(out)
+    assert t[0] == "Error: 3 of 4 step(s) failed: [0] browser_screenshot, [1] browser_batch, [2] nope", t
     assert "[1] browser_batch FAILED" in t and "Error: browser_batch cannot be nested" in t
     assert "[2] nope FAILED" in t and "[3] browser_screenshot" in t and len(images(out)) == 1, t
 
@@ -122,6 +124,9 @@ def test_batch():
     assert "[1] browser_read_console FAILED" in t and "Error: RuntimeError: extension exploded" in t, t
     assert "[2] browser_screenshot" in t and len(images(out)) == 1, t
 
+    # Only the step's own failure counts: an action whose auto-screenshot failed is a passed step
+    out = run("browser_batch", {"actions": [{"tool": "browser_action", "args": {"tab_id": 404, "action": "scroll"}}]})
+    assert not isinstance(out, tools.Failed) and "[0] browser_action" in texts(out) and "Screenshot error: No tab with id: 404" in texts(out), texts(out)
     assert texts(run("browser_batch", {"actions": []}))[0].startswith("Error")
     assert texts(run("browser_batch", {"actions": [{"tool": "browser_screenshot", "args": {"tab_id": 1}}] * 51}))[0].startswith("Error: at most 50")
     print("PASS batch: order, profile injection, stop/continue on error, nesting + unknown refused, step schema check, step exceptions, limits")
@@ -252,10 +257,16 @@ def test_sheets_steps():
     assert summary == "1/1 cells landed" and json.loads(report)["ok"], (summary, report)
     assert sum(1 for a in state["sent"] if a[2] == "Enter") == 4, state["sent"]  # failed commit, then the retry pass
     state.update(box="", landed=False, always_fail=True)
-    summary, report = texts(run("browser_sheets_write", {"tab_id": 5, "cells": {"B2": "hi"}}))
+    out = run("browser_sheets_write", {"tab_id": 5, "cells": {"B2": "hi"}})
+    summary, report = texts(out)
     cell = json.loads(report)["cells"]["B2"]
+    assert isinstance(out, tools.Failed) and summary.startswith("Error: 0/1 cells landed"), summary
     assert not cell["landed"] and cell["failed"].startswith("Enter in the name box failed: Error: Debugger"), cell
     assert "a step failed for ['B2']: Enter in the name box failed" in summary, summary
+    # In a batch, a write where no cell landed is a failed step (the flag, not the text)
+    out = run("browser_batch", {"actions": [{"tool": "browser_sheets_write", "args": {"tab_id": 5, "cells": {"B2": "hi"}}},
+                                            {"tool": "browser_debug", "args": {"tab_id": 1}}]})
+    assert isinstance(out, tools.Failed) and "[0] browser_sheets_write FAILED" in texts(out) and "[1] browser_debug" not in texts(out), texts(out)
     print("PASS sheets: a failed step stops the cell with its error (reported as failed) and the cell is retried once")
 
 

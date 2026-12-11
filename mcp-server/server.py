@@ -23,7 +23,7 @@ import tools.debug  # noqa: F401
 import tools.batch  # noqa: F401
 import tools.record  # noqa: F401
 import tools.sheets  # noqa: F401
-from tools import REGISTRY, dispatch, text
+from tools import REGISTRY, Failed, dispatch, text
 # Re-exported for ad-hoc scripts that `import server` (bm.py and the tests only need call_tool / list_tools)
 from ipc import send_extension_command, get_active_profiles  # noqa: F401
 from analysis import categorize_tabs, check_pr_status, predict_dispose_probability, extract_features_server_side  # noqa: F401
@@ -47,14 +47,16 @@ async def _on_list_tools(ctx: Any, params: Any) -> ListToolsResult:
 
 
 async def _on_call_tool(ctx: Any, params: Any) -> CallToolResult:
-    """MCP tools/call handler: unknown tools, schema errors and exceptions become error results, as mcp 1.x did for us."""
+    """MCP tools/call handler: failed calls, unknown tools, schema errors and exceptions become error results."""
     arguments = params.arguments or {}
     entry = REGISTRY.get(params.name)
     if not entry:
         return CallToolResult(content=[text(f"Error: unknown tool: {params.name}")], is_error=True)
     try:
         jsonschema.validate(instance=arguments, schema=entry.tool.input_schema)
-        return CallToolResult(content=await call_tool(params.name, arguments))
+        content = await call_tool(params.name, arguments)
+        # A tool that failed (an extension error, a refused argument) is an error result, its flags in the content
+        return CallToolResult(content=list(content), is_error=isinstance(content, Failed))
     except jsonschema.ValidationError as e:
         return CallToolResult(content=[text(f"Input validation error: {e.message}")], is_error=True)
     except Exception as e:

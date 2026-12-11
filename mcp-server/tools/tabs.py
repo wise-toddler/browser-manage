@@ -4,7 +4,7 @@ import json
 
 from analysis import NEW_TAB_URLS
 from ipc import send_extension_command
-from tools import tool, schema, dispatch, text, as_json, ext_result, ext_error, as_list, tab_list, TAB_IDS
+from tools import tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, TAB_IDS
 
 
 def _close_timeout(n: int) -> float:
@@ -20,7 +20,7 @@ def _close_timeout(n: int) -> float:
 async def create_group(args: dict) -> list:
     profile, group_name, tab_ids = args.get("profile"), args.get("name"), args.get("tab_ids", [])
     if not group_name or not tab_ids:
-        return [text("Error: name and tab_ids are required")]
+        return fail("Error: name and tab_ids are required")
     # Check for existing group with same name first
     existing = send_extension_command("getTabs", {}, profile=profile)
     if isinstance(existing, list):
@@ -29,11 +29,11 @@ async def create_group(args: dict) -> list:
             if gi and gi.get('title') == group_name:
                 result = send_extension_command("addToGroup", {"groupId": t['groupId'], "tabIds": tab_ids}, profile=profile)
                 if (err := ext_error(result)):
-                    return [text(err)]
+                    return fail(err, result)
                 return [text(f"Added {len(tab_ids)} tabs to existing group '{group_name}'")]
     result = send_extension_command("createGroup", {"name": group_name, "color": args.get("color", "blue"), "tabIds": tab_ids}, profile=profile)
     if (err := ext_error(result)):
-        return [text(err)]
+        return fail(err, result)
     return [text(f"Created group '{group_name}' with {len(tab_ids)} tabs")]
 
 
@@ -43,8 +43,8 @@ async def create_group(args: dict) -> list:
 }))
 async def get_tabs_ext(args: dict) -> list:
     result = send_extension_command("getTabs", {}, profile=args.get("profile"))
-    if not isinstance(result, list):
-        return ext_result(result)
+    if (err := ext_error(result, list)):
+        return fail(err, result)
     group, needle = args.get("group"), args.get("url_contains")
     if group is not None:
         result = [t for t in tab_list(result) if (t["groupInfo"] or {}).get("title") == group]
@@ -60,18 +60,18 @@ async def get_tabs_ext(args: dict) -> list:
 async def close_group(args: dict) -> list:
     profile, name = args.get("profile"), args.get("name")
     if not isinstance(name, str) or not name:
-        return [text("Error: name (group title) is required")]
+        return fail("Error: name (group title) is required")
     tabs = send_extension_command("getTabs", {}, profile=profile)
-    if not isinstance(tabs, list):
-        return ext_result(tabs)
+    if (err := ext_error(tabs, list)):
+        return fail(err, tabs)
     tabs = tab_list(tabs)
     ids = [t["id"] for t in tabs if (t["groupInfo"] or {}).get("title") == name]
     if not ids:
         titles = sorted({t["groupInfo"].get("title") or "(untitled)" for t in tabs if t["groupInfo"]})
-        return [text(f"Error: no tab group titled {name!r}. Groups: {titles}")]
+        return fail(f"Error: no tab group titled {name!r}. Groups: {titles}")
     result = send_extension_command("closeTabs", {"tabIds": ids}, timeout=_close_timeout(len(ids)), profile=profile)
     if (err := ext_error(result)):
-        return [text(err)]
+        return fail(err, result)
     return [text(f"Closed {len(ids)} tabs in group {name!r}")]
 
 
@@ -80,7 +80,7 @@ async def close_duplicates(args: dict) -> list:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
-        return [text(err)]
+        return fail(err, tabs)
     url_to_tabs: dict[str, list[dict]] = {}
     for tab in tab_list(tabs):
         url_to_tabs.setdefault(tab['url'], []).append(tab)
@@ -94,7 +94,7 @@ async def close_duplicates(args: dict) -> list:
         return [text("No duplicate tabs found")]
     result = send_extension_command("closeTabs", {"tabIds": to_close}, timeout=_close_timeout(len(to_close)), profile=profile)
     if (err := ext_error(result)):
-        return [text(err)]
+        return fail(err, result)
     return [text(f"Closed {len(to_close)} duplicate tabs")]
 
 
@@ -103,7 +103,7 @@ async def get_memory(args: dict) -> list:
     result = send_extension_command("getTabsWithMemory", {}, profile=args.get("profile"))
     # A partial answer (some tabs measured, then an error) is still worth returning
     if (err := ext_error(result)) and not (isinstance(result, dict) and result.get("tabs")):
-        return [text(err)]
+        return fail(err, result)
     return as_json(result)
 
 
@@ -125,10 +125,10 @@ async def get_stale_tabs(args: dict) -> list:
 async def close_by_ids(args: dict) -> list:
     tab_ids = args.get("tab_ids", [])
     if not tab_ids:
-        return [text("Error: tab_ids is required (a non-empty list)")]
+        return fail("Error: tab_ids is required (a non-empty list)")
     result = send_extension_command("closeTabs", {"tabIds": tab_ids}, timeout=_close_timeout(len(tab_ids)), profile=args.get("profile"))
     if (err := ext_error(result)):
-        return [text(err)]
+        return fail(err, result)
     return [text(f"Closed {len(tab_ids)} tabs")]
 
 
@@ -146,11 +146,11 @@ async def open_tabs(args: dict) -> list:
     profile, urls = args.get("profile"), args.get("urls", [])
     # Any scheme: an agent with a shell can open edge:// anyway (stealing focus, wrong profile); the browser rejects what it can't open
     if not urls or not all(isinstance(u, str) and u for u in urls):
-        return [text("Error: urls must be a non-empty list of URL strings")]
+        return fail("Error: urls must be a non-empty list of URL strings")
     payload = {"urls": urls, "active": args.get("active", False), "allowFocus": args.get("allow_focus", False)}
     result = send_extension_command("openTabs", payload, profile=profile)
     if (err := ext_error(result, dict)):
-        return [text(err)]
+        return fail(err, result)
     msg = f"Opened {result.get('opened', 0)} tabs"
     tab_ids = [i for i in as_list(result.get("tabIds")) if isinstance(i, int)]
     # Older extensions return only tabIds; strict=False because a URL the browser refused has no id
