@@ -23,7 +23,8 @@ from typing import cast
 BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
 LOG_FILE = os.path.join(BASE_DIR, "tab-manager-host.log")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
-PENDING_TTL_S = 120
+# Longer than any client waits for an answer (mcp-server ipc.MAX_TIMEOUT_S), so a slow answer still finds its client
+PENDING_TTL_S = 180
 # Ping the extension this often; registry last_seen moves only on its pong
 HEARTBEAT_S = 30
 # A log past this size is moved to <log>.1 when a host starts (it gets a line per extension message)

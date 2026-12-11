@@ -1,0 +1,60 @@
+"""Numbers and names the server mirrors from the extension still match it (its JS read as text, never run). Run: cd mcp-server && uv run python3 tests/test_extension_drift.py"""
+
+import os
+import re
+import sys
+import tempfile
+
+# Must be set before ipc/host import: they read it once
+os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-drift-")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "native-host"))
+
+import host  # noqa: E402
+import ipc  # noqa: E402
+
+
+def js(name: str) -> str:
+    """Source of extension/src/<name>."""
+    with open(os.path.join(ROOT, "extension", "src", name)) as f:
+        return f.read()
+
+
+def js_const(name: str, const: str) -> int:
+    """The number a `const NAME = 1234;` line in extension/src/<name> sets."""
+    m = re.search(rf"^(?:export )?const {const} = (\d+);", js(name), re.M)
+    assert m, f"{const} not found in {name}"
+    return int(m.group(1))
+
+
+def js_set(name: str, const: str) -> set[str]:
+    """The strings in a `const NAME = new Set([...]);` in extension/src/<name>."""
+    m = re.search(rf"const {const} = new Set\(\[(.*?)\]\);", js(name), re.S)
+    assert m, f"{const} not found in {name}"
+    return set(re.findall(r"'([^']+)'", m.group(1)))
+
+
+def check_timeouts() -> None:
+    assert js_const("tabs.js", "LOAD_WAIT_MS") == ipc.LOAD_WAIT_S * 1000
+    assert js_const("util.js", "CDP_TIMEOUT_MS") == ipc.CDP_S * 1000
+    assert js_const("capture.js", "OFFSCREEN_SHOT_TIMEOUT_MS") == ipc.OFFSCREEN_SHOT_S * 1000
+    assert js_set("main.js", "IN_PAGE") == ipc.IN_PAGE_ACTIONS, js_set("main.js", "IN_PAGE") ^ ipc.IN_PAGE_ACTIONS
+    assert host.PENDING_TTL_S > ipc.MAX_TIMEOUT_S, (host.PENDING_TTL_S, ipc.MAX_TIMEOUT_S)
+    # send_extension_command adds the load wait to in-page actions, and no call waits past MAX_TIMEOUT_S
+    waits = []
+    entry = {"browser": "edge", "profile": "p"}
+    saved = ipc.match_profiles, ipc.send_to_entry
+    ipc.match_profiles, ipc.send_to_entry = lambda p: [entry], lambda e, a, p, timeout=10: waits.append(timeout) or {"ok": True}
+    for action, timeout in (("readPage", ipc.DEFAULT_TIMEOUT_S), ("getTabs", ipc.DEFAULT_TIMEOUT_S), ("runScript", 140)):
+        ipc.send_extension_command(action, {}, timeout, profile="p")
+    ipc.match_profiles, ipc.send_to_entry = saved
+    assert waits == [ipc.DEFAULT_TIMEOUT_S + ipc.LOAD_WAIT_S, ipc.DEFAULT_TIMEOUT_S, ipc.MAX_TIMEOUT_S], waits
+    # readPage's worst case in the extension: the load wait, then one in-page script
+    assert waits[0] > ipc.LOAD_WAIT_S + ipc.CDP_S
+    print("PASS timeout budget: load/CDP/offscreen waits and IN_PAGE match the extension; in-page calls get the load wait; host TTL > max wait")
+
+
+if __name__ == "__main__":
+    check_timeouts()

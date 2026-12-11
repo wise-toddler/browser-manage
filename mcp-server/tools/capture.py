@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from mcp.types import ImageContent
 
-from ipc import BASE_DIR, send_extension_command
+from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
 from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, write_out, new_tmp_file, TAB_ID, REF_PROP
 
 
@@ -29,7 +29,7 @@ SHOT_TTL_S = 24 * 3600
 
 def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
     """One screenshot call to the extension; returns its result dict (error included)."""
-    result = send_extension_command("screenshot", {"tabId": tab_id, **payload}, timeout=30, profile=profile)
+    result = send_extension_command("screenshot", {"tabId": tab_id, **payload}, timeout=SHOT_TIMEOUT_S, profile=profile)
     if not isinstance(result, dict):
         return {"error": str(result)}
     if "error" not in result and not result.get("data"):
@@ -200,7 +200,7 @@ async def browser_set_viewport(args: dict) -> list:
     if not args.get("reset") and (args.get("width") is None) != (args.get("height") is None):
         return fail("Error: give both width and height")
     payload = {"tabId": tab_id, **{k: args[k] for k in ("width", "height", "dpr", "mobile", "reset") if k in args}}
-    r = send_extension_command("setViewport", payload, profile=args.get("profile"))
+    r = send_extension_command("setViewport", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
     if (err := ext_error(r)):
         return fail(err, r)
     return [text(json.dumps(r))]

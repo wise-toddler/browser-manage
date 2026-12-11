@@ -17,6 +17,26 @@ READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStale
                      "screenshot", "readConsole", "getScriptInfo"}
 PING_TIMEOUT_S = 3
 RECOVER_WAIT_S = 30
+# Timeout budget, in seconds. An IPC wait must outlast the extension's own waits for the same action, or the agent hears
+# "no answer" while the action is still running fine. The extension's waits (extension/src; test_extension_drift checks them):
+# every in-page action on a never-loaded tab first waits up to LOAD_WAIT_S for it to load (tabs.js ensureLoaded), one CDP
+# command, debugger attach or page script gets CDP_S (util.js CDP_TIMEOUT_MS), an offscreen capture OFFSCREEN_SHOT_S (capture.js)
+LOAD_WAIT_S = 20
+CDP_S = 8
+OFFSCREEN_SHOT_S = 20
+# An action with no wait of its own: a few CDP commands. send_extension_command adds LOAD_WAIT_S for IN_PAGE_ACTIONS
+DEFAULT_TIMEOUT_S = 10
+# Multi-step actions (click/type with their waits, upload, capture start, console/network reads, viewport emulation)
+ACTION_TIMEOUT_S = 30
+# A screenshot: attach and emulation commands, then an offscreen capture
+SHOT_TIMEOUT_S = 2 * CDP_S + OFFSCREEN_SHOT_S + 4
+# Moving a whole run_script result or response body (up to 64MB) for out_path
+TRANSFER_S = 30
+# The longest IPC wait any call gets; host.py keeps a request's bookkeeping longer than this (PENDING_TTL_S)
+MAX_TIMEOUT_S = 150
+# Extension actions that run inside the tab's page (main.js IN_PAGE): each first waits for a never-loaded tab to load
+IN_PAGE_ACTIONS = {"screenshot", "action", "runScript", "readPage", "findInPage", "getPageText", "waitFor", "uploadFiles",
+                   "debugCapture", "readConsole", "readNetwork", "setViewport"}
 # A registry entry whose host saw no pong for this long is gone (hosts ping every 30s)
 STALE_ENTRY_S = 300
 # The browser closes the native port on a host-to-extension message over 1MB (host.py refuses those too)
@@ -77,7 +97,7 @@ def host_down_error(entry: dict) -> dict:
                      "retry in a few seconds", "retryable": True}
 
 
-def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = 10) -> Any:
+def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S) -> Any:
     """Send to one registry entry over its native host's Unix socket; transport failures come back as {error}."""
     sock = entry.get('sock')
     # No sock: an entry left by a host from before sockets (it still has the old cmd_file/result_file fields)
@@ -95,8 +115,8 @@ def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = 10) 
         return {"error": f"native host socket error: {e}"}
 
 
-def send_extension_command(action: str, payload: dict, timeout: float = 10, profile: str | None = None) -> Any:
-    """Send a command to the extension of `profile` and return its result."""
+def send_extension_command(action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S, profile: str | None = None) -> Any:
+    """Send a command to the extension of `profile` and return its result (timeout: the action's own budget)."""
     active = [profile_label(p) for p in get_active_profiles()]
     # No default: with several profiles a guess acts on the wrong browser
     if not profile:
@@ -107,6 +127,8 @@ def send_extension_command(action: str, payload: dict, timeout: float = 10, prof
         return {"error": f"Profile '{profile}' matches several: {[profile_label(p) for p in matches]}; pass a full key or popup name"}
     if not matches:
         return {"error": f"Profile '{profile}' not found. Active: {active}"}
+    # An in-page action may first wait for a never-loaded tab to load
+    timeout = min(timeout + (LOAD_WAIT_S if action in IN_PAGE_ACTIONS else 0), MAX_TIMEOUT_S)
     result = send_to_entry(matches[0], action, payload, timeout)
     if isinstance(result, dict) and result.get('error') == TIMEOUT_ERROR:
         return _after_timeout(matches[0], action, payload, timeout)

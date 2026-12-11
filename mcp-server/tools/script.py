@@ -4,7 +4,7 @@ import base64
 import binascii
 import json
 
-from ipc import send_extension_command
+from ipc import CDP_S, TRANSFER_S, send_extension_command
 from tools import tool, schema, text, fail, as_json, ext_result, out_path_error, write_out, TAB_ID
 
 
@@ -32,10 +32,10 @@ async def run_script(args: dict) -> list:
     out_path = args.get("out_path")
     if out_path and (err := out_path_error(out_path)):
         return fail(err)
-    # IPC wait outlives the script timeout so the extension's own timeout/frozen error comes back, not ours
-    # (plus time to move a big result when it goes to a file)
+    # IPC wait outlives the script timeout (plus a debugger attach and the frozen-tab probe) so the extension's own
+    # timeout/frozen error comes back, not ours; plus time to move a big result when it goes to a file
     result = send_extension_command("runScript", {"tabId": tab_id, "code": code, "timeoutMs": timeout_ms, "full": bool(out_path)},
-                                    timeout=timeout_ms / 1000 + (40 if out_path else 10), profile=args.get("profile"))
+                                    timeout=timeout_ms / 1000 + CDP_S + 2 + (TRANSFER_S if out_path else 0), profile=args.get("profile"))
     if isinstance(result, dict) and "error" in result:
         return fail(f"Error: {result['error']}", result)
     if not out_path or not isinstance(result, dict):

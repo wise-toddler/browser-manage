@@ -3,13 +3,13 @@
 import json
 
 from analysis import NEW_TAB_URLS
-from ipc import send_extension_command
+from ipc import DEFAULT_TIMEOUT_S, send_extension_command
 from tools import tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, TAB_IDS
 
 
 def _close_timeout(n: int) -> float:
     """IPC wait for closing n tabs: Edge resolves one tabs.remove only after every tab is gone (50 took >10s)."""
-    return min(10 + 0.5 * n, 120)
+    return min(DEFAULT_TIMEOUT_S + 0.5 * n, 120)
 
 
 @tool("browser_create_group", "Create a tab group with specified tabs via extension.", schema({

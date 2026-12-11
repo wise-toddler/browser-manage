@@ -7,13 +7,16 @@ import json
 import re
 from typing import Any
 
-from ipc import send_extension_command
+from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
 from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, tab_list, TAB_ID
 
 CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
 GID_RE = re.compile(r"[#&?]gid=([0-9]+)")
 SAVE_WAIT_S = 1.5
+# The gviz read-back script's own limit (ms), and its IPC wait (that plus an attach and slack)
+READ_SCRIPT_MS = 30000
+READ_TIMEOUT_S = READ_SCRIPT_MS / 1000 + CDP_S + 2
 # After a cell write: is a Sheets dialog up (protected range, invalid input)? Report it and close it so the next
 # cells aren't blocked; a warning-only protection ("edit anyway?") is accepted only when the caller allows it
 DIALOG_JS = """const d = [...document.querySelectorAll('.modal-dialog')].find(x => x.offsetParent);
@@ -39,7 +42,7 @@ return ed.innerText;"""
 
 def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | None]:
     """One type/key step in the tab: (its 'Error: ...' text or None, its warning or None)."""
-    r = send_extension_command("action", {"tabId": tab_id, "wait": 200, **p}, timeout=60, profile=profile)
+    r = send_extension_command("action", {"tabId": tab_id, "wait": 200, **p}, timeout=2 * ACTION_TIMEOUT_S, profile=profile)
     if (err := ext_error(r, dict)):
         return err, None
     return None, r.get("warning")
@@ -47,13 +50,13 @@ def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | 
 
 def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> dict | None:
     """A Sheets dialog that came up (closed or accepted here), as {text, warning, accepted}, else None."""
-    r = send_extension_command("runScript", {"tabId": tab_id, "code": DIALOG_JS % ("true" if accept_warning else "false")}, timeout=30, profile=profile)
+    r = send_extension_command("runScript", {"tabId": tab_id, "code": DIALOG_JS % ("true" if accept_warning else "false")}, timeout=ACTION_TIMEOUT_S, profile=profile)
     return r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else None
 
 
 def _js(tab_id: int, profile: str | None, code: str) -> Any:
     """Run a small read-only snippet in the tab; its result, else None."""
-    r = send_extension_command("runScript", {"tabId": tab_id, "code": code}, timeout=30, profile=profile)
+    r = send_extension_command("runScript", {"tabId": tab_id, "code": code}, timeout=ACTION_TIMEOUT_S, profile=profile)
     return r.get("result") if isinstance(r, dict) else None
 
 
@@ -116,7 +119,7 @@ def _read(tab_id: int, profile: str | None, sheet_id: str, gid: str | None, refs
     gid_q = f"&gid={gid}" if gid else ""
     code = (f"const out = {{}}; for (const ref of {json.dumps(refs)}) {{ const r = await fetch('/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&headers=0{gid_q}"
             f"&range=' + encodeURIComponent(ref) + '&t=' + Date.now(), {{cache: 'no-store'}}); out[ref] = await r.text(); }} return out;")
-    r = send_extension_command("runScript", {"tabId": tab_id, "code": code, "timeoutMs": 30000}, timeout=45, profile=profile)
+    r = send_extension_command("runScript", {"tabId": tab_id, "code": code, "timeoutMs": READ_SCRIPT_MS}, timeout=READ_TIMEOUT_S, profile=profile)
     if (err := ext_error(r, dict)) or not isinstance(r.get("result"), dict):
         return err or f"Error: read-back failed: {r}"
     return {ref: _first_cell(v if isinstance(v, str) else "") for ref, v in r["result"].items()}

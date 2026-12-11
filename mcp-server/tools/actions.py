@@ -2,7 +2,7 @@
 
 import json
 
-from ipc import send_extension_command
+from ipc import ACTION_TIMEOUT_S, send_extension_command
 from tools import tool, schema, text, fail, ext_error, tab_id_error, TAB_ID, REF_PROP
 from tools.capture import screenshot
 
@@ -60,7 +60,7 @@ async def browser_action(args: dict) -> list:
         return fail(err)
     payload = {k: v for k, v in args.items() if k not in ("tab_id", "profile", "screenshot", "allow_focus")}
     payload["allowFocus"] = args.get("allow_focus", False)
-    result = send_extension_command("action", {"tabId": tab_id, **payload}, timeout=30, profile=profile)
+    result = send_extension_command("action", {"tabId": tab_id, **payload}, timeout=ACTION_TIMEOUT_S, profile=profile)
     if (err := ext_error(result, dict)):
         return fail(err, result)
     out = [text(json.dumps(result))]

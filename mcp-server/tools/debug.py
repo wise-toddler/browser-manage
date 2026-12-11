@@ -5,7 +5,7 @@ import binascii
 import json
 import time
 
-from ipc import send_extension_command
+from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
 from tools import tool, schema, text, fail, ext_error, tab_id_error, out_path_error, write_out, as_list, TAB_ID
 
 INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
@@ -51,7 +51,7 @@ async def browser_debug(args: dict) -> list:
         return fail(err)
     duration_ms = min(int(args.get("duration_ms") or 0), 60000)
     result = send_extension_command("debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
-                                                     "durationMs": duration_ms}, timeout=30 + duration_ms / 1000, profile=args.get("profile"))
+                                                     "durationMs": duration_ms}, timeout=ACTION_TIMEOUT_S + duration_ms / 1000, profile=args.get("profile"))
     if (err := ext_error(result, dict)):
         return fail(err, result)
     return [text(json.dumps(result))]
@@ -73,7 +73,7 @@ async def browser_read_console(args: dict) -> list:
         return fail(err)
     payload = {"tabId": tab_id, "pattern": args.get("pattern"), "onlyErrors": args.get("only_errors", False),
                "limit": args.get("limit", 100), "clear": args.get("clear", False), "pageOnly": args.get("page_only", True)}
-    r = send_extension_command("readConsole", payload, timeout=30, profile=args.get("profile"))
+    r = send_extension_command("readConsole", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
     lines = [_header(r, "console messages")]
@@ -106,7 +106,7 @@ async def browser_read_network(args: dict) -> list:
     out_path = args.get("out_path") if args.get("request_id") else None
     if out_path and (err := out_path_error(out_path)):
         return fail(err)
-    r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=60 if out_path else 30, profile=args.get("profile"))
+    r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=ACTION_TIMEOUT_S + (TRANSFER_S if out_path else 0), profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
     if out_path:

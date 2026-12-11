@@ -5,7 +5,7 @@ import json
 import mimetypes
 import os
 
-from ipc import send_extension_command
+from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
 from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, TAB_ID, REF_PROP
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
@@ -92,7 +92,8 @@ async def browser_wait_for(args: dict) -> list:
     timeout_ms = min(int(args.get("timeout_ms", 10000)), 60000)
     payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "text": args.get("text"),
                "urlContains": args.get("url_contains"), "gone": bool(args.get("gone")), "timeoutMs": timeout_ms}
-    r = send_extension_command("waitFor", payload, timeout=timeout_ms / 1000 + 5, profile=args.get("profile"))
+    # The extension's last probe can start just before its deadline and take CDP_S
+    r = send_extension_command("waitFor", payload, timeout=timeout_ms / 1000 + CDP_S + 2, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
     return [text(json.dumps(r))]
@@ -141,7 +142,7 @@ async def browser_upload(args: dict) -> list:
     payload = {"tabId": args["tab_id"], "paths": resolved, "ref": args.get("ref"), "selector": args.get("selector")}
     if files:
         payload["files"] = files
-    r = send_extension_command("uploadFiles", payload, timeout=30, profile=args.get("profile"))
+    r = send_extension_command("uploadFiles", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return fail(err, r)
     return [text(json.dumps(r))]

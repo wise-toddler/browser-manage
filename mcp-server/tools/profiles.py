@@ -18,7 +18,7 @@ async def search_all_tabs(args: dict) -> list:
     query = args.get("query", "").lower()
     all_results = []
     for p in get_active_profiles():
-        tabs = send_to_entry(p, "getTabs", {}, 10)
+        tabs = send_to_entry(p, "getTabs", {})
         if isinstance(tabs, list):
             for t in tab_list(tabs):
                 if query in t['title'].lower() or query in t['url'].lower():
