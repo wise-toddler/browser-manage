@@ -9,24 +9,10 @@ from urllib.parse import urlparse
 
 
 # --- Personalized cleanup patterns ---
-# Tabs matching these are always safe to suggest closing
-STALE_PATTERNS = [
-    'accounts.google.com',     # sign-in redirects
-    'edge://newtab', 'chrome://newtab', 'about:blank',  # new tabs
-    '/oauth/', '/signin/', '/callback',  # auth flows
-    'google.com/search', 'bing.com/search',  # search results
-]
-
 # One-time tabs: usually opened, used once, forgotten
 ONE_TIME_PATTERNS = [
     'slack.com/files',         # slack file downloads
     'mail.google.com',         # email opened in browser
-]
-
-# Domains to never suggest closing
-KEEP_DOMAINS = [
-    'notion.so',               # docs/TRDs — ask first
-    'console.cloud.google.com',  # GCP — ask first
 ]
 
 
@@ -55,8 +41,8 @@ def check_pr_status(url: str) -> str:
             capture_output=True, text=True, timeout=10
         )
         state = result.stdout.strip().lower() or 'unknown'
-    except Exception:
-        return 'unknown'
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'  # gh missing, or it timed out
     if state != 'unknown':
         _pr_state_cache[slug] = (state, time.time())
     return state
