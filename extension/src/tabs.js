@@ -1,6 +1,6 @@
 // --- Tab listing, open/close/group, memory, and the popup's pending-changes preview ---
 import { withDebugger } from './cdp.js';
-import { editTabs } from './util.js';
+import { editTabs, sleep } from './util.js';
 import { markExtensionClosing } from './tracking.js';
 
 // Known memory-heavy URL patterns
@@ -53,7 +53,27 @@ export async function getTabs() {
     active: t.active,
     pinned: t.pinned,
     discarded: t.discarded,
+    // unloaded: restored at browser start but never loaded (or discarded); loading; complete
+    status: t.status,
   }));
+}
+
+// A tab the browser restored at startup but never loaded (status 'unloaded', not discarded) has no page yet.
+// Attaching the debugger to several of those at once stalled the whole browser for minutes (every profile's
+// extension went silent). Load it the way a click on the tab would, one tab at a time, and wait for the page
+let loadQueue = Promise.resolve();
+export async function ensureLoaded(tabId) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.discarded || tab.status !== 'unloaded') return null;
+  const run = loadQueue.then(async () => {
+    const t = await chrome.tabs.get(tabId);
+    if (t.status === 'unloaded' && !t.discarded) await chrome.tabs.reload(tabId);
+    const end = Date.now() + 20000;
+    while (Date.now() < end && (await chrome.tabs.get(tabId)).status !== 'complete') await sleep(250);
+  });
+  loadQueue = run.catch(() => {});
+  await run;
+  return 'the tab had not loaded since the browser restarted, so it was loaded first';
 }
 
 // keep=false: a whole-browser memory scan shouldn't leave every tab attached for the idle window

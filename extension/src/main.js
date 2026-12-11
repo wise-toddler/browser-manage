@@ -5,7 +5,7 @@ import { screenshotTab } from './capture.js';
 import { runScript, getScriptInfo } from './script.js';
 import {
   getTabs, getTabsWithMemory, getTabMemoryViaDebugger, closeTabs, openTabs, createGroup, addToGroup,
-  previewChanges, applyChanges, getPendingChanges, setPendingChanges,
+  previewChanges, applyChanges, getPendingChanges, setPendingChanges, ensureLoaded,
 } from './tabs.js';
 import {
   getTabTracking, getTabActivity, getStaleTabs, getDecisionLog, getDomainStats, recordCleanupResult, runCheckpoint,
@@ -95,7 +95,10 @@ export async function dispatch(action, payload = {}, ctx = { source: 'native' })
   try {
     const blocked = await browserPageError(action, payload);
     if (blocked) return blocked;
-    return await handler(payload, ctx);
+    const loaded = IN_PAGE.has(action) && typeof payload.tabId === 'number' && !(action === 'action' && TAB_LEVEL_ACTIONS.has(payload.action))
+      ? await ensureLoaded(payload.tabId) : null;
+    const out = await handler(payload, ctx);
+    return loaded && out && typeof out === 'object' && !Array.isArray(out) ? { ...out, loaded } : out;
   } catch (err) {
     return { error: err.message };
   }

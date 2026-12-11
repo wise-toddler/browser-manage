@@ -3,6 +3,7 @@
 import assert from 'node:assert';
 
 const calls = [];
+const reloaded = new Set();
 const listener = () => ({ addListener() {} });
 const storage = {};
 globalThis.chrome = {
@@ -20,7 +21,9 @@ globalThis.chrome = {
     query: (q, cb) => { cb?.([]); return Promise.resolve([]); },
     update: async (id, props) => { calls.push(['tabs.update', id, props]); return { id, windowId: 1 }; },
     create: async (props) => { calls.push(['tabs.create', props]); return { id: 99 }; },
-    get: async id => ({ id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/' }),
+    get: async id => ({ id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
+      status: id === 7 && !reloaded.has(7) ? 'unloaded' : 'complete', discarded: false }),
+    reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
   },
   windows: {
     get: async id => ({ id }),
@@ -88,4 +91,12 @@ assert.deepStrictEqual(['edge://newtab/', 'chrome://settings', 'about:blank', 'h
 // P1 page actions
 for (const a of ['readPage', 'findInPage', 'getPageText', 'waitFor', 'uploadFiles']) assert(typeof ACTIONS[a] === 'function', `missing action ${a}`);
 
-console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced)`);
+// A tab restored at browser start but never loaded is loaded (once) before an in-page action touches it
+ACTIONS.getPageText = async () => ({ text: 'hi' });
+let u = await dispatch('getPageText', { tabId: 7 });
+assert.deepStrictEqual([u.text, /had not loaded/.test(u.loaded)], ['hi', true], JSON.stringify(u));
+assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
+u = await dispatch('getPageText', { tabId: 7 });
+assert.strictEqual(u.loaded, undefined, 'a loaded tab is not reloaded again');
+assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
+console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first)`);
