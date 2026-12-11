@@ -61,7 +61,7 @@ export const ACTIONS = {
   // page reading, wait_for, upload
   readPage: { inPage: true, run: p => readPage(p.tabId, p) },
   findInPage: { inPage: true, run: p => findInPage(p.tabId, p.query) },
-  getPageText: { inPage: true, run: p => getPageText(p.tabId, p.maxChars) },
+  getPageText: { inPage: true, run: p => getPageText(p.tabId, p) },
   waitFor: { inPage: true, run: p => waitFor(p.tabId, p) },
   uploadFiles: { inPage: true, run: p => uploadFiles(p.tabId, p) },
   // console/network capture

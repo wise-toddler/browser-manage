@@ -3,7 +3,7 @@
 // tabs, on tabs where another extension's frame blocks the debugger, and never flashes the infobar.
 import { withDebugger, inPage, isDebuggerUnavailable, unavailableReason } from './cdp.js';
 import { snapshotPage, pageText, waitProbe, uploadTarget, describeUploadTarget, setInputFiles } from './page.js';
-import { sleep, clampNumber, CDP_TIMEOUT_MS } from './util.js';
+import { sleep, clampNumber, isTimeout, CDP_TIMEOUT_MS } from './util.js';
 
 const WAIT_POLL_MS = 200;
 const WAIT_MAX_MS = 60000;
@@ -38,10 +38,25 @@ export async function findInPage(tabId, query) {
 }
 
 const PAGE_TEXT_MAX_CHARS = 8000;
+// A fixed 8s timed out on big pages; the caller can give up to a minute
+const PAGE_TEXT_TIMEOUT_MS = 15000;
 
-export async function getPageText(tabId, maxChars = PAGE_TEXT_MAX_CHARS) {
+// get_page_text: p.selector or p.ref scopes it, p.offset/p.maxChars page through it (100..100000 chars at a time)
+export async function getPageText(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const r = await isolated(tabId, pageText, [maxChars]);
+  const selector = targetSelector(p);
+  if (p.ref != null && !selector) return { error: `bad ref: ${p.ref}` };
+  const maxChars = Math.round(clampNumber(p.maxChars, 100, 100000, PAGE_TEXT_MAX_CHARS));
+  const offset = Math.round(clampNumber(p.offset, 0, Number.MAX_SAFE_INTEGER, 0));
+  const timeoutMs = clampNumber(p.timeoutMs, 1000, 60000, PAGE_TEXT_TIMEOUT_MS);
+  let r;
+  try {
+    r = await inPage(tabId, pageText, [{ selector, scope: p.ref != null ? ` (ref ${p.ref})` : ' (selector)', offset, maxChars }], timeoutMs, 'ISOLATED');
+  } catch (e) {
+    if (!isTimeout(e)) throw e;
+    return { error: `reading the page text timed out after ${timeoutMs}ms (a big or busy page); pass selector for a smaller part of it, or a larger timeout_ms` };
+  }
+  if (r?.notFound) return { error: p.ref != null ? notFound(p) : `selector not found: ${selector} (the page has ${r.pageChars} chars without a selector)` };
   return r ?? { error: NOT_SCRIPTABLE };
 }
 

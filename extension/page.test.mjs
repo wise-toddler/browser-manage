@@ -151,11 +151,41 @@ try {
   // text inside a named node (aria-label wins the name): found through the text fallback, as its clickable ancestor
   assert.match(await top('download invoice'), /^button "Download Invoice" \[ref=\d+\]/);
 
-  // page text
-  const pt = await getPageText(TAB, 50000);
-  assert.strictEqual(pt.source, 'article');
+  // page text: the main content by default; a selector (open shadow roots too) or a ref scopes it
+  const pt = await getPageText(TAB, { maxChars: 50000 });
+  assert.strictEqual(pt.source, '<article>');
   assert(pt.text.includes('stable refs and no focus changes') && !pt.text.includes('Log in'), pt.text);
-  assert((await getPageText(TAB, 40)).truncated);
+  assert.deepStrictEqual([pt.offset, pt.returned, pt.more, pt.chars], [0, pt.chars, 0, pt.text.length]);
+  const small100 = await getPageText(TAB, { maxChars: 40 }); // clamped up to 100
+  assert.deepStrictEqual([small100.returned, small100.more, small100.truncated], [100, pt.chars - 100, true], JSON.stringify(small100));
+  r = await getPageText(TAB, { selector: 'nav' });
+  assert.deepStrictEqual([r.source, r.text], ['<nav> (selector)', 'Home Docs'], JSON.stringify(r));
+  r = await getPageText(TAB, { selector: '#s' });
+  assert.deepStrictEqual([r.source, r.text], ['<button#s> (selector)', 'Shadow Save'], JSON.stringify(r));
+  r = await getPageText(TAB, { ref: formRef });
+  assert(r.source === `<form#login> (ref ${formRef})` && r.text.includes('Email') && !r.text.includes('Test Page'), JSON.stringify(r));
+  // innerText empty (visibility:hidden here; a tab that never painted in real life), textContent not: read that
+  r = await getPageText(TAB, { selector: 'div[style="visibility:hidden"]' });
+  assert.deepStrictEqual([r.source, r.text], ['<div> (selector) (textContent)', 'Invisible'], JSON.stringify(r));
+  // Pages of 1000 chars from offset 0, 1000, ... put back together are the whole text; past the end is no error
+  await evaluate("const lg = document.createElement('div'); lg.id = 'long'; lg.textContent = Array.from({ length: 600 }, (_, i) => 'word' + i).join(' '); document.body.append(lg), 1");
+  const whole = await getPageText(TAB, { selector: '#long', maxChars: 100000 });
+  assert(whole.chars > 4000 && whole.more === 0, JSON.stringify({ ...whole, text: undefined }));
+  let joined = '', pages = 0;
+  for (let off = 0; ; off += 1000, pages++) {
+    const pg = await getPageText(TAB, { selector: '#long', maxChars: 1000, offset: off });
+    assert.deepStrictEqual([pg.offset, pg.chars, pg.more], [off, whole.chars, Math.max(0, whole.chars - off - 1000)]);
+    joined += pg.text;
+    if (!pg.more) break;
+  }
+  assert.strictEqual(joined, whole.text);
+  assert.strictEqual(pages, Math.ceil(whole.chars / 1000) - 1);
+  r = await getPageText(TAB, { selector: '#long', offset: whole.chars + 10 });
+  assert.deepStrictEqual([r.returned, r.more, r.text, r.chars], [0, 0, '', whole.chars]);
+  await evaluate("document.getElementById('long').remove(), 1");
+  assert.match((await getPageText(TAB, { selector: '#nope' })).error, new RegExp(`^selector not found: #nope \\(the page has ${pt.chars} chars without a selector\\)$`));
+  assert.match((await getPageText(TAB, { selector: 'div[' })).error, /^bad selector/);
+  assert.match((await getPageText(TAB, { ref: 99999 })).error, /ref 99999 not found/);
 
   // actions by ref: CDP path (visible headless tab), shadow DOM included; click reports `at`
   r = await doAction(TAB, { action: 'click', ref: `ref_${loginRef}`, wait: 0 }, native);
@@ -275,7 +305,7 @@ try {
   r = await screenshotTab(TAB, {});
   assert(r.data && typeof r.dpr === 'number', JSON.stringify({ ...r, data: r.data && r.data.length }));
 
-  console.log('page.test OK (read_page, find, page text, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr)');
+  console.log('page.test OK (read_page, find, page text scope/paging/fallback, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;
