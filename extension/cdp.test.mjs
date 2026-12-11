@@ -206,6 +206,7 @@ const NO_DEBUGGER = `
     ['click', 'action', { action: 'click', selector: '#b', wait: 0 }], ['paint', 'action', { action: 'paint', ms: 100 }],
     ['visible', 'action', { action: 'visible', ms: 1000 }], ['capture', 'debugCapture', { mode: 'start' }], ['console', 'readConsole', {}],
     ['viewport', 'setViewport', { width: 400, height: 400 }], ['script', 'runScript', { code: '1 + 1' }], ['shot', 'screenshot', {}],
+    ['memory', 'getTabsWithMemory', {}],
   ]) out[name] = await dispatch(action, { tabId: 5, ...payload });
   out.scripted = scripted;
   console.log(JSON.stringify(out));
@@ -213,7 +214,7 @@ const NO_DEBUGGER = `
 `;
 const nd = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', NO_DEBUGGER], { encoding: 'utf8' }).trim().split('\n').pop());
 assert.deepStrictEqual([nd.click.ok, nd.click.mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd.click));
-for (const k of ['paint', 'visible', 'capture', 'console', 'viewport']) {
+for (const k of ['paint', 'visible', 'capture', 'console', 'viewport', 'memory']) {
   assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
 }
 assert.deepStrictEqual(nd.script, { result: 2, type: 'number', mode: 'page-eval' });

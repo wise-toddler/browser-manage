@@ -42,7 +42,7 @@ globalThis.chrome = {
   alarms: { create() {}, onAlarm: { addListener: fn => { alarmListener = fn; } } },
   debugger: {
     onDetach: listener(), onEvent: listener(),
-    // Memory scans: count attaches in flight, then refuse (the scan reads that as 0 MB)
+    // Memory scans: count attaches in flight, then refuse (the scan reports that tab as unmeasured)
     attach: async ({ tabId }) => {
       attaching.tabs.push(tabId);
       attaching.max = Math.max(attaching.max, ++attaching.now);
@@ -143,7 +143,12 @@ const mem = await dispatch('getTabsWithMemory');
 assert.strictEqual(mem.tabs.length, 13);
 assert.deepStrictEqual(attaching.tabs.sort(), Array.from({ length: 10 }, (_, i) => 50 + i));
 assert.ok(attaching.max <= 4, `attach concurrency ${attaching.max}`);
-assert.ok(mem.tabs.every(t => t.memory_mb === 0 && t.hog === false && t.hog_reason === null), 'same shape for every tab');
+// Skipped tabs hold 0 MB; a refused one is null with the reason, never a plausible 0 MB, and sorts last
+const skipped = mem.tabs.filter(t => t.id < 50), refused = mem.tabs.filter(t => t.id >= 50);
+assert.ok(skipped.every(t => t.memory_mb === 0 && t.hog === false && t.hog_reason === null && !t.memory_error), JSON.stringify(skipped));
+assert.ok(refused.every(t => t.memory_mb === null && t.memory_error === 'refused in test' && t.hog === false), JSON.stringify(refused));
+assert.deepStrictEqual(mem.tabs.slice(-10).map(t => t.memory_mb), Array(10).fill(null));
+assert.deepStrictEqual([mem.total_memory_mb, mem.unmeasured_count], [0, 10]);
 tabList = [];
 
 console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, one native port, bounded memory scan)`);
