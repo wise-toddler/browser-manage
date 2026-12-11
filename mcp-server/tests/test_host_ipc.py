@@ -20,6 +20,9 @@ os.environ["TAB_MANAGER_DIR"] = TMP
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.dirname(HERE)
 HOST = os.path.join(os.path.dirname(SERVER_DIR), "native-host", "host.py")
+# The interpreter the host runs under: scripts/test.sh py39 sets it to a Python 3.9 (the macOS system Python)
+# BM_HOST_PYTHON / HOST_PYTHON run the host under another interpreter, e.g. /usr/bin/python3 (3.9), which the browser may pick
+HOST_PYTHON = os.environ.get("BM_HOST_PYTHON") or os.environ.get("HOST_PYTHON") or sys.executable
 sys.path.insert(0, SERVER_DIR)
 
 import ipc  # noqa: E402
@@ -61,8 +64,10 @@ class FakeExtension:
     """Drives host.py over its stdin/stdout like the browser does."""
 
     def __init__(self):
-        self.proc = subprocess.Popen([sys.executable, HOST, "chrome-extension://test/"], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([HOST_PYTHON, HOST, "chrome-extension://test/"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, env={**os.environ, "TAB_MANAGER_DIR": TMP})
+        # A frame over the browser's 1MB cap, which would have closed the port
+        self.oversized = 0
         self.lock = threading.Lock()
         self.send({"action": "identify", "payload": {"browser": "edge", "profile": "testprof", "name": "Work"}})
         threading.Thread(target=self.loop, daemon=True).start()
@@ -85,7 +90,10 @@ class FakeExtension:
         head = self.proc.stdout.read(4)
         if len(head) < 4:
             return None
-        return json.loads(self.proc.stdout.read(struct.unpack("=I", head)[0]))
+        length = struct.unpack("=I", head)[0]
+        if length > 1 << 20:
+            self.oversized += 1
+        return json.loads(self.proc.stdout.read(length))
 
     def loop(self):
         while (msg := self.read_frame()) is not None:
@@ -145,6 +153,32 @@ def check_bad_requests(ext):
     print("PASS non-object requests/messages get an error, host keeps serving")
 
 
+def check_oversized_request(ext):
+    """S1: a request past the browser's 1MB message cap gets a clear error instead of costing every client the port."""
+    big = {"id": "big", "action": "echo", "payload": {"code": "x" * (1 << 20)}}
+    got = raw_lines(json.dumps(big).encode() + b"\n", 1)[0]
+    assert got["id"] == "big" and got["result"]["error"].startswith("request too large") and got["result"]["retryable"] is False, got
+    r = ipc.send_extension_command("echo", {"code": "x" * (1 << 20)}, profile=PROFILE)
+    assert r["error"].startswith("request too large (1024 KB)") and r["retryable"] is False, r
+    near = "x" * ((1 << 20) - 200)
+    assert ipc.send_extension_command("echo", {"code": near}, profile=PROFILE) == {"code": near}
+    assert ext.oversized == 0 and ext.proc.poll() is None, (ext.oversized, ext.proc.returncode)
+    print("PASS a request over 1MB is refused with an error (host and client side); one just under it goes through")
+
+
+def check_registry_unwritable(ext):
+    """S2: a registry write that fails (here: the dir turned read-only) is logged; the host keeps serving."""
+    os.chmod(TMP, 0o500)
+    try:
+        ext.send({"action": "rename", "payload": {"name": "Work"}})
+        assert wait_for(lambda: "Registry update failed" in host_log()), host_log()[-500:]
+        assert ipc.send_extension_command("echo", {"n": "still up"}, profile=PROFILE) == {"n": "still up"}
+        assert ext.proc.poll() is None, ext.proc.returncode
+    finally:
+        os.chmod(TMP, 0o700)
+    print("PASS host survives a failed registry write and keeps serving")
+
+
 def check_late_reply():
     """B1: a reply that comes after its client timed out is logged and dropped, never handed to anyone else."""
     # Socket request ids are 's<pid>-<n>' strings; the non-object message in check_bad_requests logs id None
@@ -183,6 +217,7 @@ def check_host_restart(ext, sock):
 
 
 def main():
+    print("host runs under", subprocess.run([HOST_PYTHON, "-c", "import sys; print(sys.version.split()[0])"], capture_output=True, text=True).stdout.strip())
     ext = FakeExtension()
     assert wait_for(lambda: entry() and entry().get("sock") and os.path.exists(entry()["sock"])), "host never registered a socket"
     sock = entry()["sock"]
@@ -269,11 +304,16 @@ def main():
         out = asyncio.run(server.call_tool(n, {"profile": PROFILE, **args.get(n, {})}))
         assert isinstance(out, list) and out, (n, out)
         bad = [c.text for c in out if getattr(c, "text", "").startswith(("Error", "Screenshot error"))]
-        assert not bad, (n, bad)
-    tools.record._discard(1)
+        assert not bad and not isinstance(out, tools.Failed), (n, bad)
+        # A tool can also fail without an "Error" prefix (sheets_write aborts a cell, ok:false): not with these answers
+        failed = [c.text for c in out if '"ok": false' in getattr(c, "text", "") or "aborted" in getattr(c, "text", "")]
+        assert not failed, (n, failed)
+    tools.record._discard_all()
     print(f"PASS all {len(names)} tools dispatch through the registry")
 
     check_bad_requests(ext)
+    check_oversized_request(ext)
+    check_registry_unwritable(ext)
     check_late_reply()
     check_stalled_client(sock)
     ext2 = check_host_restart(ext, sock)

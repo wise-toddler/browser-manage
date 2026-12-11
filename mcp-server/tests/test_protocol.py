@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.dirname(HERE)
@@ -13,9 +14,9 @@ SERVER_DIR = os.path.dirname(HERE)
 class Rpc:
     """Line-delimited JSON-RPC to a server.py subprocess."""
 
-    def __init__(self, argv=None):
+    def __init__(self, argv=None, base=None):
         # Empty registry dir: tools that need an extension fail fast instead of finding a live profile
-        env = {**os.environ, "TAB_MANAGER_DIR": tempfile.mkdtemp(prefix="tm-proto-")}
+        env = {**os.environ, "TAB_MANAGER_DIR": base or tempfile.mkdtemp(prefix="tm-proto-")}
         self.proc = subprocess.Popen(argv or [sys.executable, os.path.join(SERVER_DIR, "server.py")], cwd=SERVER_DIR, env=env,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.n = 0
@@ -39,7 +40,11 @@ class Rpc:
 
 
 def main():
-    rpc = Rpc()
+    base = tempfile.mkdtemp(prefix="tm-proto-")
+    # One profile whose host is gone: calls to it fail with a structured, retryable error
+    with open(os.path.join(base, "tab-manager-registry.json"), "w") as f:
+        json.dump({"edge-gone": {"browser": "edge", "profile": "gone", "sock": os.path.join(base, "gone.sock"), "last_seen": time.time()}}, f)
+    rpc = Rpc(base=base)
     init = rpc.send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}})
     assert init["result"]["protocolVersion"] == "2025-11-25", init
     assert init["result"]["serverInfo"]["name"] == "browser-tabs", init
@@ -57,7 +62,12 @@ def main():
     assert r.get("isError") and r["content"][0]["text"].startswith("Input validation error"), r
     r = rpc.call("browser_nope", {})
     assert r.get("isError") and r["content"][0]["text"] == "Error: unknown tool: browser_nope", r
-    print("PASS tools/call: result content, schema validation as isError, unknown tool as isError")
+    r = rpc.call("browser_get_tabs_ext", {"profile": "gone"})
+    assert r.get("isError") and r["content"][0]["text"].startswith("Error: native host for profile edge-gone isn't running"), r
+    assert json.loads(r["content"][1]["text"]) == {"retryable": True}, r
+    r = rpc.call("browser_screenshot", {"tab_id": 1, "profile": "nope"})
+    assert r.get("isError") and r["content"][0]["text"].startswith("Screenshot error: Profile 'nope' not found"), r
+    print("PASS tools/call: result content; isError for a failed call (flags kept), schema validation and an unknown tool")
 
     rpc.proc.stdin.close()
     assert rpc.proc.wait(timeout=10) == 0, rpc.proc.returncode

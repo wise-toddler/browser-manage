@@ -1,7 +1,7 @@
 // --- Script execution (console-like), gated by a human-managed domain allowlist ---
 // Default allowlist is ['*'] (all sites). To lock down, remove '*' in the popup and add domains;
 // the list is only editable from the popup, so the MCP side cannot widen it again.
-import { withDebugger, inPage, evalValue, sendDebuggerCommand, isDebuggerUnavailable } from './cdp.js';
+import { withDebugger, inPage, evalValue, sendDebuggerCommand, isDebuggerUnavailable, getDialog } from './cdp.js';
 import { pageEval } from './page.js';
 import { withTimeout, isTimeout, TimeoutError, sleep } from './util.js';
 
@@ -13,12 +13,16 @@ const SCRIPT_RESULT_CAP = 20000;
 const SCRIPT_FULL_CAP = 64 * 1024 * 1024;
 const WAKE_PROBES = 4;
 const PROBE_MS = 1000;
+// After a script timeout: how long a trivial evaluate may take before the page counts as busy, and the stop's own budget
+const BUSY_PROBE_MS = 500;
+const STOP_MS = 3000;
 
 // Task-queue probe: a MessageChannel message runs promptly in a merely throttled background tab (timer
 // throttling doesn't touch it) but never in a frozen one. Edge "sleeping tabs" freeze the page: sync code
 // still runs, but tasks, timers and network callbacks don't, so every awaited Promise hangs
 const TASK_PROBE = 'new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(true); c.port2.postMessage(0); })';
 
+const WOKE = 'tab was frozen (sleeping); woke it before running';
 const THROTTLE_HINT = ' Pass timeout_ms (up to 60000) for slow work such as fetching a big file. Background tabs throttle timers (setTimeout fires at most once a second, about once a minute after ~5 min hidden), so avoid sleeps/timeouts in hidden-tab scripts.';
 
 // Code with a top-level `return` is illegal as a script; run it as an async function body instead
@@ -32,8 +36,9 @@ function clampScriptTimeout(ms) {
 }
 
 // '*' allows every site (the default); otherwise exact host or true subdomain only
-// ('evil-github.com' must not match 'github.com')
+// ('evil-github.com' must not match 'github.com'). A stored value that isn't a list (corrupted) allows nothing
 export function hostAllowed(host, list) {
+  if (!Array.isArray(list)) return false;
   return list.includes('*') || list.some(d => host === d || host.endsWith('.' + d));
 }
 
@@ -100,11 +105,14 @@ async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RE
       woke = true;
     }
 
-    // A timeout drops the debugger session, which is what cancels a still-pending evaluate
     const started = Date.now();
     const left = () => Math.max(1, timeoutMs - (Date.now() - started));
-    // Re-worded, still a TimeoutError: that is what makes withDebugger drop the session
-    const timedOut = e => { throw isTimeout(e) ? new TimeoutError(`script timed out after ${timeoutMs}ms.${THROTTLE_HINT}`) : e; };
+    // Re-worded, still a TimeoutError: that is what makes withDebugger drop the session. Dropping it only loses the
+    // reply (and a pinned session isn't dropped at all), so a script that is still running is stopped first
+    const timedOut = async e => {
+      if (!isTimeout(e)) throw e;
+      throw new TimeoutError(`script timed out after ${timeoutMs}ms; ${await stopScript(tabId, cmd)}.${THROTTLE_HINT}`);
+    };
     const evaluate = expression => cmd('Runtime.evaluate', { expression, objectGroup: 'bm-script', awaitPromise: true, replMode: true }, left(), 'script').catch(timedOut);
     const describe = r => r.exceptionDetails.exception?.description || r.exceptionDetails.text;
     let r = await evaluate(code);
@@ -116,13 +124,32 @@ async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RE
     }
     await cmd('Runtime.releaseObjectGroup', { objectGroup: 'bm-script' }).catch(() => {});
     if (r.exceptionDetails) return { error: describe(r) };
+    // NaN, Infinity, -0 and BigInt have no JSON form: CDP sends them as text (unserializableValue)
+    if (r.result.unserializableValue) return { result: r.result.unserializableValue, type: r.result.type, unserializable: true, ...(woke ? { woke: WOKE } : {}) };
     const s = JSON.stringify(r.result.value) ?? 'undefined';
     const out = s.length > cap
       ? { result: s.slice(0, cap), truncated: true, length: s.length, type: r.result.type }
       : { result: r.result.value, type: r.result.type };
-    if (woke) out.woke = 'tab was frozen (sleeping); woke it before running';
+    if (woke) out.woke = WOKE;
     return out;
   });
+}
+
+// After a timeout: stop the script if it is still running (a while(true), a long sync loop) and free what it held;
+// says what happened. Runtime.terminateExecution ends the current JavaScript run, or the next one when none is
+// running, so it's only sent while the page is busy: on an idle page it would kill an unrelated page task instead
+async function stopScript(tabId, cmd) {
+  // Blocked on a dialog: withDebugger reports the dialog, and the script stays paused until it's closed
+  if (getDialog(tabId)) return 'a dialog it opened is blocking it';
+  // A trivial evaluate that can't run in time means the page's thread is busy, i.e. still running the script
+  const probe = await cmd('Runtime.evaluate', { expression: '0' }, BUSY_PROBE_MS, 'busy probe').then(() => 'idle', e => (isTimeout(e) ? 'busy' : e.message));
+  if (probe !== 'idle' && probe !== 'busy') return `it could not be checked or stopped (${probe})`;
+  const stopped = probe === 'busy' && await cmd('Runtime.terminateExecution', {}, STOP_MS, 'terminate').then(() => true, () => false);
+  await cmd('Runtime.releaseObjectGroup', { objectGroup: 'bm-script' }, STOP_MS).catch(() => {});
+  if (stopped) return 'it was still running and has been stopped';
+  if (probe === 'busy') return 'it is still running and stopping it failed: reload the tab to end it';
+  // An awaited promise that never settled: no code is running, but timers or loops it started go on until a reload
+  return 'it was waiting (an await that never settled), not running; timers or loops it started keep going until the tab reloads';
 }
 
 export async function runScript(tabId, code, timeoutMs, full = false) {

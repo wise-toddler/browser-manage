@@ -3,35 +3,92 @@
 import json
 import os
 import socket
+import stat
+import sys
 import time
 import uuid
 from typing import Any
 
-# TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
-BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
+# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_host_frames checks they match
+def runtime_dir() -> str:
+    """The private per-user dir for the registry, its lock, sockets, host log and default output files."""
+    # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
+    if os.environ.get("TAB_MANAGER_DIR"):
+        return os.environ["TAB_MANAGER_DIR"]
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/tab-manager")
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        return os.path.join(os.environ["XDG_RUNTIME_DIR"], "tab-manager")
+    return os.path.expanduser("~/.local/state/tab-manager")
+
+
+def private_dir(path: str) -> str:
+    """`path`, created 0700 if missing; PermissionError unless it is a real directory owned by this user (then made 0700)."""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise PermissionError(f"{path} is not a directory owned by this user; refusing to use it")
+    if st.st_mode & 0o077:
+        os.chmod(path, 0o700)
+    return path
+
+
+BASE_DIR = runtime_dir()
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 TIMEOUT_ERROR = "timeout waiting for extension"
 # Actions that only read, so sending one again after a lost answer can't act twice (readConsole may start capture,
-# which is idempotent; readConsole with clear=true is not retried, see _after_timeout)
+# which is idempotent; readConsole with clear=true is not retried, see _after_timeout). test_extension_drift checks
+# every name is an action in extension/src/main.js, and that each new action gets classified here or there
 READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStaleTabs", "readPage", "findInPage", "getPageText",
                      "screenshot", "readConsole", "getScriptInfo"}
 PING_TIMEOUT_S = 3
 RECOVER_WAIT_S = 30
+# Timeout budget, in seconds. An IPC wait must outlast the extension's own waits for the same action, or the agent hears
+# "no answer" while the action is still running fine. The extension's waits (extension/src; test_extension_drift checks them):
+# every in-page action on a never-loaded tab first waits up to LOAD_WAIT_S for it to load (tabs.js ensureLoaded), one CDP
+# command, debugger attach or page script gets CDP_S (util.js CDP_TIMEOUT_MS), an offscreen capture OFFSCREEN_SHOT_S (capture.js)
+LOAD_WAIT_S = 20
+CDP_S = 8
+OFFSCREEN_SHOT_S = 20
+# An action with no wait of its own: a few CDP commands. send_extension_command adds LOAD_WAIT_S for IN_PAGE_ACTIONS
+DEFAULT_TIMEOUT_S = 10
+# Multi-step actions (click/type with their waits, upload, capture start, console/network reads, viewport emulation)
+ACTION_TIMEOUT_S = 30
+# A screenshot: attach and emulation commands, then an offscreen capture
+SHOT_TIMEOUT_S = 2 * CDP_S + OFFSCREEN_SHOT_S + 4
+# Moving a whole run_script result or response body (up to 64MB) for out_path
+TRANSFER_S = 30
+# The longest IPC wait any call gets; host.py keeps a request's bookkeeping longer than this (PENDING_TTL_S)
+MAX_TIMEOUT_S = 150
+# Extension actions that run inside the tab's page (main.js IN_PAGE): each first waits for a never-loaded tab to load
+IN_PAGE_ACTIONS = {"getTabMetrics", "screenshot", "action", "runScript", "readPage", "findInPage", "getPageText", "waitFor",
+                   "uploadFiles", "debugCapture", "readConsole", "readNetwork", "setViewport"}
 # A registry entry whose host saw no pong for this long is gone (hosts ping every 30s)
 STALE_ENTRY_S = 300
+# The browser closes the native port on a host-to-extension message over 1MB (host.py refuses those too)
+MAX_REQUEST_BYTES = 1 << 20
+# A reply must start arriving within the call's timeout; once its bytes flow, each gap may last REPLY_IDLE_S and the
+# whole transfer REPLY_TRANSFER_S more (a multi-MB screenshot can still be arriving when the timeout is up)
+REPLY_IDLE_S = 5
+REPLY_TRANSFER_S = 30
 
 
 def get_active_profiles() -> list[dict]:
     """Registry entries of the browser profiles whose host answered recently."""
     try:
         with open(REGISTRY_FILE) as f:
+            # Only a registry this user wrote: another user's could point clients at their socket
+            if os.fstat(f.fileno()).st_uid != os.getuid():
+                return []
             registry = json.load(f)
     except (OSError, ValueError):
         return []
     if not isinstance(registry, dict):
         return []
     now = time.time()
-    return [v for v in registry.values() if isinstance(v, dict) and now - v.get('last_seen', 0) < STALE_ENTRY_S]
+    # A hand-edited or corrupt entry (last_seen not a number) is skipped like a stale one
+    return [v for v in registry.values() if isinstance(v, dict) and isinstance(v.get('last_seen'), (int, float))
+            and now - v['last_seen'] < STALE_ENTRY_S]
 
 
 def profile_key(p: dict) -> str:
@@ -69,13 +126,16 @@ def host_down_error(entry: dict) -> dict:
                      "retry in a few seconds", "retryable": True}
 
 
-def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = 10) -> Any:
+def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S) -> Any:
     """Send to one registry entry over its native host's Unix socket; transport failures come back as {error}."""
     sock = entry.get('sock')
     # No sock: an entry left by a host from before sockets (it still has the old cmd_file/result_file fields)
     if not sock:
         return host_down_error(entry)
     try:
+        # The request carries page scripts and the reply page data: only to a socket this user's host made
+        if os.stat(sock).st_uid != os.getuid():
+            return {"error": f"refusing to connect to {sock}: it belongs to another user", "retryable": False}
         return _send_to_socket(sock, action, payload, timeout)
     except (FileNotFoundError, ConnectionRefusedError):
         # The host died or is restarting: no one listens on its socket
@@ -87,8 +147,8 @@ def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = 10) 
         return {"error": f"native host socket error: {e}"}
 
 
-def send_extension_command(action: str, payload: dict, timeout: float = 10, profile: str | None = None) -> Any:
-    """Send a command to the extension of `profile` and return its result."""
+def send_extension_command(action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S, profile: str | None = None) -> Any:
+    """Send a command to the extension of `profile` and return its result (timeout: the action's own budget)."""
     active = [profile_label(p) for p in get_active_profiles()]
     # No default: with several profiles a guess acts on the wrong browser
     if not profile:
@@ -99,6 +159,8 @@ def send_extension_command(action: str, payload: dict, timeout: float = 10, prof
         return {"error": f"Profile '{profile}' matches several: {[profile_label(p) for p in matches]}; pass a full key or popup name"}
     if not matches:
         return {"error": f"Profile '{profile}' not found. Active: {active}"}
+    # An in-page action may first wait for a never-loaded tab to load
+    timeout = min(timeout + (LOAD_WAIT_S if action in IN_PAGE_ACTIONS else 0), MAX_TIMEOUT_S)
     result = send_to_entry(matches[0], action, payload, timeout)
     if isinstance(result, dict) and result.get('error') == TIMEOUT_ERROR:
         return _after_timeout(matches[0], action, payload, timeout)
@@ -142,12 +204,24 @@ def _send_to_socket(path: str, action: str, payload: dict, timeout: float) -> An
     """One request/response over the host's Unix socket (newline-delimited JSON); socket errors raise."""
     # One request per connection, so the reply needs no matching against this id
     rid = uuid.uuid4().hex
+    line = json.dumps({"id": rid, "action": action, "payload": payload}).encode('utf-8') + b'\n'
+    if len(line) > MAX_REQUEST_BYTES:
+        return {"error": f"request too large ({len(line) >> 10} KB): native messaging carries at most 1MB per message to the "
+                         "extension (send less code or smaller files)", "retryable": False}
+    # A deadline for the whole call, not per recv: a host dribbling bytes can't hold it open indefinitely
+    end = time.monotonic() + timeout
+    cap = end + REPLY_TRANSFER_S
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         s.connect(path)
-        s.sendall(json.dumps({"id": rid, "action": action, "payload": payload}).encode('utf-8') + b'\n')
+        s.settimeout(max(0.001, end - time.monotonic()))
+        s.sendall(line)
         buf = bytearray()
         while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(TIMEOUT_ERROR)
+            s.settimeout(left)
             chunk = s.recv(1 << 20)
             if not chunk:
                 return {"error": "native host closed the connection"}
@@ -155,8 +229,10 @@ def _send_to_socket(path: str, action: str, payload: dict, timeout: float) -> An
             # Only the new chunk can hold the terminator; rescanning the whole buffer is quadratic on big screenshots
             if b'\n' in chunk:
                 break
+            # The answer is arriving: give it time while bytes keep coming, within the cap
+            end = min(max(end, time.monotonic() + REPLY_IDLE_S), cap)
     try:
-        resp = json.loads(bytes(buf).split(b'\n', 1)[0])
+        resp = json.loads(buf[:buf.index(b'\n')])
     except ValueError as e:
         return {"error": f"native host sent a bad reply: {e}"}
     if not isinstance(resp, dict):

@@ -6,11 +6,14 @@ import os
 import sys
 import tempfile
 
+# Must be set before ipc/tools import: default screenshot and recording files land here, never in the live dir
+os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-tools-")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import ipc  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.page as page  # noqa: E402
-from tools import REGISTRY, dispatch, ext_error, ext_result, tab_id_error, write_out  # noqa: E402
+from tools import REGISTRY, Failed, dispatch, ext_error, ext_result, fail, tab_id_error, write_out  # noqa: E402
 from tools.sheets import _landed, _first_cell  # noqa: E402
 
 sent = []
@@ -89,6 +92,12 @@ with tempfile.TemporaryDirectory() as d:
     assert p["paths"] == [small] and p["files"][0]["name"] == "s.txt" and p["files"][0]["type"] == "text/plain", p
     run("browser_upload", {"tab_id": 5, "paths": [small, big], "selector": "#f"})
     assert "files" not in sent[-1][1], "over the cap: no base64 payload"
+    # The fallback payload at the cap, as ipc sends it, still fits the browser's 1MB message limit
+    with open(big, "wb") as f:
+        f.write(b"\0" * page.UPLOAD_FALLBACK_MAX)
+    resolved, files = page._upload_files([big])
+    line = json.dumps({"id": "0" * 32, "action": "uploadFiles", "payload": {"tabId": 5, "paths": resolved, "ref": 1, "selector": None, "files": files}})
+    assert files and len(line) + 1 < ipc.MAX_REQUEST_BYTES - 50_000, len(line)
     home_rel = "~/" + os.path.relpath(small, os.path.expanduser("~")) if small.startswith(os.path.expanduser("~")) else None
     if home_rel:
         run("browser_upload", {"tab_id": 5, "paths": [home_rel], "ref": 1})
@@ -100,7 +109,11 @@ assert ext_error({"error": "boom"}) == "Error: boom" and ext_error([1]) is None 
 assert ext_error("oops", dict) == "Error: unexpected result: oops"
 assert ext_result({"error": "boom"})[0].text == "Error: boom" and ext_result([1])[0].text == "[\n  1\n]"
 assert tab_id_error({"tab_id": 5}) is None and tab_id_error({"tab_id": "5"}) == "Error: tab_id (integer) is required"
-print("PASS error helpers")
+# A failure is flagged (Failed: MCP isError) and keeps the error's other fields as a JSON line after the text
+out = ext_result({"error": "tab is frozen", "frozen": True, "retryable": True})
+assert isinstance(out, Failed) and [c.text for c in out] == ["Error: tab is frozen", '{"frozen": true, "retryable": true}'], out
+assert isinstance(fail("Error: x"), Failed) and len(fail("Error: x", {"error": "x"})) == 1 and not isinstance(ext_result([1]), Failed)
+print("PASS error helpers (Failed flag, extra error fields kept)")
 
 assert _first_cell('"can\'t stop"') == "can't stop" and _first_cell("") == "" and _first_cell('"a,b"') == "a,b"
 assert _first_cell('{"version":"0.6","status":"error"}') == "" and _first_cell("/*O_o*/ google.visualization.Query.setResponse({})") == ""
@@ -110,7 +123,6 @@ assert _landed("'=literal", "=literal") and not _landed("'=literal", "'=literal"
 print("PASS sheets read-back checks")
 # run_script out_path: the full result goes to a file (string as-is, other values as JSON, base64 decoded to bytes)
 import base64  # noqa: E402
-import ipc  # noqa: E402
 import tools.script as script  # noqa: E402
 with tempfile.TemporaryDirectory() as d:
     answers = {"s": {"result": "a,b\n1,2", "type": "string"}, "o": {"result": {"k": [1, 2]}, "type": "object"},
@@ -129,21 +141,51 @@ with tempfile.TemporaryDirectory() as d:
     new = os.path.join(d, "new.bin")
     assert write_out(new, b"abc") is None and read(new) == b"abc" and os.stat(new).st_mode & 0o777 == 0o600
     os.chmod(new, 0o644)
-    assert write_out(new, b"x") is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # overwrite keeps the mode
+    assert write_out(new, b"x") == f"Error: {new} already exists; pass overwrite=true to replace it" and read(new) == b"abc"
+    assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # keeps the mode
     victim, link, hard, fifo = (os.path.join(d, n) for n in ("victim", "link", "hard", "fifo"))
     with open(victim, "wb") as f:
         f.write(b"keep")
     os.symlink(victim, link)
     os.link(victim, hard)
     os.mkfifo(fifo)
-    assert write_out(link, b"evil").startswith("Error: refusing to write") and read(victim) == b"keep"
-    assert write_out(hard, b"evil").startswith("Error: refusing to write") and read(victim) == b"keep"
-    assert write_out(fifo, b"x").startswith("Error:")  # and doesn't hang waiting for a reader
+    assert write_out(link, b"evil", overwrite=True).startswith("Error: refusing to write") and read(victim) == b"keep"
+    assert write_out(hard, b"evil", overwrite=True).startswith("Error: refusing to write") and read(victim) == b"keep"
+    assert write_out(fifo, b"x", overwrite=True).startswith("Error:")  # and doesn't hang waiting for a reader
     assert write_out(os.path.join(d, "missing", "f"), b"x").startswith("Error: could not write")
     script.send_extension_command = lambda a, p, timeout=10, profile=None: {"result": "page data", "type": "string"}
-    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith("Error: refusing to write")
+    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith(f"Error: {link} already exists; pass overwrite=true")
+    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link, "overwrite": True}).startswith("Error: refusing to write")
     assert read(victim) == b"keep"
-print("PASS write_out: 0600, overwrite, symlink/hard link/FIFO refused, errors as text")
+print("PASS write_out: 0600, no overwrite without overwrite=true, symlink/hard link/FIFO refused, errors as text")
+
+# Path policy: hidden paths and ~/Library are never written or read; the server's own run-dir files are exempt
+with tempfile.TemporaryDirectory() as d:
+    hidden = os.path.join(d, ".secret")
+    os.mkdir(hidden)
+    os.mkdir(os.path.join(d, "sub"))
+    key = os.path.join(hidden, "id_rsa")
+    with open(key, "w") as f:
+        f.write("KEY")
+    escape = os.path.join(d, "innocent.txt")
+    os.symlink(key, escape)  # a plain-looking name that leads into a hidden dir
+    library = os.path.join(os.path.expanduser("~"), "Library", "tm-policy-test.txt")
+    for p, why in ((key, "hidden"), (os.path.join(d, ".zshrc"), "hidden"), (escape, "hidden"), (library, "inside ~/Library"),
+                   (os.path.join(d, "sub", "..", ".x"), "hidden")):
+        assert why in (write_out(p, b"evil", overwrite=True) or ""), p
+        out = run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": p, "overwrite": True})
+        assert out.startswith(f"Error: refusing to write {p}: ") and why in out, (p, out)
+        out = run("browser_upload", {"tab_id": 5, "paths": [p], "ref": 1})
+        assert out.startswith(f"Error: refusing to read {p}: ") and why in out, (p, out)
+    assert not os.path.exists(library) and read(key) == b"KEY"
+    home_lib = "~/Library/Preferences/x.plist"
+    assert "inside ~/Library" in run("browser_upload", {"tab_id": 5, "paths": [home_lib], "ref": 1})
+    # Elsewhere is fine, as before; and files the server makes in its own run dir are exempt even under a hidden dir
+    ok = os.path.join(d, "out.txt")
+    assert json.loads(run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": ok}))["path"] == ok and read(ok) == b"page data"
+    own = os.path.join(hidden, "shot.jpg")
+    assert write_out(own, b"img", own=True) is None and read(own) == b"img"
+print("PASS path policy: hidden files/dirs (also via .. or a symlink) and ~/Library refused for writing and upload; the rest and own files allowed")
 
 # Profiles: popup name (any case), exact key or a unique part of it; an ambiguous one is refused, never guessed; stale entries ignored
 import socket  # noqa: E402
@@ -190,6 +232,65 @@ with tempfile.TemporaryDirectory() as d:
     srv.close()
     ipc.REGISTRY_FILE = registry_file
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
+
+# Deadline: the reply must start within the timeout; bytes still flowing extend it (big replies finish), a dribble is cut at the cap
+with tempfile.TemporaryDirectory() as d:
+    srv_path = os.path.join(d, "h.sock")
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(srv_path)
+    srv.listen(4)
+
+    def serve(chunks, gap):
+        """Answer one request with `chunks` (bytes), `gap` seconds apart."""
+        conn = srv.accept()[0]
+        conn.recv(1 << 16)
+        try:
+            for c in chunks:
+                time.sleep(gap)
+                conn.sendall(c)
+            time.sleep(3)
+        except OSError:
+            pass  # the client gave up
+        conn.close()
+
+    def call(chunks, gap, timeout):
+        """One request against serve(); (result, seconds)."""
+        threading.Thread(target=serve, args=(chunks, gap), daemon=True).start()
+        t0 = time.time()
+        return ipc.send_to_entry({"sock": srv_path}, "x", {}, timeout), time.time() - t0
+    idle, transfer = ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S
+    ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = 0.3, 0.8
+    r, dt = call([], 0, 0.3)
+    assert r == {"error": ipc.TIMEOUT_ERROR} and 0.25 < dt < 0.6, (r, dt)
+    body = json.dumps({"id": 1, "result": "y" * 600_000}).encode() + b"\n"
+    r, dt = call([body[i:i + 100_000] for i in range(0, len(body), 100_000)], 0.1, 0.3)
+    assert r == "y" * 600_000 and dt > 0.6, dt  # still arriving past the timeout: kept
+    r, dt = call([b"x"] * 100, 0.05, 0.3)
+    assert r == {"error": ipc.TIMEOUT_ERROR} and 1.0 < dt < 1.5, (r, dt)  # timeout + transfer cap, not 100 x 0.05s
+    ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = idle, transfer
+    srv.close()
+print("PASS socket deadline: no reply times out on time, a flowing big reply completes, a dribble is cut at the cap")
+
+# A corrupt registry entry (last_seen not a number) is skipped, not a TypeError
+with tempfile.TemporaryDirectory() as d:
+    registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
+    with open(ipc.REGISTRY_FILE, "w") as f:
+        json.dump({"edge-a": {"browser": "edge", "profile": "a", "last_seen": "yesterday"},
+                   "edge-b": {"browser": "edge", "profile": "b", "last_seen": time.time()}}, f)
+    assert [ipc.profile_key(p) for p in ipc.get_active_profiles()] == ["edge-b"]
+    # Another user's registry, or socket, is never trusted
+    getuid = os.getuid
+    os.getuid = lambda: getuid() + 1
+    try:
+        assert ipc.get_active_profiles() == []
+        sock = os.path.join(d, "s.sock")
+        socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).bind(sock)
+        r = ipc.send_to_entry({"sock": sock, "browser": "edge", "profile": "b"}, "getTabs", {})
+        assert r == {"error": f"refusing to connect to {sock}: it belongs to another user", "retryable": False}, r
+    finally:
+        os.getuid = getuid
+    ipc.REGISTRY_FILE = registry_file
+print("PASS registry entry with a non-numeric last_seen is skipped; another user's registry or socket is refused")
 
 # Tool calls run off the event loop: two slow calls overlap, and the loop keeps ticking while they block on IPC
 import tools.tabs as tabs  # noqa: E402

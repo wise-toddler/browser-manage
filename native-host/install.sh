@@ -11,11 +11,34 @@ HOST_PATH="$SCRIPT_DIR/host.py"
 chmod +x "$HOST_PATH"
 
 # Get extension ID (you need to update this after loading the extension)
-read -r -p "Enter the extension ID (from chrome://extensions or edge://extensions): " EXT_ID
-
-if [ -z "$EXT_ID" ]; then
-    echo "Extension ID is required"
+if ! read -r -p "Enter the extension ID (from chrome://extensions or edge://extensions): " EXT_ID; then
+    echo ""
+    echo "No extension ID given (input closed)"
     exit 1
+fi
+
+# Chrome and Edge extension IDs are 32 letters a-p; anything else would also break the JSON below
+if [[ ! $EXT_ID =~ ^[a-p]{32}$ ]]; then
+    echo "Not an extension ID: '$EXT_ID' (expected 32 letters a-p, as shown on the extensions page)"
+    exit 1
+fi
+
+# The path goes into JSON: escape backslashes and double quotes; a control character in it is refused
+if [[ $HOST_PATH =~ [[:cntrl:]] ]]; then
+    echo "The host path contains a control character; move the repo to a plain path: $HOST_PATH"
+    exit 1
+fi
+HOST_PATH_JSON=${HOST_PATH//\\/\\\\}
+HOST_PATH_JSON=${HOST_PATH_JSON//\"/\\\"}
+
+# The browser starts host.py through its shebang with a minimal PATH: warn if that finds no Python 3.9+
+MIN_PATH=/usr/bin:/bin:/usr/sbin:/sbin
+read -r -a INTERP <<< "$(head -1 "$HOST_PATH" | sed 's/^#!//')"
+if PY_VERSION=$(env -i PATH="$MIN_PATH" "${INTERP[@]}" -c 'import sys; assert sys.version_info >= (3, 9); print(sys.version.split()[0])' 2>/dev/null); then
+    echo "Host interpreter: ${INTERP[*]} -> Python $PY_VERSION (with the browser's PATH $MIN_PATH)"
+else
+    echo "WARNING: with the browser's PATH ($MIN_PATH), '${INTERP[*]}' finds no Python 3.9 or newer, so the host won't start."
+    echo "         Install one there (macOS: xcode-select --install), or put a full interpreter path on host.py's first line."
 fi
 
 # Create manifest with correct extension origin
@@ -23,7 +46,7 @@ MANIFEST=$(cat <<EOF
 {
   "name": "$HOST_NAME",
   "description": "Tab Manager Native Messaging Host",
-  "path": "$HOST_PATH",
+  "path": "$HOST_PATH_JSON",
   "type": "stdio",
   "allowed_origins": [
     "chrome-extension://$EXT_ID/"

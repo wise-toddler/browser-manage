@@ -1,5 +1,6 @@
 """Tool registry: each module registers its tools with @tool; server.py lists and dispatches from REGISTRY."""
 
+import contextlib
 import json
 import os
 import stat
@@ -10,7 +11,7 @@ from typing import Any
 
 from mcp.types import Tool, TextContent
 
-from ipc import BASE_DIR
+from ipc import BASE_DIR, private_dir
 
 # profile param of extension-backed tools: not in `required`, but ipc refuses a call without it
 PROFILE_PROP = {
@@ -25,8 +26,12 @@ TAB_IDS = {"type": "array", "items": {"type": "integer"}}
 TAB_ID = {"tab_id": {"type": "integer", "description": "Chrome tab ID"}}
 REF_PROP = {"ref": {"type": ["string", "integer"], "description": "Element ref from browser_read_page / browser_find (e.g. 12 or 'ref_12')"}}
 
-# A tool handler: args -> content list
+# A tool handler: args -> content list (a Failed list when the call failed)
 Handler = Callable[[dict], Awaitable[list]]
+
+
+class Failed(list):
+    """Content of a failed tool call: server.py sends it with MCP isError set, browser_batch counts the step as failed."""
 
 
 @dataclass
@@ -59,7 +64,7 @@ async def dispatch(name: str, arguments: dict) -> list:
     """Run a registered tool (also used by tools that compose others)."""
     entry = REGISTRY.get(name)
     if not entry:
-        return [text(f"Error: unknown tool: {name}")]
+        return fail(f"Error: unknown tool: {name}")
     return await entry.handler(arguments or {})
 
 
@@ -73,6 +78,14 @@ def as_json(obj: Any, indent: int | None = 2) -> list:
     return [text(json.dumps(obj, indent=indent))]
 
 
+def fail(message: str, result: Any = None) -> Failed:
+    """A failed call's content: the 'Error: ...' text first, then the error's other fields (retryable, frozen...) as JSON."""
+    out = Failed([text(message)])
+    if isinstance(result, dict) and (extra := {k: v for k, v in result.items() if k != "error"}):
+        out.append(text(json.dumps(extra)))
+    return out
+
+
 def ext_error(result: Any, expect: type | tuple[type, ...] = object) -> str | None:
     """'Error: ...' text when an extension call returned {error} or not an `expect` instance, else None."""
     if isinstance(result, dict) and "error" in result:
@@ -82,40 +95,78 @@ def ext_error(result: Any, expect: type | tuple[type, ...] = object) -> str | No
     return None
 
 
+def as_list(value: Any) -> list:
+    """value when it is a list, else [] (extension fields that should hold a list)."""
+    return value if isinstance(value, list) else []
+
+
+def tab_list(result: Any) -> list[dict]:
+    """A getTabs answer as tab dicts with an int id, string url and title, and groupInfo a dict or None (others dropped)."""
+    return [{**t, "url": t.get("url") or "", "title": t.get("title") or "",
+             "groupInfo": t.get("groupInfo") if isinstance(t.get("groupInfo"), dict) else None}
+            for t in as_list(result) if isinstance(t, dict) and isinstance(t.get("id"), int)]
+
+
 def tab_id_error(args: dict) -> str | None:
     """'Error: ...' text when args has no integer tab_id, else None."""
     return None if isinstance(args.get("tab_id"), int) else "Error: tab_id (integer) is required"
 
 
-def out_path_error(path: str) -> str | None:
-    """'Error: ...' text when an out_path isn't an absolute path in an existing directory, else None."""
-    if os.path.isabs(path) and os.path.isdir(os.path.dirname(path)):
-        return None
-    return f"Error: out_path must be an absolute path in an existing directory: {path}"
+def path_policy_error(path: str) -> str | None:
+    """Why a caller-given path is off limits to read or write (hidden, or inside ~/Library), else None."""
+    library = os.path.join(os.path.expanduser("~"), "Library").casefold()
+    # The path as given (.. resolved) and where its symlinks lead: neither may be a dotfile/dotdir or under ~/Library
+    for p in {os.path.abspath(path), os.path.realpath(path)}:
+        if any(part.startswith(".") for part in p.split(os.sep)):
+            return "it is hidden or inside a hidden folder (a path part starts with '.')"
+        if p.casefold() == library or p.casefold().startswith(library + os.sep):
+            return "it is inside ~/Library"
+    return None
 
 
-def write_out(path: str, data: bytes) -> str | None:
-    """Write data to path (new files 0600), never through a symlink or into a special or hard-linked file; 'Error: ...' text or None."""
+def out_path_error(path: str, overwrite: bool = False) -> str | None:
+    """'Error: ...' text when an output path isn't allowed (see write_out), else None."""
+    if os.path.isabs(path) and (why := path_policy_error(path)):
+        return f"Error: refusing to write {path}: {why}"
+    if not (os.path.isabs(path) and os.path.isdir(os.path.dirname(path))):
+        return f"Error: out_path must be an absolute path in an existing directory: {path}"
+    if os.path.lexists(path) and not overwrite:
+        return f"Error: {path} already exists; pass overwrite=true to replace it"
+    return None
+
+
+def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False) -> str | None:
+    """Write data to path (new files 0600); 'Error: ...' text or None. own: a file the server made in its run dir."""
+    # Caller-given paths: never a hidden or ~/Library path, never over an existing file unless overwrite
+    if not own and (why := path_policy_error(path)):
+        return f"Error: refusing to write {path}: {why}"
     # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them
     if os.path.islink(path):
         return f"Error: refusing to write {path}: it is a symlink"
+    existed = os.path.lexists(path)
     try:
-        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open; O_EXCL: no overwrite
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | (0 if overwrite or own else os.O_EXCL), 0o600)
         with os.fdopen(fd, "wb") as f:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
                 return f"Error: refusing to write {path}: not a regular file, or it has other hard links"
             f.truncate()
             f.write(data)
+    except FileExistsError:
+        return f"Error: {path} already exists; pass overwrite=true to replace it"
     except OSError as e:
+        # A file this call created doesn't stay behind empty or half-written
+        if not existed:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
         return f"Error: could not write {path}: {e.strerror or e}"
     return None
 
 
 def new_tmp_file(prefix: str, suffix: str) -> str:
-    """A new empty 0600 file in BASE_DIR named prefix<random>suffix: unguessable, so nothing can be planted there first."""
-    fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=BASE_DIR)
+    """A new empty 0600 file named prefix<random>suffix in the private runtime dir (created if missing)."""
+    fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=private_dir(BASE_DIR))
     os.close(fd)
     return path
 
@@ -123,7 +174,7 @@ def new_tmp_file(prefix: str, suffix: str) -> str:
 def ext_result(result: Any) -> list:
     """Return extension result as JSON, or its error text."""
     err = ext_error(result)
-    return [text(err)] if err else as_json(result)
+    return fail(err, result) if err else as_json(result)
 
 
 def unwrap(value: Any, kind: type) -> Any:

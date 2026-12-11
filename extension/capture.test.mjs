@@ -161,7 +161,11 @@ try {
   const m = await setViewport(2, { width: 390, height: 844, mobile: true });
   assert.strictEqual(m.measured.touch, true);
   assert.deepStrictEqual((await setViewport(2, {})).viewport, { width: 390, height: 844, dpr: 1, mobile: true }, 'status');
-  assert.match((await setViewport(2, { width: 50, height: 50 })).error, /100\.\.5000/);
+  assert.match((await setViewport(2, { width: 50, height: 50 })).error, /100\.\.7680/);
+  // Oversized requests are refused before the browser renders them (a 40000px viewport plus a screenshot crashed Edge)
+  assert.match((await setViewport(2, { width: 40000, height: 40000 })).error, /100\.\.7680/);
+  assert.match((await screenshotTab(2, { clip: { x: 0, y: 0, width: 40000, height: 100 } })).error, /too large for one image/);
+  assert.match((await screenshotTab(2, { selector: 'body' })).error, /capture area \d+x20000 CSS px at dpr \d+ is too large/);
   // Visible tab: the plain capture path follows the override too
   await setViewport(1, { width: 1440, height: 900 });
   r = await shot(1, {});

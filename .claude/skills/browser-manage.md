@@ -44,7 +44,7 @@ Manage tabs across all connected Chrome and Edge profiles via the `browser-manag
 mcp-call browser-manage browser_list_profiles
 mcp-call browser-manage browser_get_tabs_ext --profile=work
 mcp-call browser-manage browser_get_memory --profile=personal
-mcp-call browser-manage browser_get_stale_tabs --threshold_hours=1
+mcp-call browser-manage browser_get_stale_tabs --profile=work --threshold_hours=1
 mcp-call browser-manage browser_search_all_tabs --query=github
 ```
 

@@ -21,6 +21,10 @@ export const isDebuggerUnavailable = e => isForeignFrameError(e) || isDebuggerMi
 export const unavailableReason = e => (isDebuggerMissing(e) ? 'no debugger in this browser' : "debugger blocked by another extension's frame");
 // The answer of a call that can't work without the debugger, in a browser that has none
 export const noDebuggerResult = what => ({ error: `${what} needs the debugger, which this browser doesn't have`, unsupported: true });
+// The same for a refusal error e (isDebuggerUnavailable): no debugger here, or this tab blocks it. Every module's
+// "needs the debugger" answer comes from these two, so the wording and the unsupported flag are the same everywhere
+export const debuggerRefusal = (what, e) => (isDebuggerMissing(e) ? noDebuggerResult(what)
+  : { error: `${what} needs the debugger, which is blocked by another extension's frame in this tab` });
 
 // Debugger events and detaches, for every tab (fn gets ({ tabId }, method, params) / ({ tabId })). onDebuggerEvent
 // returns the unsubscribe
@@ -38,13 +42,17 @@ export const sendDebuggerCommand = (tabId, method, params) =>
 // infobar flicker, no re-attach cost) and detach after IDLE_DETACH_MS without use, unless pinned
 // (e.g. by a console/network capture). Refcounting keeps one call from detaching under another.
 // All of this is worker memory: after a worker restart a pinned tab's mode (viewport, capture, visible mode) is
-// forgotten here while Chrome may keep the attachment, which the next call on the tab adopts.
+// forgotten here while Chrome may keep the attachment; reconcile below detaches those at worker start.
 const IDLE_DETACH_MS = 30000;
+// A startup cleanup command on a leftover attachment: short, a tab blocked by a dialog must not hold up the first call
+const LEFTOVER_CMD_MS = 2000;
 const sessions = new Map(); // tabId -> session
 // JS dialogs (alert/confirm/prompt/beforeunload) open in a tab we're attached to. A dialog blocks the page, so
 // every command would just time out; with the Page domain on from attach, its opening is reported and known
 const dialogs = new Map(); // tabId -> { type, message, url }
 export const getDialog = tabId => dialogs.get(tabId) || null;
+// Forget a tab's dialog that Chrome says is no longer showing (its close event was missed, e.g. a navigation tore it down)
+export const clearDialog = tabId => { dialogs.delete(tabId); };
 const dialogError = d => `the page is showing a ${d.type} dialog ("${(d.message || '').slice(0, 120)}"), which blocks it; close it with browser_action action=dialog accept=true|false`;
 
 onDebuggerEvent(({ tabId }, method, params) => {
@@ -52,11 +60,34 @@ onDebuggerEvent(({ tabId }, method, params) => {
   else if (method === 'Page.javascriptDialogClosed') dialogs.delete(tabId);
 });
 
+// Page-level leftovers of a mode that a detach doesn't undo (visible mode's spoof in the live page): expressions
+// modules register at import, run on each leftover attachment before reconcile detaches it
+const leftoverCleanups = [];
+export const onLeftoverCleanup = expression => { leftoverCleanups.push(expression); };
+
+// Worker start: detach every attached tab, since no session can exist yet (acquire waits for this). Chrome may have
+// kept attachments of ours across a worker restart, with their infobar, emulation and screencast, which nothing
+// here owns any more. Detach only ever ends this extension's own attachment (one held by DevTools or another
+// extension is refused, as is a tab we're not attached to), so trying every attached target is safe whether or not
+// Chrome kept ours, and whoever else is attached
+async function reconcile() {
+  if (!api?.getTargets) return;
+  const targets = await withTimeout(api.getTargets(), CDP_TIMEOUT_MS, 'debugger targets');
+  await Promise.all(targets.filter(t => t.attached && t.tabId != null).map(async ({ tabId }) => {
+    for (const expression of leftoverCleanups) {
+      await withTimeout(api.sendCommand({ tabId }, 'Runtime.evaluate', { expression }), LEFTOVER_CMD_MS, 'leftover cleanup').catch(() => {});
+    }
+    await api.detach({ tabId }).catch(() => {});
+  }));
+}
+const reconciled = reconcile().catch(e => console.warn('debugger reconcile failed:', e?.message));
+
 async function acquire(tabId) {
   if (!api) throw new DebuggerMissingError(MISSING);
+  await reconciled;
   let s = sessions.get(tabId);
   if (!s) {
-    s = { tabId, refs: 0, pins: 0, attached: false, attaching: null, idleTimer: null, dropAfter: false };
+    s = { tabId, refs: 0, pinners: new Set(), attached: false, attaching: null, idleTimer: null, dropAfter: false };
     sessions.set(tabId, s);
   }
   clearTimeout(s.idleTimer);
@@ -69,7 +100,7 @@ async function acquire(tabId) {
     return s;
   } catch (e) {
     s.refs--;
-    if (!s.refs && !s.pins && sessions.get(tabId) === s) sessions.delete(tabId);
+    if (!s.refs && !s.pinners.size && sessions.get(tabId) === s) sessions.delete(tabId);
     throw e;
   }
 }
@@ -104,10 +135,10 @@ function attach(s) {
 
 function release(s, { keep = true } = {}) {
   s.refs = Math.max(0, s.refs - 1);
-  if (s.refs || s.pins) return;
+  if (s.refs || s.pinners.size) return;
   if (!keep || s.dropAfter) { detachNow(s); return; }
   clearTimeout(s.idleTimer);
-  s.idleTimer = setTimeout(() => { if (!s.refs && !s.pins) detachNow(s); }, IDLE_DETACH_MS);
+  s.idleTimer = setTimeout(() => { if (!s.refs && !s.pinners.size) detachNow(s); }, IDLE_DETACH_MS);
 }
 
 function detachNow(s) {
@@ -155,26 +186,33 @@ export async function withDebugger(tabId, fn, { keep = true, allowDialog = false
   }
 }
 
-// The value of an expression evaluated in the page (by value); undefined when it threw
+// The value of an expression evaluated in the page (by value). Rejects with the page's own error when it threw
+// (first line, no stack), so callers report that instead of failing on an undefined value
 export const evalValue = (cmd, expression, extra = {}) =>
-  cmd('Runtime.evaluate', { expression, returnByValue: true, ...extra }).then(r => r.result?.value);
+  cmd('Runtime.evaluate', { expression, returnByValue: true, ...extra }).then(r => {
+    const x = r.exceptionDetails;
+    if (x) throw new Error(`page script failed: ${(x.exception?.description || x.text || 'unknown error').split('\n')[0]}`);
+    return r.result?.value;
+  });
 
 // The smallest screencast that still makes the renderer produce frames for a hidden tab (paint, visible mode)
 export const SCREENCAST_TINY = { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 };
 // Screencast frames must be acknowledged or the browser stops sending them
 export const ackFrame = (tabId, params) => sendDebuggerCommand(tabId, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
 
-// Hold a tab's session open regardless of idle time (for upcoming console/network capture)
-export async function pin(tabId) {
+// Hold a tab's session open regardless of idle time, for owner (the mode that needs it: 'capture', 'viewport',
+// 'visible'). An owner holds at most one pin on a session and only its own unpin ends it, so an unpin from an owner
+// whose pin went with an earlier session (detached meanwhile) can't drop another owner's pin on the new one
+export async function pin(tabId, owner) {
+  if (!owner) throw new Error('pin needs an owner');
   const s = await acquire(tabId);
-  s.pins++;
+  s.pinners.add(owner);
   release(s);
 }
 
-export function unpin(tabId) {
+export function unpin(tabId, owner) {
   const s = sessions.get(tabId);
-  if (!s || !s.pins) return;
-  s.pins--;
+  if (!s || !s.pinners.delete(owner)) return;
   s.refs++;
   // A pin ending (viewport reset, capture stopped) means the caller is done: drop the infobar now, not after idle
   release(s, { keep: false });
@@ -184,4 +222,10 @@ export function unpin(tabId) {
 export async function inPage(tabId, func, args, ms = CDP_TIMEOUT_MS, world = 'MAIN') {
   const [r] = await withTimeout(chrome.scripting.executeScript({ target: { tabId }, world, func, args }), ms, 'executeScript');
   return r?.result;
+}
+
+// The same in the main world of every frame of the tab that takes scripts (iframes included): one result per frame
+export async function inEveryFrame(tabId, func, args = [], ms = CDP_TIMEOUT_MS) {
+  const rs = await withTimeout(chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func, args }), ms, 'executeScript');
+  return rs.map(r => r?.result);
 }

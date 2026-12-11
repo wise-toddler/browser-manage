@@ -4,8 +4,13 @@ import base64
 import binascii
 import json
 
-from ipc import send_extension_command
-from tools import tool, schema, text, as_json, ext_result, out_path_error, write_out, TAB_ID
+from ipc import CDP_S, TRANSFER_S, send_extension_command
+from tools import tool, schema, text, fail, as_json, ext_result, out_path_error, write_out, TAB_ID
+
+# Default and range of a script's run time; the extension clamps the same way (script.js)
+SCRIPT_TIMEOUT_MS = 8000
+SCRIPT_TIMEOUT_MIN_MS = 1000
+SCRIPT_TIMEOUT_MAX_MS = 60000
 
 
 @tool("browser_run_script", "Run JavaScript in a tab's page context (like the DevTools console) "
@@ -19,46 +24,50 @@ from tools import tool, schema, text, as_json, ext_result, out_path_error, write
       "Allowed on all sites by default; the allowlist can be narrowed from the extension popup. Every run is logged.", schema({
     **TAB_ID,
     "code": {"type": "string", "description": "JS: last expression is the result; top-level await and return both work"},
-    "timeout_ms": {"type": "integer", "description": "Max run time, 1000-60000", "default": 8000},
-    "out_path": {"type": "string", "description": "Absolute file path: write the full result there (a string result as-is, anything else as JSON) and return only a summary"},
+    "timeout_ms": {"type": "integer", "description": f"Max run time, {SCRIPT_TIMEOUT_MIN_MS}-{SCRIPT_TIMEOUT_MAX_MS}", "default": SCRIPT_TIMEOUT_MS},
+    "out_path": {"type": "string", "description": "Absolute file path: write the full result there (a string result as-is, anything else as JSON) and return only a summary. "
+                 "Not a hidden path or under ~/Library"},
+    "overwrite": {"type": "boolean", "description": "With out_path: replace an existing file (refused otherwise)", "default": False},
     "out_encoding": {"type": "string", "enum": ["text", "base64"], "description": "With out_path: base64 decodes a base64 string result into bytes", "default": "text"},
 }, ["tab_id", "code"]))
-async def run_script(args):
+async def run_script(args: dict) -> list:
     tab_id, code = args.get("tab_id"), args.get("code")
     if not isinstance(tab_id, int) or not isinstance(code, str) or not code:
-        return [text("Error: tab_id (integer) and code (non-empty string) are required")]
+        return fail("Error: tab_id (integer) and code (non-empty string) are required")
     # Allowlist is enforced inside the extension against the tab's real hostname
-    timeout_ms = min(max(int(args.get("timeout_ms") or 8000), 1000), 60000)
-    out_path = args.get("out_path")
-    if out_path and (err := out_path_error(out_path)):
-        return [text(err)]
-    # IPC wait outlives the script timeout so the extension's own timeout/frozen error comes back, not ours
-    # (plus time to move a big result when it goes to a file)
+    timeout_ms = min(max(int(args.get("timeout_ms") or SCRIPT_TIMEOUT_MS), SCRIPT_TIMEOUT_MIN_MS), SCRIPT_TIMEOUT_MAX_MS)
+    out_path, overwrite = args.get("out_path"), bool(args.get("overwrite"))
+    if out_path and (err := out_path_error(out_path, overwrite)):
+        return fail(err)
+    # IPC wait outlives the script timeout (plus a debugger attach and the frozen-tab probe) so the extension's own
+    # timeout/frozen error comes back, not ours; plus time to move a big result when it goes to a file
     result = send_extension_command("runScript", {"tabId": tab_id, "code": code, "timeoutMs": timeout_ms, "full": bool(out_path)},
-                                    timeout=timeout_ms / 1000 + (40 if out_path else 10), profile=args.get("profile"))
-    if not out_path or not isinstance(result, dict) or "error" in result:
+                                    timeout=timeout_ms / 1000 + CDP_S + 2 + (TRANSFER_S if out_path else 0), profile=args.get("profile"))
+    if isinstance(result, dict) and "error" in result:
+        return fail(f"Error: {result['error']}", result)
+    if not out_path or not isinstance(result, dict):
         return as_json(result)
-    return [text(_write_result(result, out_path, args.get("out_encoding") or "text"))]
+    return _write_result(result, out_path, args.get("out_encoding") or "text", overwrite)
 
 
-def _write_result(result: dict, path: str, encoding: str) -> str:
-    """Write a run_script result to `path`; a one-line summary (or the error) back."""
+def _write_result(result: dict, path: str, encoding: str, overwrite: bool) -> list:
+    """Write a run_script result to `path`; a one-line JSON summary back (or the error)."""
     value = result.get("result")
     if encoding == "base64":
         if not isinstance(value, str):
-            return f"Error: out_encoding=base64 needs a string result, got {result.get('type')}"
+            return fail(f"Error: out_encoding=base64 needs a string result, got {result.get('type')}")
         try:
             data = base64.b64decode(value.split(",", 1)[1] if value.startswith("data:") else value, validate=True)
         except (binascii.Error, ValueError) as e:
-            return f"Error: result is not valid base64: {e}"
+            return fail(f"Error: result is not valid base64: {e}")
     else:
         data = (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).encode("utf-8")
-    if (err := write_out(path, data)):
-        return err
+    if (err := write_out(path, data, overwrite)):
+        return fail(err)
     extra = {k: v for k, v in result.items() if k in ("woke", "truncated", "length", "mode")}
-    return json.dumps({"path": path, "bytes": len(data), "type": result.get("type"), **extra})
+    return [text(json.dumps({"path": path, "bytes": len(data), "type": result.get("type"), **extra}))]
 
 
 @tool("browser_script_info", "Read-only: the script allowlist and the last 20 script runs (url, code, ok/error).", schema())
-async def script_info(args):
+async def script_info(args: dict) -> list:
     return ext_result(send_extension_command("getScriptInfo", {}, profile=args.get("profile")))

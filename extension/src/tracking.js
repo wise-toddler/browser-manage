@@ -1,6 +1,7 @@
 // --- Tab time tracking, decision log, domain stats, periodic checkpoint ---
+// tabs.js imports this module (its closes are logged as the extension's), so this one doesn't import tabs.js: the
+// listing callers pass in the tabs (getTabs) themselves
 import { getDomainFromUrl } from './util.js';
-import { getTabs } from './tabs.js';
 import { tabFeatures } from './shared.js';
 
 // All mutable module state lives here; storage writes go only through the Persistence section below
@@ -52,7 +53,7 @@ function newTrackingEntry(tab) {
 }
 
 // --- Persistence: one writer per storage key ---
-// 'tabTracking' is written only by persistTracking; 'decisionLog' + 'domainStats' only by flushDecisions
+// 'tabTracking' + 'activeTabId' are written only by persistTracking; 'decisionLog' + 'domainStats' only by flushDecisions
 
 function persistTracking() {
   // Batch writes: at most one per 5s, at most 5s after a change (a debounce that restarted on every change never
@@ -60,7 +61,11 @@ function persistTracking() {
   if (state.persistTimer) return;
   state.persistTimer = setTimeout(() => {
     state.persistTimer = null;
-    chrome.storage.local.set({ tabTracking: state.tabTracking });
+    // activeTabId goes with the entries: a restarted worker must know whose focus (focusStartedAt) is still running.
+    // A failed write (quota) is logged; the next change writes everything again
+    Promise.resolve()
+      .then(() => chrome.storage.local.set({ tabTracking: state.tabTracking, activeTabId: state.activeTabId }))
+      .catch(e => console.error('tab tracking save failed', e));
   }, 5000);
 }
 
@@ -165,10 +170,11 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 // the listeners above may already have added entries, which a late storage load must not wipe; stored entries
 // whose tab is gone are dropped (tab ids are reused after a browser restart, so a new tab would inherit them)
 async function initTracking() {
-  const { tabTracking: stored = {} } = await chrome.storage.local.get('tabTracking');
+  const { tabTracking: stored = {}, activeTabId: storedActive = null } = await chrome.storage.local.get(['tabTracking', 'activeTabId']);
   const tabs = await chrome.tabs.query({});
   const live = new Set(tabs.map(t => String(t.id)));
   for (const [id, e] of Object.entries(stored)) if (live.has(id) && !state.tabTracking[id]) state.tabTracking[id] = e;
+  restoreFocus(stored, storedActive);
   for (const tab of tabs) {
     if (!state.tabTracking[tab.id]) {
       state.tabTracking[tab.id] = newTrackingEntry(tab);
@@ -181,6 +187,25 @@ async function initTracking() {
   persistTracking();
 }
 initTracking().catch(e => console.error('tab tracking init failed', e));
+
+// A focus that was running when the worker stopped (focusStartedAt of the stored active tab) must end exactly once:
+// with no activation since the restart it is still running, so activeTabId comes back with it and the next
+// activation ends it; an activation that already came in (it is what woke the worker) ended it then. Any other
+// running focus in storage has no known end: dropped, since it would otherwise count until the tab closes
+function restoreFocus(stored, storedActive) {
+  for (const [id, e] of Object.entries(stored)) {
+    if (state.tabTracking[id] !== e || !e.focusStartedAt) continue; // a live entry won, or no focus was running
+    if (Number(id) === storedActive && state.activeTabId == null) {
+      state.activeTabId = storedActive;
+      continue;
+    }
+    if (Number(id) === storedActive) {
+      const endedAt = state.tabTracking[state.activeTabId]?.focusStartedAt ?? Date.now();
+      e.totalFocusMs = (e.totalFocusMs || 0) + Math.max(0, endedAt - e.focusStartedAt);
+    }
+    e.focusStartedAt = null;
+  }
+}
 
 // Full feature vector of a tab, as logged with each decision: the shared features (the popup's classifier reads
 // them back) rounded, plus a few logged-only fields
@@ -204,8 +229,11 @@ function extractFeatures(tabId) {
     hasOpener: entry.openerTabId !== null,
     openerDomain: entry.openerDomain || '',
     domainTabCount: f.domainTabCount,
+    // Another tab on the same domain is open: not the exact-URL duplicate rule (shared.js duplicateKey). The stored
+    // key keeps its old name, since logged decisions and analysis.py read it
     isDuplicate: f.domainTabCount > 1,
     redirectCount: f.redirectCount,
+    // Not tracked: always false in logged decisions (analysis.py fills it from the live tab instead)
     isGrouped: false,
   };
 }
@@ -267,8 +295,8 @@ export async function recordCleanupResult(kept = [], closed = []) {
   return { data: { recorded: true, kept: kept.length, closed: closed.length } };
 }
 
-export async function getTabActivity() {
-  const tabs = await getTabs();
+// tabs: the open tabs as getTabs lists them
+export function getTabActivity(tabs) {
   const now = Date.now();
   return tabs.map(t => {
     const tracking = state.tabTracking[t.id] || { createdAt: now, lastVisitedAt: now };
@@ -282,8 +310,8 @@ export async function getTabActivity() {
   });
 }
 
-export async function getStaleTabs(thresholdHours = 2) {
-  const activity = await getTabActivity();
+export function getStaleTabs(tabs, thresholdHours = 2) {
+  const activity = getTabActivity(tabs);
   const thresholdMs = thresholdHours * 3600000;
   const now = Date.now();
   return activity.filter(t => {

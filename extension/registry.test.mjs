@@ -1,6 +1,7 @@
 // Run: node extension/registry.test.mjs
 // Imports the service worker modules against a minimal chrome stub; checks the action registry and the focus gate.
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 
 const calls = [];
 const reloaded = new Set();
@@ -29,7 +30,11 @@ globalThis.chrome = {
     onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(),
     query: (q, cb) => { cb?.(tabList); return Promise.resolve(tabList); },
     update: async (id, props) => { calls.push(['tabs.update', id, props]); return { id, windowId: 1 }; },
-    create: async (props) => { calls.push(['tabs.create', props]); return { id: 99 }; },
+    create: async (props) => {
+      calls.push(['tabs.create', props]);
+      if (props.url === 'bad:url') throw new Error('Invalid url: bad:url');
+      return { id: 99 };
+    },
     get: async id => ({ id, windowId: 1, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
       status: id === 7 && !reloaded.has(7) ? 'unloaded' : 'complete', discarded: false }),
     reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
@@ -42,7 +47,7 @@ globalThis.chrome = {
   alarms: { create() {}, onAlarm: { addListener: fn => { alarmListener = fn; } } },
   debugger: {
     onDetach: listener(), onEvent: listener(),
-    // Memory scans: count attaches in flight, then refuse (the scan reads that as 0 MB)
+    // Memory scans: count attaches in flight, then refuse (the scan reports that tab as unmeasured)
     attach: async ({ tabId }) => {
       attaching.tabs.push(tabId);
       attaching.max = Math.max(attaching.max, ++attaching.now);
@@ -56,13 +61,23 @@ globalThis.chrome = {
 
 const { ACTIONS, dispatch } = await import('./src/main.js');
 
-// Every action the old background.js handled (native switch + popup listener)
+// Every action the old background.js handled (native switch + popup listener), minus the pending-changes preview
+// (previewChanges, applyChanges, getPendingChanges, updatePendingChanges): nothing could fill it, so it was removed
 const OLD_NATIVE = ['ping', 'getTabs', 'getTabsWithMemory', 'getTabMetrics', 'closeTabs', 'action', 'reloadExtension',
-  'screenshot', 'runScript', 'getScriptInfo', 'openTabs', 'createGroup', 'addToGroup', 'previewChanges', 'applyChanges',
+  'screenshot', 'runScript', 'getScriptInfo', 'openTabs', 'createGroup', 'addToGroup',
   'getTabActivity', 'getStaleTabs', 'getDecisionLog', 'getDomainStats', 'getTabTracking', 'recordCleanupResult'];
-const OLD_POPUP = ['getPendingChanges', 'updatePendingChanges', 'applyChanges', 'getTabs', 'getTabsWithMemory',
-  'getDecisionLog', 'getDomainStats', 'getTabTracking'];
-for (const a of new Set([...OLD_NATIVE, ...OLD_POPUP])) assert(typeof ACTIONS[a] === 'function', `missing action ${a}`);
+const OLD_POPUP = ['getTabs', 'getTabsWithMemory', 'getDecisionLog', 'getDomainStats', 'getTabTracking'];
+for (const a of ['previewChanges', 'applyChanges', 'getPendingChanges', 'updatePendingChanges']) assert(!(a in ACTIONS), `${a} is gone`);
+for (const a of new Set([...OLD_NATIVE, ...OLD_POPUP])) assert(typeof ACTIONS[a]?.run === 'function', `missing action ${a}`);
+// Every action declares whether it works inside the page (dispatch derives the browser-page and unloaded-tab guards from it)
+for (const [name, a] of Object.entries(ACTIONS)) {
+  assert.deepStrictEqual(Object.keys(a).sort(), ['inPage', 'run'], `${name}: { inPage, run }`);
+  assert(typeof a.inPage === 'boolean' || typeof a.inPage === 'function', `${name}: inPage must be true, false or a function of the payload`);
+}
+// browser_action's sub-actions: the MCP schema offers exactly the ones the extension handles
+const { SUB_ACTION_NAMES } = await import('./src/actions.js');
+const pyEnum = JSON.parse(readFileSync(new URL('../mcp-server/tools/actions.py', import.meta.url), 'utf8').match(/"action": \{"type": "string", "enum": (\[[^\]]*\])/)[1]);
+assert.deepStrictEqual([...pyEnum].sort(), [...SUB_ACTION_NAMES].sort(), 'tools/actions.py enum vs actions.js sub-actions');
 assert.deepStrictEqual(await dispatch('ping'), 'pong');
 assert.match((await dispatch('nope')).error, /Unknown action: nope/);
 
@@ -92,13 +107,20 @@ assert.strictEqual(r.tabs[0].tabId, 99);
 assert.strictEqual(focusCalls().length, 0);
 // Opens in the focused normal window, not just the first one listed
 assert.strictEqual(calls.find(([w]) => w === 'tabs.create')[1].windowId, 1);
+// A refused URL doesn't hide the tabs already opened: they're reported with the failure listed; none opened is an error
+r = await dispatch('openTabs', { urls: ['https://example.com/', 'bad:url'] }, native);
+assert.deepStrictEqual([r.opened, r.tabIds, r.failed, r.error], [1, [99], [{ url: 'bad:url', error: 'Invalid url: bad:url' }], undefined], JSON.stringify(r));
+r = await dispatch('openTabs', { urls: ['bad:url'] }, native);
+assert.deepStrictEqual([r.opened, /no tab opened: bad:url: Invalid url/.test(r.error)], [0, true], JSON.stringify(r));
 
 // Browser pages: openTabs passes any scheme through; in-page actions get a clear refusal, tab-level ones still run
 r = await dispatch('openTabs', { urls: ['edge://settings/system/managePerformance'] }, native);
 assert.strictEqual(r.opened, 1);
-for (const [a, p] of [['screenshot', {}], ['readPage', {}], ['runScript', { code: '1' }], ['action', { action: 'click', ref: 1 }]]) {
+// Sub-actions that attach the debugger (reload, paint, dialog, visible) are in-page too
+for (const [a, p] of [['screenshot', {}], ['readPage', {}], ['runScript', { code: '1' }], ['action', { action: 'click', ref: 1 }],
+  ...['reload', 'paint', 'dialog', 'visible'].map(sub => ['action', { action: sub }]), ['getTabMetrics', {}]]) {
   r = await dispatch(a, { tabId: 6, ...p }, native);
-  assert.ok(r.browserPage && /browser page/.test(r.error), `${a} on edge:// should be refused clearly`);
+  assert.ok(r.browserPage && /browser page/.test(r.error), `${a} ${p.action || ''} on edge:// should be refused clearly`);
 }
 calls.length = 0;
 r = await dispatch('action', { tabId: 6, action: 'navigate', url: 'https://example.com/' }, native);
@@ -108,10 +130,10 @@ assert.deepStrictEqual(['edge://newtab/', 'chrome://settings', 'about:blank', 'h
   [true, true, false, true, false]);
 
 // P1 page actions
-for (const a of ['readPage', 'findInPage', 'getPageText', 'waitFor', 'uploadFiles']) assert(typeof ACTIONS[a] === 'function', `missing action ${a}`);
+for (const a of ['readPage', 'findInPage', 'getPageText', 'waitFor', 'uploadFiles']) assert(typeof ACTIONS[a]?.run === 'function', `missing action ${a}`);
 
 // A tab restored at browser start but never loaded is loaded (once) before an in-page action touches it
-ACTIONS.getPageText = async () => ({ text: 'hi' });
+ACTIONS.getPageText.run = async () => ({ text: 'hi' });
 let u = await dispatch('getPageText', { tabId: 7 });
 assert.deepStrictEqual([u.text, /had not loaded/.test(u.loaded)], ['hi', true], JSON.stringify(u));
 assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
@@ -120,7 +142,7 @@ assert.strictEqual(u.loaded, undefined, 'a loaded tab is not reloaded again');
 assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
 // Popup messages: a failing handler replies { error }, not nothing (the popup took that for success)
 const fromPopup = (message) => new Promise(res => { assert.strictEqual(popupListener(message, {}, res), true); });
-ACTIONS.failing = () => { throw new Error('boom'); };
+ACTIONS.failing = { inPage: false, run: () => { throw new Error('boom'); } };
 assert.deepStrictEqual(await fromPopup({ action: 'failing' }), { error: 'boom' });
 assert.strictEqual(await fromPopup({ action: 'ping' }), 'pong');
 
@@ -143,7 +165,12 @@ const mem = await dispatch('getTabsWithMemory');
 assert.strictEqual(mem.tabs.length, 13);
 assert.deepStrictEqual(attaching.tabs.sort(), Array.from({ length: 10 }, (_, i) => 50 + i));
 assert.ok(attaching.max <= 4, `attach concurrency ${attaching.max}`);
-assert.ok(mem.tabs.every(t => t.memory_mb === 0 && t.hog === false && t.hog_reason === null), 'same shape for every tab');
+// Skipped tabs hold 0 MB; a refused one is null with the reason, never a plausible 0 MB, and sorts last
+const skipped = mem.tabs.filter(t => t.id < 50), refused = mem.tabs.filter(t => t.id >= 50);
+assert.ok(skipped.every(t => t.memory_mb === 0 && t.hog === false && t.hog_reason === null && !t.memory_error), JSON.stringify(skipped));
+assert.ok(refused.every(t => t.memory_mb === null && t.memory_error === 'refused in test' && t.hog === false), JSON.stringify(refused));
+assert.deepStrictEqual(mem.tabs.slice(-10).map(t => t.memory_mb), Array(10).fill(null));
+assert.deepStrictEqual([mem.total_memory_mb, mem.unmeasured_count], [0, 10]);
 tabList = [];
 
 console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, one native port, bounded memory scan)`);

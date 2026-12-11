@@ -1,4 +1,4 @@
-#!/opt/homebrew/bin/python3.13
+#!/usr/bin/env python3
 """Native messaging host for Tab Manager extension."""
 
 # Annotations stay strings: this file must also run on the macOS system Python (3.9)
@@ -12,23 +12,57 @@ import time
 import fcntl
 import socket
 import selectors
+import stat
 import tempfile
 import traceback
 import atexit
 import contextlib
 from collections.abc import Callable
+from typing import cast
 
-# All paths live under one dir; TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
-BASE_DIR = os.environ.get("TAB_MANAGER_DIR", "/tmp")
+# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_host_frames checks they match
+def runtime_dir() -> str:
+    """The private per-user dir for the registry, its lock, sockets, host log and default output files."""
+    # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
+    if os.environ.get("TAB_MANAGER_DIR"):
+        return os.environ["TAB_MANAGER_DIR"]
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/tab-manager")
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        return os.path.join(os.environ["XDG_RUNTIME_DIR"], "tab-manager")
+    return os.path.expanduser("~/.local/state/tab-manager")
+
+
+def private_dir(path: str) -> str:
+    """`path`, created 0700 if missing; PermissionError unless it is a real directory owned by this user (then made 0700)."""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise PermissionError(f"{path} is not a directory owned by this user; refusing to use it")
+    if st.st_mode & 0o077:
+        os.chmod(path, 0o700)
+    return path
+
+
+# All paths live under one private dir (sockets too, unless their path would be too long)
+BASE_DIR = runtime_dir()
 LOG_FILE = os.path.join(BASE_DIR, "tab-manager-host.log")
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
-PENDING_TTL_S = 120
+# Longer than any client waits for an answer (mcp-server ipc.MAX_TIMEOUT_S), so a slow answer still finds its client
+PENDING_TTL_S = 180
 # Ping the extension this often; registry last_seen moves only on its pong
 HEARTBEAT_S = 30
 # A log past this size is moved to <log>.1 when a host starts (it gets a line per extension message)
 LOG_MAX_BYTES = 5 << 20
-# A socket request line can't grow past this without its newline (run_script code and upload payloads are far smaller)
-MAX_REQUEST_BYTES = 16 << 20
+# The browser closes the port on a host-to-extension message over 1MB, cutting off every client of the profile
+MAX_TO_EXTENSION_BYTES = 1 << 20
+# A frame length past this can only be a corrupt stream: the browser sends at most 64MB per message
+MAX_FROM_EXTENSION_BYTES = 64 << 20
+# A socket request line can't grow past this without its newline (anything over MAX_TO_EXTENSION_BYTES is refused anyway)
+MAX_REQUEST_BYTES = 2 << 20
+# AF_UNIX socket paths must stay under this many bytes (macOS; Linux allows 108); longer ones go to a short private dir
+SOCK_PATH_MAX = 104
+SOCK_FALLBACK_ROOT = "/tmp"
 
 
 def log(msg: str) -> None:
@@ -51,9 +85,11 @@ def set_nonblocking(fd: int) -> None:
     fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
 
 
-def send_message(message: dict) -> None:
-    """Send a message to stdout (native messaging protocol); exit if the port is dead."""
+def send_message(message: dict) -> bool:
+    """Send a message to stdout (native messaging protocol); False if it's over the browser's 1MB cap; exit if the port is dead."""
     encoded = json.dumps(message).encode('utf-8')
+    if len(encoded) > MAX_TO_EXTENSION_BYTES:
+        return False
     try:
         sys.stdout.buffer.write(struct.pack('=I', len(encoded)))
         sys.stdout.buffer.write(encoded)
@@ -61,6 +97,7 @@ def send_message(message: dict) -> None:
     except BrokenPipeError:
         log("Extension port broken (EPIPE), exiting")
         sys.exit(0)
+    return True
 
 
 def profile_name(name: object) -> str | None:
@@ -136,6 +173,10 @@ class Host:
         if len(self._inbuf) < 4:
             return None
         length = struct.unpack('=I', self._inbuf[:4])[0]
+        if length > MAX_FROM_EXTENSION_BYTES:
+            # Waiting for that many bytes would stall every reply behind it; a new host starts on the extension's reconnect
+            log(f"Frame length {length} is past {MAX_FROM_EXTENSION_BYTES}: the stream is corrupt, exiting")
+            sys.exit(1)
         if len(self._inbuf) < 4 + length:
             return None
         raw = bytes(self._inbuf[4:4 + length])
@@ -157,11 +198,15 @@ class Host:
         # Both end up in a file name
         browser = profile_name(browser) or 'unknown'
         safe_profile = ''.join(c if c.isalnum() else '-' for c in str(profile))[:32]
-        path = os.path.join(BASE_DIR, f"tab-manager-{browser}-{safe_profile}.sock")
+        name = f"tab-manager-{browser}-{safe_profile}.sock"
+        path = os.path.join(BASE_DIR, name)
         try:
+            if len(path.encode()) >= SOCK_PATH_MAX:
+                # A long home dir: the socket goes to a short private dir; the registry records where
+                path = os.path.join(private_dir(os.path.join(SOCK_FALLBACK_ROOT, f"tab-manager-{os.getuid()}")), name)
             self.open_listener(path)
         except OSError as e:
-            # e.g. a path past the 104-byte AF_UNIX limit: nobody could reach this host, so don't register it
+            # e.g. the fallback dir belongs to someone else: nobody could reach this host, so don't register it
             log(f"Can't listen on {path}: {e}")
             return
         self.identity = {"browser": browser, "profile": safe_profile}
@@ -203,19 +248,24 @@ class Host:
             self.sock_path = self.sock_ino = None
 
     def update_registry(self, browser: str, profile: str) -> None:
-        """Register this profile in the shared registry."""
+        """Register this profile in the shared registry; a failed write is logged, never fatal."""
         def put(r: dict) -> None:
             r[f"{browser}-{profile}"] = {"browser": browser, "profile": profile, "name": self.name, "sock": self.sock_path,
                                          "pid": os.getpid(), "last_seen": time.time()}
-        _edit_registry(put)
+        try:
+            _edit_registry(put)
+        except OSError as e:
+            # Disk full or the dir went away: connected clients keep being served, and the next pong tries again
+            log(f"Registry update failed: {e}")
 
     def remove_from_registry(self) -> None:
         """Remove this profile from the registry on exit."""
         if not self.identity:
             return
         # Only remove our own entry: a newer host for the same profile may already have replaced it
+        key = f"{self.identity['browser']}-{self.identity['profile']}"
+
         def drop(r: dict) -> None:
-            key = f"{self.identity['browser']}-{self.identity['profile']}"
             if r.get(key, {}).get('pid') == os.getpid():
                 r.pop(key, None)
         with contextlib.suppress(OSError):
@@ -227,13 +277,25 @@ class Host:
         self.remove_from_registry()
 
     def accept_client(self) -> None:
-        """Accept a waiting MCP server connection."""
+        """Accept a waiting MCP server connection; a failed accept (e.g. out of file descriptors) is logged, never fatal."""
+        if self.listener is None:
+            return
         try:
             conn, _ = self.listener.accept()
         except BlockingIOError:
             return
-        conn.setblocking(False)
-        self.sel.register(conn, selectors.EVENT_READ, 'client')
+        except OSError as e:
+            log(f"Accept failed: {e}")
+            # EMFILE leaves the connection queued and the listener readable: pause so the loop doesn't spin on it
+            time.sleep(0.1)
+            return
+        try:
+            conn.setblocking(False)
+            self.sel.register(conn, selectors.EVENT_READ, 'client')
+        except OSError as e:
+            log(f"Couldn't watch a new client: {e}")
+            conn.close()
+            return
         self.clients[conn] = bytearray()
 
     def drop_client(self, conn: socket.socket) -> None:
@@ -283,7 +345,12 @@ class Host:
         self._next_id += 1
         rid = f"s{os.getpid()}-{self._next_id}"
         self.pending[rid] = (conn, req.get('id'), time.time())
-        send_message({'id': rid, 'action': req.get('action'), 'payload': req.get('payload', {})})
+        if not send_message({'id': rid, 'action': req.get('action'), 'payload': req.get('payload', {})}):
+            # Sending it would make the browser close the port: refuse this one request, keep the port for the rest
+            self.pending.pop(rid, None)
+            log(f"Refused a {req.get('action')!r} request over {MAX_TO_EXTENSION_BYTES} bytes")
+            self.reply(conn, req.get('id'), {'error': "request too large: native messaging carries at most 1MB per message to the "
+                                                      "extension (send less code or smaller files)", 'retryable': False})
 
     def reply(self, conn: socket.socket, client_id: object, result: object) -> None:
         """Queue one newline-terminated response and send as much as the client's socket takes right now."""
@@ -313,7 +380,9 @@ class Host:
     def handle_extension_message(self, message: dict) -> None:
         """Route one message from the extension: identify, rename, pong, or a reply to a socket client."""
         mid = message.get('id')
-        payload = message.get('payload') if isinstance(message.get('payload'), dict) else {}
+        payload = message.get('payload')
+        if not isinstance(payload, dict):
+            payload = {}
         if message.get('action') == 'identify':
             self.name = profile_name(payload.get('name'))
             self.set_ipc_paths(payload.get('browser', 'unknown'), payload.get('profile', 'default'))
@@ -353,15 +422,24 @@ class Host:
                     self.read_stdin()
                     # Drain every complete frame: several replies can arrive in one read
                     while (message := self.next_message()) is not None:
-                        self.handle_extension_message(message)
+                        try:
+                            self.handle_extension_message(message)
+                        except Exception:
+                            # One message this code didn't expect must not end the host for every client
+                            log(f"Error handling an extension message:\n{traceback.format_exc()}")
                 elif key.data == 'listener':
                     self.accept_client()
                 else:
-                    # An earlier event in this batch may have dropped this client
-                    if events & selectors.EVENT_WRITE:
-                        self.flush_client(key.fileobj)
-                    if events & selectors.EVENT_READ and key.fileobj in self.clients:
-                        self.read_client(key.fileobj)
+                    conn = cast(socket.socket, key.fileobj)
+                    try:
+                        # An earlier event in this batch may have dropped this client
+                        if events & selectors.EVENT_WRITE:
+                            self.flush_client(conn)
+                        if events & selectors.EVENT_READ and conn in self.clients:
+                            self.read_client(conn)
+                    except Exception:
+                        log(f"Dropped a client after an unexpected error:\n{traceback.format_exc()}")
+                        self.drop_client(conn)
 
             # Ping extension every HEARTBEAT_S; registry last_seen updates only on pong
             now = time.time()
@@ -376,6 +454,12 @@ def main() -> None:
     """Create the one Host, tie its cleanup to process exit, and run its event loop."""
     # Files the host creates (log, registry, lock) are this user's only: they hold tab URLs and page data
     os.umask(0o077)
+    try:
+        private_dir(BASE_DIR)
+    except OSError as e:
+        # Nowhere private to log: stderr reaches the browser's own log (when it runs with --enable-logging)
+        print(f"tab-manager host: can't use {BASE_DIR}: {e}", file=sys.stderr)
+        sys.exit(1)
     tighten_log()
     log("=== Host started ===")
     host = Host()

@@ -1,8 +1,9 @@
 // Run: node extension/cdp.test.mjs
 // Debugger session manager: shared attach, no detach under a concurrent caller, keep=false, timeout drop, error passthrough.
 // Then the pin owners on top of it (debug capture, viewport, visible mode, paint): pins stay balanced under
-// concurrent calls and failures, and our own detach leaves no stale dialog behind. Last, a browser with no
-// chrome.debugger at all falls back or says unsupported.
+// concurrent calls and failures, an unpin only ends its own owner's pin, a timed-out run_script is stopped, and our
+// own detach leaves no stale dialog behind. Last, a browser with no chrome.debugger at all falls back or says
+// unsupported, and a worker start detaches attachments left from before.
 import assert from 'node:assert';
 import { execFileSync } from 'node:child_process';
 
@@ -14,7 +15,10 @@ let attachError = null;
 const slowAttach = new Map(); // tabId -> ms before its attach resolves
 const notOurs = new Set(); // tabs where commands fail as if another debugger held them
 const failing = new Set(); // CDP methods that fail
+const failMessage = new Map(); // method -> the error text it fails with (default "<method> failed")
 const sent = []; // [tabId, method, params]
+const evalHooks = new Map(); // tabId -> params => the page's answer to a Runtime.evaluate (a promise), or undefined for the default
+const answers = new Map(); // method -> params => its answer (a promise), for every tab
 const listener = () => ({ addListener() {} });
 globalThis.chrome = {
   debugger: {
@@ -28,7 +32,9 @@ globalThis.chrome = {
       sent.push([tabId, method, params]);
       if (method === 'Hang') return new Promise(() => {});
       if (notOurs.has(tabId)) return Promise.reject(new Error(`Debugger is not attached to the tab with id: ${tabId}.`));
-      if (failing.has(method)) return Promise.reject(new Error(`${method} failed`));
+      if (failing.has(method)) return Promise.reject(new Error(failMessage.get(method) || `${method} failed`));
+      const hooked = (method === 'Runtime.evaluate' && evalHooks.get(tabId)?.(params)) || answers.get(method)?.(params);
+      if (hooked) return hooked;
       if (method === 'Runtime.evaluate') return Promise.resolve({ result: { value: params?.expression?.includes('__bmVisible.off') ? 'off' : 'on' } });
       if (method === 'Page.addScriptToEvaluateOnNewDocument') return Promise.resolve({ identifier: 'spoof-1' });
       return Promise.resolve({ method });
@@ -36,8 +42,13 @@ globalThis.chrome = {
     onDetach: { addListener: fn => detachFns.push(fn) },
     onEvent: { addListener: fn => eventFns.push(fn), removeListener: fn => eventFns.splice(eventFns.indexOf(fn), 1) },
   },
-  tabs: { get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}), onRemoved: listener() },
+  tabs: {
+    get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), onRemoved: listener(),
+    // Tab 47: the user cancels the infobar just as visible mode exempts the tab from discarding
+    update: async (id, props) => { if (id === 47 && props.autoDiscardable === false) onDetach({ tabId: 47 }); return {}; },
+  },
   windows: { get: async id => ({ id, focused: true }) },
+  storage: { local: { get: async () => ({}), set: async () => {} } },
 };
 const { withDebugger } = await import('./src/cdp.js');
 const count = (what, tab) => log.filter(([w, t]) => w === what && t === tab).length;
@@ -142,6 +153,19 @@ const stopped = await setVisible(35, { ms: 0 });
 failing.delete('Runtime.evaluate');
 assert.ok(stopped.ok && stopped.visible === false && /may still think it is visible/.test(stopped.warning), JSON.stringify(stopped));
 
+// Stopping with a dialog open still undoes the session side, leaves the blocked page alone and says why
+assert.ok((await setVisible(45, { ms: 5000 })).ok);
+emit(45, 'Page.javascriptDialogOpening', { type: 'alert', message: 'hi' });
+const stopped45 = await setVisible(45, { ms: 0 });
+assert.ok(stopped45.ok && /a dialog blocks the page/.test(stopped45.warning), JSON.stringify(stopped45));
+assert.ok(methods(45).includes('Page.removeScriptToEvaluateOnNewDocument'));
+emit(45, 'Page.javascriptDialogClosed');
+
+// The session ending while the mode starts is a failure, not ok for a mode that is already gone
+const gone47 = await setVisible(47, { ms: 5000 });
+assert.match(gone47.error || '', /session ended while it was starting/, JSON.stringify(gone47));
+assert.strictEqual(isVisibleMode(47), false);
+
 // paint on a tab in visible mode leaves visible mode's screencast running
 assert.ok((await setVisible(36, { ms: 5000 })).ok);
 const painted = await doAction(36, { action: 'paint', ms: 100, wait: 0 }, { source: 'native' });
@@ -149,6 +173,108 @@ assert.deepStrictEqual([painted.ok, painted.method], [true, 'visible-mode'], JSO
 assert.ok(!methods(36).includes('Page.stopScreencast'), 'visible mode screencast not stopped');
 assert.ok(isVisibleMode(36));
 await setVisible(36, { ms: 0 });
+
+// A dialog whose close event was missed: answering it hears "No dialog is showing" and forgets it, so the tab is
+// usable again instead of failing every call with "showing a dialog" until the session detaches
+emit(23, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'leave?' });
+await assert.rejects(withDebugger(23, cmd => cmd('A')), /confirm dialog/);
+failing.add('Page.handleJavaScriptDialog'); failMessage.set('Page.handleJavaScriptDialog', 'No dialog is showing');
+const answered = await doAction(23, { action: 'dialog', accept: true }, { source: 'native' });
+failing.delete('Page.handleJavaScriptDialog');
+assert.deepStrictEqual([answered.ok, answered.alreadyClosed, answered.dialog?.type], [true, true, 'confirm'], JSON.stringify(answered));
+assert.deepStrictEqual(await withDebugger(23, cmd => cmd('B')), { method: 'B' });
+
+// evalValue hands back the page's own error (first line, no stack) instead of an undefined value callers trip over
+const { evalValue } = await import('./src/cdp.js');
+evalHooks.set(24, ({ expression }) => expression === 'boom()' && Promise.resolve({ result: { type: 'object', subtype: 'error' },
+  exceptionDetails: { text: 'Uncaught', exception: { description: 'ReferenceError: boom is not defined\n    at <anonymous>:1:1' } } }));
+await assert.rejects(withDebugger(24, cmd => evalValue(cmd, 'boom()')), e => e.message === 'page script failed: ReferenceError: boom is not defined');
+assert.strictEqual(await withDebugger(24, cmd => evalValue(cmd, 'fine')), 'on');
+
+// Oversized sizes never reach the browser (a 40000px viewport plus a screenshot crashed Edge): set_viewport, a
+// screenshot clip and input numbers are refused before any CDP call, a crop or viewport too big for one image is
+// refused before the capture, and a very wide page's full-page tile is cut to what one image holds
+const { screenshotTab } = await import('./src/capture.js');
+const untouched = tab => assert.deepStrictEqual([count('attach', tab), methods(tab)], [0, []], `tab ${tab} got CDP calls`);
+for (const v of [{ width: 40000, height: 40000 }, { width: 400.5, height: 400 }, { width: 7680, height: 7680, dpr: 4 }, { width: 400, height: 400, dpr: 9 }, { width: 400, height: '400' }]) {
+  assert.match((await setViewport(60, v)).error, /must be|must stay within/, JSON.stringify(v));
+}
+assert.ok((await setViewport(60, { width: 7680, height: 4320 })).ok, '8K at dpr 1 is fine');
+await setViewport(60, { reset: true });
+untouched(61);
+for (const [p, re] of [[{ clip: { x: 0, y: 0, width: 40000, height: 100 } }, /too large for one image/], [{ clip: { x: 0, y: 0, width: 16000, height: 16000 } }, /too large/],
+  [{ clip: { width: 0, height: 10 } }, /width and height > 0/], [{ clip: { x: NaN, width: 10, height: 10 } }, /x and y must be numbers/],
+  [{ clip: { x: 0, y: 1e9, width: 10, height: 10 } }, /x and y/], [{ format: 'bmp' }, /format must be/]]) {
+  assert.match((await screenshotTab(61, p)).error, re, JSON.stringify(p));
+}
+for (const p of [{ action: 'click', x: 1e9, y: 5 }, { action: 'click', x: -1, y: 5 }, { action: 'scroll', deltaY: Infinity }, { action: 'scroll', deltaY: 1e7 },
+  { action: 'click', x: 5, y: 5, wait: 1e9 }, { action: 'click', x: '5', y: 5 }]) {
+  assert.match((await doAction(61, p, { source: 'native' })).error, /must be/, JSON.stringify(p));
+}
+untouched(61);
+// In the page: a 2x screen, a 40000x100000 CSS px page, an element as big as the page
+evalHooks.set(62, ({ expression }) => (expression.includes('devicePixelRatio, iw') ? Promise.resolve({ result: { value: { vis: 'hidden', dpr: 2, iw: 1200, ih: 800 } } })
+  : expression.includes('cropBox') || expression.includes('function cropBox') ? Promise.resolve({ result: { value: { x: 0, y: 0, width: 40000, height: 100000, sx: 0, sy: 0, inView: false } } })
+    : undefined));
+answers.set('Page.getLayoutMetrics', () => Promise.resolve({ cssContentSize: { width: 40000, height: 100000 }, cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1200, clientHeight: 800 } }));
+answers.set('Page.captureScreenshot', () => Promise.resolve({ data: 'AAAA' }));
+assert.match((await screenshotTab(62, { selector: '#everything' })).error, /capture area 40000x100000 CSS px at dpr 2 is too large/);
+assert.ok(!methods(62).includes('Page.captureScreenshot'), 'refused before the capture');
+const tile = await screenshotTab(62, { fullPage: true });
+const shotClip = sent.filter(([t, m]) => t === 62 && m === 'Page.captureScreenshot').pop()[2].clip;
+assert.deepStrictEqual([shotClip.width, shotClip.height], [8192, 2048], JSON.stringify(shotClip)); // 16384 device px wide, 64M px in all
+assert.deepStrictEqual([tile.tileHeight, tile.truncated, tile.truncatedWidth, /40000 CSS px wide/.test(tile.warning)], [2048, true, true, true], JSON.stringify(tile));
+evalHooks.set(62, ({ expression }) => (expression.includes('devicePixelRatio, iw') ? Promise.resolve({ result: { value: { vis: 'hidden', dpr: 1, iw: 40000, ih: 40000 } } }) : undefined));
+const captures62 = methods(62).filter(m => m === 'Page.captureScreenshot').length;
+assert.match((await screenshotTab(62, {})).error, /capture area 40000x40000 CSS px at dpr 1 is too large/, 'an emulated 40000px viewport is not captured');
+assert.strictEqual(methods(62).filter(m => m === 'Page.captureScreenshot').length, captures62);
+answers.clear();
+
+// Owned pins: an unpin only ends its own owner's pin. Viewport and capture on one tab: resetting the viewport keeps
+// the capture's session; an owner that holds no pin (or whose pin went with an earlier, detached session) unpinning
+// is a no-op instead of dropping the other owner's pin
+const { pin, unpin } = await import('./src/cdp.js');
+await debugCapture(37, { mode: 'start' });
+assert.ok((await setViewport(37, { width: 400, height: 400 })).ok);
+await setViewport(37, { reset: true });
+unpin(37, 'visible');
+assert.strictEqual(count('detach', 37), 0, 'capture still pinned');
+await debugCapture(37, { mode: 'stop' });
+assert.strictEqual(count('detach', 37), 1);
+await pin(38, 'visible');
+onDetach({ tabId: 38 }); // the user cancelled the infobar: that session and its pin are gone
+await debugCapture(38, { mode: 'start' }); // a new session, pinned by the capture
+unpin(38, 'visible'); // late unpin from the old owner
+assert.strictEqual(count('detach', 38), 0, 'the stale unpin left the capture pin alone');
+assert.strictEqual((await debugCapture(38, { mode: 'status' })).capturing, true);
+await debugCapture(38, { mode: 'stop' });
+assert.strictEqual(count('detach', 38), 1);
+await assert.rejects(pin(39), /pin needs an owner/);
+
+// A timed-out run_script that is still running is stopped (Runtime.terminateExecution), then its objects freed, also
+// on a pinned session (which a timeout doesn't detach); one that only awaits is not terminated, since that would
+// end the page's next unrelated task instead
+const { runScript } = await import('./src/script.js');
+const hang = () => new Promise(() => {});
+const scriptPage = busy => ({ expression }) => {
+  if (expression.includes('MessageChannel')) return Promise.resolve({ result: { value: true } }); // not frozen
+  if (expression === 'location.hostname') return Promise.resolve({ result: { value: 'example.com' } });
+  if (expression === '0') return busy ? hang() : Promise.resolve({ result: { value: 0 } });
+  if (expression.includes('while')) return hang();
+};
+evalHooks.set(40, scriptPage(true)).set(41, scriptPage(true)).set(42, scriptPage(false));
+await debugCapture(41, { mode: 'start' });
+const [busyRun, pinnedRun, idleRun] = await Promise.all([runScript(40, 'while (true) {}', 1000), runScript(41, 'while (true) {}', 1000), runScript(42, 'while (true) {}', 1000)]);
+for (const r of [busyRun, pinnedRun]) assert.match(r.error, /timed out after 1000ms; it was still running and has been stopped/, JSON.stringify(r));
+assert.match(idleRun.error, /timed out after 1000ms; it was waiting/, JSON.stringify(idleRun));
+for (const tab of [40, 41]) {
+  const m = methods(tab);
+  assert.ok(m.includes('Runtime.terminateExecution') && m.lastIndexOf('Runtime.releaseObjectGroup') > m.indexOf('Runtime.terminateExecution'), `tab ${tab}: ${m}`);
+}
+assert.ok(!methods(42).includes('Runtime.terminateExecution') && methods(42).includes('Runtime.releaseObjectGroup'), methods(42).join());
+assert.strictEqual(count('detach', 41), 0, 'the capture pin keeps the session through the timeout');
+await debugCapture(41, { mode: 'stop' });
+assert.strictEqual(count('detach', 41), 1);
 
 await late;
 await new Promise(r => setTimeout(r, 600));
@@ -177,6 +303,7 @@ const NO_DEBUGGER = `
     ['click', 'action', { action: 'click', selector: '#b', wait: 0 }], ['paint', 'action', { action: 'paint', ms: 100 }],
     ['visible', 'action', { action: 'visible', ms: 1000 }], ['capture', 'debugCapture', { mode: 'start' }], ['console', 'readConsole', {}],
     ['viewport', 'setViewport', { width: 400, height: 400 }], ['script', 'runScript', { code: '1 + 1' }], ['shot', 'screenshot', {}],
+    ['memory', 'getTabsWithMemory', {}],
   ]) out[name] = await dispatch(action, { tabId: 5, ...payload });
   out.scripted = scripted;
   console.log(JSON.stringify(out));
@@ -184,12 +311,52 @@ const NO_DEBUGGER = `
 `;
 const nd = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', NO_DEBUGGER], { encoding: 'utf8' }).trim().split('\n').pop());
 assert.deepStrictEqual([nd.click.ok, nd.click.mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd.click));
-for (const k of ['paint', 'visible', 'capture', 'console', 'viewport']) {
+for (const k of ['paint', 'visible', 'capture', 'console', 'viewport', 'memory']) {
   assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
 }
 assert.deepStrictEqual(nd.script, { result: 2, type: 'number', mode: 'page-eval' });
-assert.ok(nd.shot.unsupported && /This browser has no debugger/.test(nd.shot.error), JSON.stringify(nd.shot));
+assert.ok(nd.shot.unsupported && /no debugger in this browser, so the only capture path is the visible window/.test(nd.shot.error), JSON.stringify(nd.shot));
 assert.ok(nd.scripted.includes('domAction') && nd.scripted.includes('pageEval'));
 
-console.log('cdp session manager + pin owners + no-debugger fallbacks OK');
+// Worker start: every attached tab is detached before the first call attaches (Chrome may have kept attachments
+// of ours across a worker restart, which nothing owns now), after the registered cleanups (visible mode's spoof)
+// ran in its page. Own process, importing main.js like the extension does, so every module registers first
+const RECONCILE = `
+  const listener = () => ({ addListener() {} });
+  const log = [];
+  globalThis.chrome = {
+    runtime: { id: 'self', connectNative: () => ({ postMessage() {}, onMessage: listener(), onDisconnect: listener() }), onMessage: listener(), reload() {} },
+    storage: { local: { get: async () => ({}), set: async () => {} } },
+    tabs: { onCreated: listener(), onActivated: listener(), onRemoved: listener(), onUpdated: listener(), query: async () => [],
+      get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}) },
+    windows: { get: async id => ({ id, focused: true, state: 'normal' }), getAll: async () => [] },
+    tabGroups: { query: async () => [] },
+    alarms: { create() {}, onAlarm: listener() },
+    debugger: {
+      onEvent: listener(), onDetach: listener(),
+      // 70: ours from before the restart; 71: not attached; 72: held by DevTools (refuses us); no tabId: a worker target
+      getTargets: () => new Promise(r => setTimeout(() => r([{ type: 'page', tabId: 70, attached: true }, { type: 'page', tabId: 71, attached: false },
+        { type: 'page', tabId: 72, attached: true }, { type: 'background_page', extensionId: 'other', attached: true }]), 50)),
+      attach: async ({ tabId }) => { log.push(['attach', tabId]); },
+      detach: async ({ tabId }) => { log.push(['detach', tabId]); if (tabId !== 70) throw new Error('Debugger is not attached to the tab with id: ' + tabId); },
+      sendCommand: async ({ tabId }, method, params) => {
+        log.push([method, tabId, params?.expression?.includes('__bmVisible') ? 'unspoof' : '']);
+        if (tabId === 72) throw new Error('Debugger is not attached to the tab with id: 72');
+        return {};
+      },
+    },
+  };
+  const { dispatch } = await import(${JSON.stringify(new URL('./src/main.js', import.meta.url).href)});
+  await dispatch('action', { tabId: 70, action: 'paint', method: 'pump', ms: 100 });
+  console.log(JSON.stringify(log));
+  process.exit(0);
+`;
+const rl = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', RECONCILE], { encoding: 'utf8' }).trim().split('\n').pop());
+const at = (...e) => rl.findIndex(x => JSON.stringify(x.slice(0, e.length)) === JSON.stringify(e));
+assert.deepStrictEqual(rl.filter(([w]) => w === 'detach').map(([, t]) => t).sort(), [70, 72], JSON.stringify(rl));
+assert.ok(at('Runtime.evaluate', 70, 'unspoof') >= 0 && at('Runtime.evaluate', 70, 'unspoof') < at('detach', 70), JSON.stringify(rl));
+assert.ok(at('detach', 70) < at('attach', 70), `the first call waited for the reconcile: ${JSON.stringify(rl)}`);
+assert.ok(!rl.some(([, t]) => t === 71), JSON.stringify(rl));
+
+console.log('cdp session manager + owned pins + startup reconcile + run_script stop + no-debugger fallbacks OK');
 process.exit(0); // idle-detach timers would otherwise keep node alive for 30s

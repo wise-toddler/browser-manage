@@ -1,0 +1,165 @@
+"""What the server mirrors from the extension (its JS read as text, never run) and from host.py still matches. Run: cd mcp-server && uv run python3 tests/test_extension_drift.py"""
+
+import inspect
+import os
+import re
+import sys
+import tempfile
+
+# Must be set before ipc/host import: they read it once
+os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-drift-")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "native-host"))
+
+import analysis  # noqa: E402
+import host  # noqa: E402
+import ipc  # noqa: E402
+import tools.debug  # noqa: E402
+import tools.page  # noqa: E402
+import tools.script  # noqa: E402
+import tools.tabs  # noqa: E402
+
+
+def js(name: str) -> str:
+    """Source of extension/src/<name>."""
+    with open(os.path.join(ROOT, "extension", "src", name)) as f:
+        return f.read()
+
+
+def js_const(name: str, const: str) -> int:
+    """The number a `const NAME = 1234;` line in extension/src/<name> sets."""
+    m = re.search(rf"^(?:export )?const {const} = (\d+);", js(name), re.M)
+    assert m, f"{const} not found in {name}"
+    return int(m.group(1))
+
+
+def js_num(name: str, pattern: str) -> int:
+    """The number group of `pattern` (a regex with one (\\d+)) in extension/src/<name>."""
+    m = re.search(pattern, js(name))
+    assert m, f"{pattern!r} not found in {name}"
+    return int(m.group(1))
+
+
+def js_in_page() -> set[str]:
+    """The main.js ACTIONS entries whose inPage trait isn't false (true, or a function of the payload)."""
+    return set(re.findall(r"^  (\w+): \{\s*inPage: (?!false)", js("main.js"), re.M))
+
+
+def check_timeouts() -> None:
+    assert js_const("tabs.js", "LOAD_WAIT_MS") == ipc.LOAD_WAIT_S * 1000
+    assert js_const("util.js", "CDP_TIMEOUT_MS") == ipc.CDP_S * 1000
+    assert js_const("capture.js", "OFFSCREEN_SHOT_TIMEOUT_MS") == ipc.OFFSCREEN_SHOT_S * 1000
+    assert js_in_page() == ipc.IN_PAGE_ACTIONS, js_in_page() ^ ipc.IN_PAGE_ACTIONS
+    assert host.PENDING_TTL_S > ipc.MAX_TIMEOUT_S, (host.PENDING_TTL_S, ipc.MAX_TIMEOUT_S)
+    # send_extension_command adds the load wait to in-page actions, and no call waits past MAX_TIMEOUT_S
+    waits = []
+    entry = {"browser": "edge", "profile": "p"}
+    saved = ipc.match_profiles, ipc.send_to_entry
+    ipc.match_profiles, ipc.send_to_entry = lambda p: [entry], lambda e, a, p, timeout=10: waits.append(timeout) or {"ok": True}
+    for action, timeout in (("readPage", ipc.DEFAULT_TIMEOUT_S), ("getTabs", ipc.DEFAULT_TIMEOUT_S), ("runScript", 140)):
+        ipc.send_extension_command(action, {}, timeout, profile="p")
+    ipc.match_profiles, ipc.send_to_entry = saved
+    assert waits == [ipc.DEFAULT_TIMEOUT_S + ipc.LOAD_WAIT_S, ipc.DEFAULT_TIMEOUT_S, ipc.MAX_TIMEOUT_S], waits
+    # readPage's worst case in the extension: the load wait, then one in-page script
+    assert waits[0] > ipc.LOAD_WAIT_S + ipc.CDP_S
+    print("PASS timeout budget: load/CDP/offscreen waits and IN_PAGE match the extension; in-page calls get the load wait; host TTL > max wait")
+
+
+def check_defaults() -> None:
+    assert js_num("read.js", r"maxChars: p\.maxChars \|\| (\d+)") == tools.page.READ_PAGE_MAX_CHARS
+    assert js_num("read.js", r"getPageText\(tabId, maxChars = (\d+)\)") == tools.page.PAGE_TEXT_MAX_CHARS
+    assert js_num("read.js", r"clampNumber\(p\.timeoutMs, 0, WAIT_MAX_MS, (\d+)\)") == tools.page.WAIT_TIMEOUT_MS
+    assert js_const("read.js", "WAIT_MAX_MS") == tools.page.WAIT_MAX_MS
+    assert js_const("script.js", "SCRIPT_TIMEOUT_MS") == tools.script.SCRIPT_TIMEOUT_MS
+    assert js_const("script.js", "SCRIPT_TIMEOUT_MAX_MS") == tools.script.SCRIPT_TIMEOUT_MAX_MS
+    assert js_num("script.js", r"Math\.max\(n, (\d+)\)") == tools.script.SCRIPT_TIMEOUT_MIN_MS
+    assert js_const("debug.js", "DURATION_MAX_MS") == tools.debug.DURATION_MAX_MS
+    assert js_num("main.js", r"getStaleTabs\(await getTabs\(\), p\.thresholdHours \|\| (\d+)\)") == tools.tabs.STALE_HOURS
+    assert js_num("tracking.js", r"getStaleTabs\(tabs, thresholdHours = (\d+)\)") == tools.tabs.STALE_HOURS
+    print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours match the extension")
+
+
+# Pairs of URLs and whether the duplicate rule calls them the same page: the exact full URL, query and hash included
+SAME_PAGE = [
+    ("https://example.com/a", "https://example.com/a", True),
+    ("https://example.com/a#x", "https://example.com/a#y", False),
+    ("https://example.com/a?p=1", "https://example.com/a?p=2", False),
+    ("https://console.cloud.google.com/logs?project=alpha", "https://console.cloud.google.com/logs?project=beta", False),
+    ("https://example.com/a", "https://example.com/a/", False),
+    ("https://example.com/a", "https://EXAMPLE.com/a", False),
+    ("http://example.com/a", "https://example.com/a", False),
+]
+
+
+def check_duplicate_rule() -> None:
+    # The extension's rule, as text: shared.js keys a tab by its URL unchanged. If that line changes, the table above
+    # (and analysis.duplicate_key) must change with it
+    m = re.search(r"^export const duplicateKey = (\w+) => (.+);$", js("shared.js"), re.M)
+    assert m and m.group(1) == m.group(2), f"shared.js duplicateKey is no longer the identity: {m and m.group(0)}"
+    for a, b, same in SAME_PAGE:
+        assert (analysis.duplicate_key(a) == analysis.duplicate_key(b)) is same, (a, b, same)
+        tabs = [{"id": 1, "url": a, "groupId": -1}, {"id": 2, "url": b, "groupId": -1}]
+        assert analysis.find_duplicates(tabs) == ([2] if same else []), (a, b)
+        assert [t["id"] for t in analysis.categorize_tabs(tabs, check_prs=False)["duplicates"]] == ([2] if same else []), (a, b)
+    # New-tab pages: every one of them goes (the popup's findDuplicates does the same)
+    assert analysis.find_duplicates([{"id": 3, "url": "edge://newtab/"}, {"id": 4, "url": "about:blank"}]) == [3, 4]
+    print(f"PASS duplicate rule: shared.js duplicateKey is the identity, and the server's rule agrees on {len(SAME_PAGE)} URL pairs")
+
+
+# Extension actions ipc never resends after a lost answer: they act (resending could act twice), or, like waitFor and the
+# learning reads, nobody has needed a retry; every other action is in ipc.READ_ONLY_ACTIONS
+NOT_RETRIED = {"ping", "getTabMetrics", "closeTabs", "action", "runScript", "openTabs", "createGroup", "addToGroup",
+          "getDecisionLog", "getDomainStats", "getTabTracking", "recordCleanupResult", "reloadExtension", "waitFor",
+          "uploadFiles", "debugCapture", "readNetwork", "setViewport", "setProfileName"}
+
+
+def check_action_names() -> None:
+    # The keys of main.js's ACTIONS registry (its top-level `  name:` lines)
+    block = re.search(r"^export const ACTIONS = \{\n(.*?)^\};", js("main.js"), re.S | re.M)
+    assert block, "ACTIONS not found in main.js"
+    actions = set(re.findall(r"^  (\w+):", block.group(1), re.M))
+    assert len(actions) > 25, actions
+    assert ipc.READ_ONLY_ACTIONS <= actions, f"not extension actions: {ipc.READ_ONLY_ACTIONS - actions}"
+    assert ipc.IN_PAGE_ACTIONS <= actions, f"not extension actions: {ipc.IN_PAGE_ACTIONS - actions}"
+    assert not ipc.READ_ONLY_ACTIONS & NOT_RETRIED, ipc.READ_ONLY_ACTIONS & NOT_RETRIED
+    unclassified = actions - ipc.READ_ONLY_ACTIONS - NOT_RETRIED
+    assert not unclassified, f"new extension actions {unclassified}: add each to ipc.READ_ONLY_ACTIONS (safe to resend) or to NOT_RETRIED here"
+    assert not NOT_RETRIED - actions, f"gone from main.js: {NOT_RETRIED - actions}"
+    print(f"PASS action names: READ_ONLY_ACTIONS and IN_PAGE_ACTIONS are main.js actions, and all {len(actions)} actions are classified")
+
+
+def check_runtime_dir() -> None:
+    """The host and the server compute the same private dir, from one duplicated helper."""
+    for fn in ("runtime_dir", "private_dir"):
+        assert inspect.getsource(getattr(host, fn)) == inspect.getsource(getattr(ipc, fn)), f"{fn} differs between host.py and ipc.py"
+    env, platform = dict(os.environ), sys.platform
+    home = os.path.expanduser("~")
+    try:
+        os.environ.pop("XDG_RUNTIME_DIR", None)
+        assert host.runtime_dir() == ipc.runtime_dir() == os.environ["TAB_MANAGER_DIR"]
+        del os.environ["TAB_MANAGER_DIR"]
+        cases = [("darwin", None, os.path.join(home, "Library", "Application Support", "tab-manager")),
+                 ("linux", "/run/user/1000", "/run/user/1000/tab-manager"),
+                 ("linux", None, os.path.join(home, ".local", "state", "tab-manager"))]
+        for plat, xdg, want in cases:
+            sys.platform = plat
+            if xdg:
+                os.environ["XDG_RUNTIME_DIR"] = xdg
+            else:
+                os.environ.pop("XDG_RUNTIME_DIR", None)
+            assert host.runtime_dir() == ipc.runtime_dir() == want, (plat, xdg, host.runtime_dir(), ipc.runtime_dir())
+    finally:
+        sys.platform = platform
+        os.environ.clear()
+        os.environ.update(env)
+    print("PASS runtime dir: host.py and ipc.py share one helper (TAB_MANAGER_DIR, macOS Application Support, XDG, ~/.local/state)")
+
+
+if __name__ == "__main__":
+    check_runtime_dir()
+    check_action_names()
+    check_timeouts()
+    check_defaults()
+    check_duplicate_rule()

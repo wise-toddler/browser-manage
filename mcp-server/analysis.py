@@ -1,9 +1,10 @@
-"""Pure tab analysis: cleanup categories, PR status, and the nearest-centroid dispose classifier."""
+"""Tab analysis: cleanup categories, the duplicate rule, PR status (via gh, cached) and the nearest-centroid dispose classifier."""
 
 import math
 import re
 import subprocess
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
@@ -18,15 +19,34 @@ ONE_TIME_PATTERNS = [
 # Sign-in / auth pages, by URL only: a title like "Sign in fails on Safari" (an issue, a doc) doesn't make one
 SIGNIN_URL_PATTERNS = ['accounts.google.com', '/signin', '/oauth/']
 
-# New-tab pages, matched as URL prefixes; tools/tabs.py uses this list and the popup keeps the same one (extension/src/shared.js)
+# New-tab pages, matched as URL prefixes (find_duplicates closes them all); the popup keeps the same list (extension/src/shared.js)
 NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']
 
 
+def duplicate_key(url: str) -> str:
+    """What makes tabs duplicates: the exact full URL, query and hash included (shared.js duplicateKey, drift-tested)."""
+    return url
+
+
+def find_duplicates(tabs: list[dict]) -> list[int]:
+    """Ids to close for Close Duplicates: every new-tab page, plus each tab of a URL after its first (the popup's rule)."""
+    same_key: dict[str, list[dict]] = {}
+    for t in tabs:
+        same_key.setdefault(duplicate_key(t.get('url') or ''), []).append(t)
+    to_close: list[int] = []
+    for same in same_key.values():
+        if (same[0].get('url') or '').startswith(tuple(NEW_TAB_URLS)):
+            to_close.extend(t['id'] for t in same)
+        elif len(same) > 1:
+            to_close.extend(t['id'] for t in same[1:])
+    return to_close
+
+
 PR_STATE_TTL_S = 600
-_pr_state_cache = {}  # 'owner/repo/pull/N' -> (state, fetched_at); merged/closed are final, open is rechecked after the TTL
+_pr_state_cache: dict[str, tuple[str, float]] = {}  # 'owner/repo/pull/N' -> (state, fetched_at); merged/closed are final, open is rechecked after the TTL
 
 
-def _pr_slug(url: str):
+def _pr_slug(url: str) -> str | None:
     """'owner/repo/pull/N' for a GitHub PR URL, else None."""
     match = re.search(r'github\.com/([^/]+/[^/]+)/pull/(\d+)', url)
     return f"{match.group(1)}/pull/{match.group(2)}" if match else None
@@ -54,7 +74,7 @@ def check_pr_status(url: str) -> str:
     return state
 
 
-def prefetch_pr_statuses(urls) -> None:
+def prefetch_pr_statuses(urls: Iterable[str]) -> None:
     """Warm the PR state cache: one gh call per unique PR, in parallel (sequential gh calls are ~0.7s each)."""
     slugs = {s: u for u in urls if (s := _pr_slug(u))}
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -62,6 +82,12 @@ def prefetch_pr_statuses(urls) -> None:
 
 
 # --- Data-driven prediction (nearest-centroid classifier) ---
+# The classifier needs this many decisions before it predicts, and calls itself confident past HIGH_CONFIDENCE_DECISIONS
+COLD_START_DECISIONS = 30
+HIGH_CONFIDENCE_DECISIONS = 100
+# A kept tab predicted above this is listed as likely disposable
+DISPOSE_THRESHOLD = 0.6
+
 NUMERIC_FEATURES = [
     'ageMinutes', 'idleMinutes', 'activationCount', 'avgGapMinutes',
     'maxGapMinutes', 'totalFocusMs', 'avgFocusPerVisit', 'sessionCount',
@@ -132,7 +158,7 @@ def predict_dispose_probability(features: dict, decision_log: list, domain_stats
     kept = [d for d in decision_log if d.get('outcome') == 'kept']
     total = len(closed) + len(kept)
 
-    if total < 30:
+    if total < COLD_START_DECISIONS:
         return {'probability': None, 'confidence': 'cold_start', 'total_decisions': total}
 
     closed_centroid = compute_centroid(closed, NUMERIC_FEATURES)
@@ -153,7 +179,7 @@ def predict_dispose_probability(features: dict, decision_log: list, domain_stats
 
     return {
         'probability': round(probability, 3),
-        'confidence': 'low' if total < 100 else 'high',
+        'confidence': 'low' if total < HIGH_CONFIDENCE_DECISIONS else 'high',
         'total_decisions': total,
         'top_features': top_features,
     }
@@ -190,6 +216,7 @@ def extract_features_server_side(tab: dict, tracking: dict, all_tracking: dict) 
         'hasOpener': tracking.get('openerTabId') is not None,
         'openerDomain': tracking.get('openerDomain', ''),
         'domainTabCount': domain_count,
+        # Another tab on the same domain (the decision log's name for it), not the exact-URL duplicate rule
         'isDuplicate': domain_count > 1,
         'redirectCount': tracking.get('redirectCount', 0),
         'isGrouped': tab.get('groupId', -1) != -1,
@@ -199,7 +226,7 @@ def extract_features_server_side(tab: dict, tracking: dict, all_tracking: dict) 
 
 def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
     """Categorize tabs into actionable groups."""
-    categories = {
+    categories: dict[str, list[dict]] = {
         'merged_prs': [],      # safe to close
         'closed_prs': [],      # safe to close
         'open_prs': [],        # keep
@@ -263,10 +290,10 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
 
         # Duplicates: the exact full URL, as browser_close_duplicates and the popup count them
         # (GCP console tabs for ?project=a and ?project=b are different pages)
-        if url in seen_urls:
+        if duplicate_key(url) in seen_urls:
             categories['duplicates'].append(t)
             continue
-        seen_urls.add(url)
+        seen_urls.add(duplicate_key(url))
 
         categories['keep'].append(t)
 

@@ -1,6 +1,7 @@
 """Tab screenshots (background tabs too) returned as images plus a saved file; viewport emulation."""
 
 import base64
+import binascii
 import contextlib
 import json
 import os
@@ -8,14 +9,16 @@ import sys
 import time
 import traceback
 
+from collections.abc import Callable
+
 from mcp.types import ImageContent
 
-from ipc import BASE_DIR, send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error, write_out, new_tmp_file, TAB_ID, REF_PROP
+from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
+from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, out_path_error, write_out, new_tmp_file, TAB_ID, REF_PROP
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here
-FRAME_LISTENERS = []
+FRAME_LISTENERS: list[Callable[[int, str | None, dict, str, dict | None], None]] = []
 # Full-page tiles per call: 10 × 8000px covers 80k CSS px; anything taller is a feed, not a page
 MAX_TILES = 10
 # Default-path screenshots: <SHOT_DIR>/<SHOT_PREFIX><tab>-<ts>-<random>.<ext>, pruned after SHOT_TTL_S
@@ -26,18 +29,27 @@ SHOT_TTL_S = 24 * 3600
 
 def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
     """One screenshot call to the extension; returns its result dict (error included)."""
-    result = send_extension_command("screenshot", {"tabId": tab_id, **payload}, timeout=30, profile=profile)
+    result = send_extension_command("screenshot", {"tabId": tab_id, **payload}, timeout=SHOT_TIMEOUT_S, profile=profile)
     if not isinstance(result, dict):
         return {"error": str(result)}
     if "error" not in result and not result.get("data"):
         return {"error": "no image data"}
+    if "error" not in result:
+        try:
+            base64.b64decode(result["data"], validate=True)
+        except (binascii.Error, ValueError, TypeError):
+            return {"error": "the extension sent image data that isn't valid base64"}
     return result
 
 
-def _prune_shots():
+def _prune_shots() -> None:
     """Delete default-path screenshots older than a day (every action saves one, ~1MB each)."""
     cutoff = time.time() - SHOT_TTL_S
-    for name in os.listdir(SHOT_DIR):
+    try:
+        names = os.listdir(SHOT_DIR)
+    except OSError:
+        return
+    for name in names:
         if name.startswith(SHOT_PREFIX):
             try:
                 full = os.path.join(SHOT_DIR, name)
@@ -47,18 +59,22 @@ def _prune_shots():
                 pass
 
 
-def _save(result: dict, path: str) -> tuple[int, str | None]:
+def _save(result: dict, path: str, overwrite: bool, own: bool) -> tuple[int, str | None]:
     """Write the image; (its size in KB, 'Error: ...' text or None)."""
     data = base64.b64decode(result["data"])
-    return len(data) // 1024, write_out(path, data)
+    return len(data) // 1024, write_out(path, data, overwrite, own)
+
+
+def _tile_fields(result: dict) -> bool:
+    """Whether a tile answer has the numbers the tiling loop steps by."""
+    return all(isinstance(result.get(k), (int, float)) and not isinstance(result.get(k), bool) for k in ("pageHeight", "tileY", "tileHeight"))
 
 
 def _describe(result: dict) -> str:
     """Short capture description for the saved-file line."""
     parts = ["full page" if result.get("fullPage") else ("crop " + json.dumps(result["crop"]) if result.get("crop") else "viewport")]
-    if result.get("viewport"):
-        v = result["viewport"]
-        parts.append(f"emulated {v['width']}x{v['height']}@{v['dpr']}{' mobile' if v.get('mobile') else ''}")
+    if isinstance(v := result.get("viewport"), dict):
+        parts.append(f"emulated {v.get('width')}x{v.get('height')}@{v.get('dpr')}{' mobile' if v.get('mobile') else ''}")
     if result.get("mode"):
         parts.append(result["mode"])
     # e.g. the page's scroll position couldn't be put back after a full-page or offscreen capture
@@ -69,7 +85,7 @@ def _describe(result: dict) -> str:
 
 def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: str = "jpeg", path: str | None = None,
                label: str = "screenshot", at: dict | None = None, selector: str | None = None, ref: str | int | None = None,
-               clip: dict | None = None, tile: bool = False) -> list:
+               clip: dict | None = None, tile: bool = False, overwrite: bool = False) -> list:
     """Capture a tab via the extension; return ImageContent(s) + saved path(s), or an error TextContent."""
     ext = "jpg" if fmt == "jpeg" else "png"
     payload = {"fullPage": full_page, "format": fmt}
@@ -77,7 +93,7 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
         payload.update({k: v for k, v in (("selector", selector), ("ref", ref), ("clip", clip)) if v is not None})
     result = _capture(tab_id, profile, payload)
     if "error" in result:
-        return [text(f"Screenshot error: {result['error']}")]
+        return fail(f"Screenshot error: {result['error']}", result)
     for listener in FRAME_LISTENERS:
         try:
             listener(tab_id, profile, result, label, at)
@@ -85,39 +101,46 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
             # A failing recorder must not cost the caller the screenshot it already has
             traceback.print_exc(file=sys.stderr)
     default_path = not path
-    if default_path:
+    if not path:
         _prune_shots()
-        # A random part: names in a shared /tmp can't be guessed (and planted), and two shots in one second don't collide
-        path = new_tmp_file(f"{SHOT_PREFIX}{tab_id}-{int(time.time())}-", f".{ext}")
+        # A random part: two shots in one second don't collide, and names can't be guessed
+        try:
+            path = new_tmp_file(f"{SHOT_PREFIX}{tab_id}-{int(time.time())}-", f".{ext}")
+        except OSError as e:
+            return Failed([text(f"Error: couldn't create a file for the screenshot in {SHOT_DIR}: {e.strerror or e}"),
+                           ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}")])
 
     if not (full_page and tile and result.get("truncated")):
-        kb, err = _save(result, path)
+        kb, err = _save(result, path, overwrite, default_path)
         image = ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}")
         if err:
-            return [image, text(err)]
+            return Failed([text(err), image])
         note = ""
         if result.get("truncated"):
-            note = (f", truncated to {result['tileHeight']}px of {result['pageHeight']}: pass tile=true for all of it "
+            note = (f", truncated to {result.get('tileHeight')}px of {result.get('pageHeight')}: pass tile=true for all of it "
                     f"or clip/selector for one part")
         return [image, text(f"Saved {path} ({kb} KB, {_describe(result)}{note})")]
 
     # Tiled full page: one extension call per tile so each gets its own render + timeout
+    if not _tile_fields(result):
+        return fail(f"Screenshot error: the extension's tile answer lacks pageHeight/tileY/tileHeight: {str(result)[:200]}")
     stem, suffix = os.path.splitext(path)
     if default_path:
         # Tiles go to <stem>_<n>; the empty placeholder that reserved the name isn't one of them
         with contextlib.suppress(OSError):
             os.remove(path)
-    out, lines, n = [], [], 0
+    out, lines, n, save_failed = [], [], 0, False
     page_height = result["pageHeight"]
     while True:
         n += 1
         tile_path = f"{stem}_{n}{suffix or '.' + ext}"
-        kb, err = _save(result, tile_path)
+        kb, err = _save(result, tile_path, overwrite, default_path)
         y0 = result["tileY"]
         out.append(ImageContent(type="image", data=result["data"], mime_type=f"image/{fmt}"))
         saved = err or f"{tile_path} ({kb} KB)"
         lines.append(f"tile {n}: y {y0}-{y0 + result['tileHeight']} → {saved}")
         if err:
+            save_failed = True
             break
         next_y = y0 + result["tileHeight"]
         if next_y >= page_height:
@@ -126,10 +149,14 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
             lines.append(f"stopped at {MAX_TILES} tiles ({next_y} of {page_height}px); use clip/selector for the rest")
             break
         result = _capture(tab_id, profile, {**payload, "tileY": next_y})
+        if "error" not in result and not _tile_fields(result):
+            result = {"error": "the answer lacks pageHeight/tileY/tileHeight"}
         if "error" in result:
             lines.append(f"tile {n + 1} failed at y={next_y}: {result['error']}")
             break
-    return out + [text(f"Full page {page_height}px in {n} tile(s){', ' + _describe(result) if 'error' not in result and result.get('viewport') else ''}:\n" + "\n".join(lines))]
+    summary = text(f"Full page {page_height}px in {n} tile(s){', ' + _describe(result) if 'error' not in result and result.get('viewport') else ''}:\n" + "\n".join(lines))
+    # A tile that couldn't be saved fails the call (its error text first); a later tile that couldn't be captured doesn't
+    return Failed([summary] + out) if save_failed else out + [summary]
 
 
 @tool("browser_screenshot", "Screenshot a tab (works on background tabs, no need to activate). Returns the image plus a saved file path. "
@@ -144,17 +171,22 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
              "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}},
              "required": ["width", "height"]},
     "format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg"},
-    "path": {"type": "string", "description": "Where to save; default /tmp/tab-manager-shot-<tab_id>-<ts>-<random>.<ext>"},
+    "path": {"type": "string", "description": "Where to save (absolute, not a hidden path or under ~/Library); default tab-manager-shot-<tab_id>-<ts>-<random>.<ext> "
+                                              "in the private runtime dir (~/Library/Application Support/tab-manager on macOS), pruned after a day"},
+    "overwrite": {"type": "boolean", "description": "With path: replace existing files (refused otherwise)", "default": False},
 }, ["tab_id"]))
-async def browser_screenshot(args):
-    tab_id = args.get("tab_id")
+async def browser_screenshot(args: dict) -> list:
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     clip = args.get("clip")
     if clip is not None and not (isinstance(clip, dict) and clip.get("width") and clip.get("height")):
-        return [text("Error: clip needs width and height (CSS px, viewport-relative)")]
-    return screenshot(tab_id, args.get("profile"), args.get("full_page", False), args.get("format", "jpeg"), args.get("path"),
-                      selector=args.get("selector"), ref=args.get("ref"), clip=clip, tile=args.get("tile", False))
+        return fail("Error: clip needs width and height (CSS px, viewport-relative)")
+    path, overwrite = args.get("path"), bool(args.get("overwrite"))
+    # Tiles (<path>_1, _2…) are checked again as each is written
+    if path and (err := out_path_error(path, overwrite)):
+        return fail(err)
+    return screenshot(args["tab_id"], args.get("profile"), args.get("full_page", False), args.get("format", "jpeg"), path,
+                      selector=args.get("selector"), ref=args.get("ref"), clip=clip, tile=args.get("tile", False), overwrite=overwrite)
 
 
 @tool("browser_set_viewport", "Emulate a viewport/device on a tab (works on background tabs, no focus change): width × height CSS px, "
@@ -167,14 +199,14 @@ async def browser_screenshot(args):
     "mobile": {"type": "boolean", "default": False},
     "reset": {"type": "boolean", "description": "Clear the override and release the debugger session", "default": False},
 }, ["tab_id"]))
-async def browser_set_viewport(args):
+async def browser_set_viewport(args: dict) -> list:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
-        return [text(err)]
+        return fail(err)
     if not args.get("reset") and (args.get("width") is None) != (args.get("height") is None):
-        return [text("Error: give both width and height")]
+        return fail("Error: give both width and height")
     payload = {"tabId": tab_id, **{k: args[k] for k in ("width", "height", "dpr", "mobile", "reset") if k in args}}
-    r = send_extension_command("setViewport", payload, profile=args.get("profile"))
+    r = send_extension_command("setViewport", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
     if (err := ext_error(r)):
-        return [text(err)]
+        return fail(err, r)
     return [text(json.dumps(r))]

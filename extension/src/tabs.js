@@ -1,14 +1,11 @@
-// --- Tab listing, open/close/group, memory, and the popup's pending-changes preview ---
-import { withDebugger } from './cdp.js';
+// --- Tab listing, open/close/group, memory ---
+import { withDebugger, HAS_DEBUGGER, noDebuggerResult, isDebuggerUnavailable, unavailableReason } from './cdp.js';
 import { editTabs, isBrowserPage, waitForComplete } from './util.js';
 import { markExtensionClosing, unmarkExtensionClosing } from './tracking.js';
 import { hogReason } from './shared.js';
 
-// Known memory-heavy apps by URL (the list is shared with the popup)
-function checkMemoryHog(url) {
-  const reason = hogReason(url);
-  return { hog: !!reason, reason };
-}
+// A measured JS heap above this flags the tab as a hog, like a known memory-heavy URL (shared.js) does
+const HIGH_MEMORY_MB = 100;
 
 export async function getTabs() {
   const windows = await chrome.windows.getAll({});
@@ -60,21 +57,18 @@ export async function ensureLoaded(tabId) {
     : `the tab had not loaded since the browser restarted; it was reloaded but was still loading after ${LOAD_WAIT_MS / 1000}s`;
 }
 
-// keep=false: a whole-browser memory scan shouldn't leave every tab attached for the idle window
+// keep=false: a whole-browser memory scan shouldn't leave every tab attached for the idle window. Rejects when the
+// tab can't be measured (debugger refused or missing, DevTools open on it, a timeout): a failure is not 0 MB
 export async function getTabMemoryViaDebugger(tabId, returnAllMetrics = false) {
-  try {
-    const result = await withDebugger(tabId, async (cmd) => {
-      await cmd('Performance.enable');
-      return cmd('Performance.getMetrics');
-    }, { keep: false });
-    if (returnAllMetrics) return result.metrics;
-    // Find JSHeapUsedSize
-    const heapMetric = result.metrics.find(m => m.name === 'JSHeapUsedSize');
-    const heapMb = heapMetric ? heapMetric.value / (1024 * 1024) : 0;
-    return Math.round(heapMb * 10) / 10;
-  } catch {
-    return returnAllMetrics ? [] : 0;
-  }
+  const result = await withDebugger(tabId, async (cmd) => {
+    await cmd('Performance.enable');
+    return cmd('Performance.getMetrics');
+  }, { keep: false });
+  if (returnAllMetrics) return result.metrics;
+  // Find JSHeapUsedSize
+  const heapMetric = result.metrics.find(m => m.name === 'JSHeapUsedSize');
+  const heapMb = heapMetric ? heapMetric.value / (1024 * 1024) : 0;
+  return Math.round(heapMb * 10) / 10;
 }
 
 // fn over items with at most `limit` running at once; results keep the items' order
@@ -91,7 +85,12 @@ const MEMORY_SCAN_CONCURRENCY = 4;
 
 export async function getTabsWithMemory() {
   const tabs = await getTabs();
-  let totalMemory = 0;
+  // No debugger in this browser: nothing can be measured, so known memory-heavy URLs are all there is
+  if (!HAS_DEBUGGER) {
+    const listed = tabs.map(t => ({ ...t, memory_mb: null, hog: !!hogReason(t.url), hog_reason: hogReason(t.url) }));
+    return { ...noDebuggerResult('Measuring tab memory'), tabs: listed, hog_count: listed.filter(t => t.hog).length };
+  }
+  let totalMemory = 0, unmeasured = 0;
 
   // Get memory for each tab via debugger API
   const tabsWithMemory = await mapLimit(tabs, MEMORY_SCAN_CONCURRENCY, async (tab) => {
@@ -101,25 +100,32 @@ export async function getTabsWithMemory() {
     if (tab.discarded || tab.status === 'unloaded' || isBrowserPage(tab.url) || tab.url.startsWith('chrome-extension://')) {
       return { ...tab, memory_mb: 0, hog: false, hog_reason: null };
     }
-
-    const memoryMb = await getTabMemoryViaDebugger(tab.id);
+    const knownHog = hogReason(tab.url);
+    let memoryMb;
+    try {
+      memoryMb = await getTabMemoryViaDebugger(tab.id);
+    } catch (e) {
+      // Failed (DevTools open on the tab, another extension's frame, a timeout): null with the reason, so it isn't
+      // counted, sorted or flagged as a measured 0 MB
+      unmeasured++;
+      return { ...tab, memory_mb: null, memory_error: isDebuggerUnavailable(e) ? unavailableReason(e) : e.message, hog: !!knownHog, hog_reason: knownHog };
+    }
     totalMemory += memoryMb;
-    const hogInfo = checkMemoryHog(tab.url);
-    // Flag as hog if URL pattern matches OR actual memory exceeds 100MB
-    const isHog = hogInfo.hog || memoryMb > 100;
-    const hogReason = hogInfo.hog ? hogInfo.reason : (memoryMb > 100 ? `High memory: ${memoryMb}MB` : null);
-    return { ...tab, memory_mb: memoryMb, hog: isHog, hog_reason: hogReason };
+    // Flag as hog if URL pattern matches OR actual memory exceeds HIGH_MEMORY_MB
+    const high = memoryMb > HIGH_MEMORY_MB;
+    return { ...tab, memory_mb: memoryMb, hog: !!knownHog || high, hog_reason: knownHog || (high ? `High memory: ${memoryMb}MB` : null) };
   });
 
-  // Sort by memory descending
-  tabsWithMemory.sort((a, b) => b.memory_mb - a.memory_mb);
+  // Sort by memory descending, unmeasured tabs last
+  tabsWithMemory.sort((a, b) => (b.memory_mb ?? -1) - (a.memory_mb ?? -1));
   const hogCount = tabsWithMemory.filter(t => t.hog).length;
 
   return {
     tabs: tabsWithMemory,
     total_memory_mb: Math.round(totalMemory * 10) / 10,
     total_memory_gb: Math.round(totalMemory / 1024 * 100) / 100,
-    hog_count: hogCount
+    hog_count: hogCount,
+    ...(unmeasured ? { unmeasured_count: unmeasured } : {}),
   };
 }
 
@@ -128,27 +134,37 @@ export async function closeTabs(tabIds) {
   try {
     await editTabs(() => chrome.tabs.remove(tabIds));
   } catch (e) {
-    // Still open: a later close by the user is theirs, not ours
-    unmarkExtensionClosing(tabIds);
+    // Still open: a later close by the user is theirs, not ours. A remove that failed midway may have closed some:
+    // those stay ours (their onRemoved may still be on its way)
+    const open = await chrome.tabs.query({}).then(ts => new Set(ts.map(t => t.id)), () => null);
+    unmarkExtensionClosing(open ? tabIds.filter(id => open.has(id)) : tabIds);
     throw e;
   }
   return { closed: tabIds.length };
 }
 
-// Open URLs in the focused normal window (else any normal one), in the background unless active is set (callers gate focus)
+// Open URLs in the focused normal window (else any normal one), in the background unless active is set (callers gate focus).
+// A URL the browser refuses doesn't stop the rest: it's listed under failed, and the tabs that did open are still
+// reported (the caller has to know them to use or close them); error only when none opened
 export async function openTabs(urls, active) {
   if (!urls || urls.length === 0) return { error: 'No URLs provided' };
   const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
   const win = windows.find(w => w.focused) || windows[0];
-  const tabIds = [], tabs = [];
+  const tabIds = [], tabs = [], failed = [];
   for (const url of urls) {
-    const tab = await editTabs(() => chrome.tabs.create({ url, active: false, ...(win ? { windowId: win.id } : {}) }));
-    tabIds.push(tab.id);
-    // The requested URL: a just-created tab's own url is often still empty while it starts loading
-    tabs.push({ tabId: tab.id, url, windowId: tab.windowId });
+    try {
+      const tab = await editTabs(() => chrome.tabs.create({ url, active: false, ...(win ? { windowId: win.id } : {}) }));
+      tabIds.push(tab.id);
+      // The requested URL: a just-created tab's own url is often still empty while it starts loading
+      tabs.push({ tabId: tab.id, url, windowId: tab.windowId });
+    } catch (e) {
+      failed.push({ url, error: e?.message || String(e) });
+    }
   }
+  const out = { opened: tabIds.length, tabIds, tabs, ...(failed.length ? { failed } : {}) };
+  if (!tabIds.length) return { ...out, error: `no tab opened: ${failed.map(f => `${f.url}: ${f.error}`).join('; ')}` };
   if (active) await editTabs(() => chrome.tabs.update(tabIds[0], { active: true }));
-  return { opened: tabIds.length, tabIds, tabs };
+  return out;
 }
 
 export async function createGroup(name, color, tabIds) {
@@ -167,48 +183,4 @@ export async function createGroup(name, color, tabIds) {
 export async function addToGroup(groupId, tabIds) {
   await editTabs(() => chrome.tabs.group({ groupId, tabIds }));
   return { groupId, added: tabIds.length };
-}
-
-// --- Pending changes previewed in the popup before applying ---
-let pendingChanges = null;
-
-export const getPendingChanges = () => pendingChanges;
-
-export function setPendingChanges(changes) {
-  pendingChanges = changes;
-}
-
-export async function previewChanges(changes) {
-  pendingChanges = changes;
-  await chrome.action.openPopup();
-  return { status: 'preview_opened' };
-}
-
-export async function applyChanges() {
-  if (!pendingChanges) {
-    return { error: 'No pending changes' };
-  }
-
-  const { toClose, groups } = pendingChanges;
-  const results = { closed: 0, groupsCreated: 0 };
-
-  if (toClose && toClose.length > 0) {
-    // Logged as the extension's close (the changes were proposed to the user), like every other close we make
-    await closeTabs(toClose);
-    results.closed = toClose.length;
-    // Gone now: if a group below fails, a retry must not try to close them again
-    pendingChanges.toClose = [];
-  }
-
-  if (groups) {
-    for (const [name, config] of Object.entries(groups)) {
-      if (config.tabIds && config.tabIds.length > 0) {
-        await createGroup(name, config.color, config.tabIds);
-        results.groupsCreated++;
-      }
-    }
-  }
-
-  pendingChanges = null;
-  return results;
 }

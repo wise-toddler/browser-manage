@@ -9,7 +9,10 @@ import os
 import re
 import sys
 import tempfile
+import threading
 
+# Must be set before ipc/tools import: default screenshot and recording files land here, never in the live dir
+os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-tools-")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PIL import Image  # noqa: E402
@@ -19,6 +22,8 @@ import tools.actions as actions  # noqa: E402
 import tools.debug as debug  # noqa: E402
 import tools.batch  # noqa: E402,F401
 import tools.record as record  # noqa: E402
+import tools.sheets as sheets  # noqa: E402
+import tools  # noqa: E402
 from tools import dispatch  # noqa: E402
 
 SHOT_W, SHOT_H, DPR = 1600, 1000, 2
@@ -48,6 +53,8 @@ def fake_send(action, payload, timeout=10, profile=None):
     if action == "screenshot":
         if payload["tabId"] == 404:
             return {"error": "No tab with id: 404"}
+        if payload["tabId"] == 405:
+            return {"data": "@@ not base64 @@", "format": "jpeg"}
         return {"data": next(SHOTS), "format": "jpeg", "fullPage": False, "dpr": DPR}
     if action == "action":
         if payload.get("action") == "click":
@@ -92,7 +99,8 @@ def test_batch():
         {"tool": "browser_screenshot", "args": {"tab_id": 1}},
     ]})
     t = texts(out)
-    assert t[0] == "[0] browser_screenshot" and len(images(out)) == 2, t
+    assert isinstance(out, tools.Failed) and t[0] == "Error: 1 of 4 step(s) failed: [2] browser_screenshot", t
+    assert t[1] == "[0] browser_screenshot" and len(images(out)) == 2, t
     assert [c[2] for c in CALLS] == ["edge-aaa", "edge-other", "edge-other", "edge-aaa"], CALLS  # injected unless set
     assert "[2] browser_screenshot FAILED" in t and t[-1].startswith("Stopped at step 2; 1 step(s) not run"), t
     assert len(CALLS) == 4  # step 3 never ran
@@ -101,6 +109,7 @@ def test_batch():
         {"tool": "browser_screenshot", "args": {"tab_id": 404}}, {"tool": "browser_batch", "args": {}},
         {"tool": "nope"}, {"tool": "browser_screenshot", "args": {"tab_id": 1}}]})
     t = texts(out)
+    assert t[0] == "Error: 3 of 4 step(s) failed: [0] browser_screenshot, [1] browser_batch, [2] nope", t
     assert "[1] browser_batch FAILED" in t and "Error: browser_batch cannot be nested" in t
     assert "[2] nope FAILED" in t and "[3] browser_screenshot" in t and len(images(out)) == 1, t
 
@@ -115,6 +124,9 @@ def test_batch():
     assert "[1] browser_read_console FAILED" in t and "Error: RuntimeError: extension exploded" in t, t
     assert "[2] browser_screenshot" in t and len(images(out)) == 1, t
 
+    # Only the step's own failure counts: an action whose auto-screenshot failed is a passed step
+    out = run("browser_batch", {"actions": [{"tool": "browser_action", "args": {"tab_id": 404, "action": "scroll"}}]})
+    assert not isinstance(out, tools.Failed) and "[0] browser_action" in texts(out) and "Screenshot error: No tab with id: 404" in texts(out), texts(out)
     assert texts(run("browser_batch", {"actions": []}))[0].startswith("Error")
     assert texts(run("browser_batch", {"actions": [{"tool": "browser_screenshot", "args": {"tab_id": 1}}] * 51}))[0].startswith("Error: at most 50")
     print("PASS batch: order, profile injection, stop/continue on error, nesting + unknown refused, step schema check, step exceptions, limits")
@@ -130,7 +142,7 @@ def test_record():
     run("browser_action", {"tab_id": 7, "action": "key", "key": "Enter", "profile": "edge-aaa", "screenshot": False})  # no frame
     run("browser_screenshot", {"tab_id": 7, "profile": "edge-zzz"})  # another profile's tab 7: not this recording
     run("browser_screenshot", {"tab_id": 8, "profile": "edge-aaa"})  # another tab
-    rec = record.RECORDINGS[7]
+    rec = record.RECORDINGS[("edge-aaa", 7)]
     assert [f["label"] for f in rec["frames"]] == ["start", "click #go", "type 'hello'"], rec["frames"]
     assert rec["frames"][1]["at"] == {"x": 100, "y": 50} and rec["frames"][1]["dpr"] == DPR
     assert "recording, 3 frame(s)" in texts(run("browser_record", {"tab_id": 7, "action": "status"}))[0]
@@ -141,6 +153,10 @@ def test_record():
 
     path = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "rec.gif")
     out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path}))[0]
+    assert out.startswith(f"Saved {path}: 3 frames"), out
+    out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path}))[0]
+    assert out == f"Error: {path} already exists; pass overwrite=true to replace it", out
+    out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path, "overwrite": True}))[0]
     assert out.startswith(f"Saved {path}: 3 frames"), out
     gif = Image.open(path)
     assert gif.n_frames == 3 and gif.width == 960 and gif.height == 600 + record.BAR_H, (gif.n_frames, gif.size)
@@ -154,10 +170,38 @@ def test_record():
     assert abs(plain[0] - plain[1]) < 30, plain  # no marker on the start frame (grey, not red)
     frames_dir = rec["dir"]
     run("browser_record", {"tab_id": 7, "action": "start", "profile": "edge-aaa"})  # restart discards old frames
-    assert not os.path.exists(frames_dir) and len(record.RECORDINGS[7]["frames"]) == 1
+    assert not os.path.exists(frames_dir) and len(record.RECORDINGS[("edge-aaa", 7)]["frames"]) == 1
     os.remove(path)
-    record._discard(7)
+    record._discard_all()
     print("PASS record: frames from start/action screenshots only (right tab+profile, not after stop), labels, GIF 3 frames 960px, red click ring at (120,60), durations 800/800/2000")
+
+
+def test_record_keys():
+    # Same tab id in two profiles, one name a substring of the other: two recordings, each gets only its own frames
+    for p in ("edge-aaa", "edge-aaab"):
+        run("browser_record", {"tab_id": 7, "action": "start", "profile": p})
+    run("browser_screenshot", {"tab_id": 7, "profile": "edge-aaab"})
+    assert [len(record.RECORDINGS[(p, 7)]["frames"]) for p in ("edge-aaa", "edge-aaab")] == [1, 2], record.RECORDINGS
+    assert texts(run("browser_record", {"tab_id": 7, "action": "status"}))[0].startswith("Error: tab 7 is recorded in several profiles")
+    run("browser_record", {"tab_id": 7, "action": "stop", "profile": "edge-aaa"})
+    assert "recording, 2 frame(s)" in texts(run("browser_record", {"tab_id": 7, "action": "status", "profile": "edge-aaab"}))[0]
+    # A profile arg names its registry entry: 'work' and the key it resolves to are one recording
+    resolve = record.resolve_profile
+    record.resolve_profile = lambda p: {"browser": "edge", "profile": "54f24d93"} if p in ("work", "edge-54f24d93") else None
+    assert record._key("work", 7) == record._key("edge-54f24d93", 7) == ("edge-54f24d93", 7) != record._key("edge-aaa", 7)
+    record.resolve_profile = resolve
+    # Frames from many threads at once: each gets its own number and file
+    rec = record.RECORDINGS[("edge-aaab", 7)]
+    shot = {"data": fake_jpeg((10, 10, 10)), "format": "jpeg"}
+    threads = [threading.Thread(target=record.on_capture, args=(7, "edge-aaab", shot, f"t{i}", None)) for i in range(20)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    files = [f["file"] for f in rec["frames"]]
+    assert len(files) == 22 and len(set(files)) == 22 and all(os.path.exists(f) for f in files), files
+    dirs = [r["dir"] for r in record.RECORDINGS.values()]
+    record._discard_all()
+    assert not record.RECORDINGS and not any(os.path.exists(d) for d in dirs)
+    print("PASS record keys: per profile + tab (no substring collisions, popup name = its key), 20 concurrent frames all kept, cleanup")
 
 
 def test_shot_paths():
@@ -168,7 +212,83 @@ def test_shot_paths():
         assert os.path.dirname(p) == capture.SHOT_DIR and os.path.basename(p).startswith("tab-manager-shot-3-"), p
         assert os.stat(p).st_mode & 0o777 == 0o600 and os.path.getsize(p) > 0, p
         os.remove(p)
-    print("PASS default screenshot paths: unguessable, unique per shot, 0600")
+    # A given path: never over an existing file without overwrite, never hidden; the server's own default files are exempt
+    d = tempfile.mkdtemp(prefix="tm-p2-")
+    shot = os.path.join(d, "s.jpg")
+    assert texts(run("browser_screenshot", {"tab_id": 3, "path": shot}))[0].startswith(f"Saved {shot} ")
+    assert texts(run("browser_screenshot", {"tab_id": 3, "path": shot}))[0] == f"Error: {shot} already exists; pass overwrite=true to replace it"
+    assert texts(run("browser_screenshot", {"tab_id": 3, "path": shot, "overwrite": True}))[0].startswith(f"Saved {shot} ")
+    os.mkdir(os.path.join(d, ".hidden"))
+    out = texts(run("browser_screenshot", {"tab_id": 3, "path": os.path.join(d, ".hidden", "s.jpg")}))[0]
+    assert out.startswith("Error: refusing to write") and "hidden" in out, out
+    saved = tools.BASE_DIR, capture.SHOT_DIR
+    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(d, ".hidden", "run")
+    out = texts(run("browser_screenshot", {"tab_id": 3}))[0]
+    tools.BASE_DIR, capture.SHOT_DIR = saved
+    assert out.startswith(f"Saved {os.path.join(d, '.hidden', 'run')}/tab-manager-shot-3-"), out
+    print("PASS default screenshot paths: unguessable, unique per shot, 0600; given paths need overwrite=true and mustn't be hidden; own files exempt")
+
+
+def test_shot_errors():
+    t = texts(run("browser_screenshot", {"tab_id": 405}))
+    assert t == ["Screenshot error: the extension sent image data that isn't valid base64"], t
+    saved = tools.BASE_DIR, capture.SHOT_DIR
+    # A dir that can't be created: its parent is a file
+    blocker = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "file")
+    open(blocker, "w").close()
+    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(blocker, "gone")
+    out = run("browser_screenshot", {"tab_id": 3})
+    tools.BASE_DIR, capture.SHOT_DIR = saved
+    assert len(images(out)) == 1 and texts(out)[0].startswith("Error: couldn't create a file for the screenshot in"), texts(out)
+    print("PASS screenshot errors come back as text: bad base64, no dir for the default file (image still returned)")
+
+
+def test_sheets_steps():
+    state = {"box": "", "enter_fails": True, "sent": []}
+
+    def sheets_send(action, payload, timeout=10, profile=None):
+        """A sheet whose commit Enter fails on the first pass only."""
+        state["sent"].append((action, payload.get("action"), payload.get("key")))
+        if action == "getTabs":
+            return [{"id": 5, "url": "https://docs.google.com/spreadsheets/d/abc/edit#gid=0"}]
+        if action == "action":
+            if payload.get("selector") == "#t-name-box":
+                state["box"] = payload["text"]
+            if payload.get("key") == "Enter" and state.get("always_fail"):
+                return {"error": "Debugger is not attached to the tab"}
+            if payload.get("key") == "Enter" and state["box"] == "editing":
+                if state["enter_fails"]:
+                    state["enter_fails"] = False
+                    return {"error": "Debugger is not attached to the tab"}
+                state["landed"] = True
+            if payload.get("selector") == "#waffle-rich-text-editor":
+                state["box"] = "editing"
+            return {"ok": True}
+        code = payload.get("code", "")
+        if "t-name-box" in code:
+            return {"result": "B2" if state["box"] in ("B2", "editing") else state["box"]}
+        if "ClipboardEvent" in code:
+            return {"result": "hi"}
+        if "gviz" in code:
+            return {"result": {"B2": '"hi"' if state.get("landed") else ""}}
+        return {"result": None}
+    sheets.send_extension_command = sheets_send
+    sheets.SAVE_WAIT_S = 0
+    summary, report = texts(run("browser_sheets_write", {"tab_id": 5, "cells": {"B2": "hi"}}))
+    assert summary == "1/1 cells landed" and json.loads(report)["ok"], (summary, report)
+    assert sum(1 for a in state["sent"] if a[2] == "Enter") == 4, state["sent"]  # failed commit, then the retry pass
+    state.update(box="", landed=False, always_fail=True)
+    out = run("browser_sheets_write", {"tab_id": 5, "cells": {"B2": "hi"}})
+    summary, report = texts(out)
+    cell = json.loads(report)["cells"]["B2"]
+    assert isinstance(out, tools.Failed) and summary.startswith("Error: 0/1 cells landed"), summary
+    assert not cell["landed"] and cell["failed"].startswith("Enter in the name box failed: Error: Debugger"), cell
+    assert "a step failed for ['B2']: Enter in the name box failed" in summary, summary
+    # In a batch, a write where no cell landed is a failed step (the flag, not the text)
+    out = run("browser_batch", {"actions": [{"tool": "browser_sheets_write", "args": {"tab_id": 5, "cells": {"B2": "hi"}}},
+                                            {"tool": "browser_debug", "args": {"tab_id": 1}}]})
+    assert isinstance(out, tools.Failed) and "[0] browser_sheets_write FAILED" in texts(out) and "[1] browser_debug" not in texts(out), texts(out)
+    print("PASS sheets: a failed step stops the cell with its error (reported as failed) and the cell is retried once")
 
 
 def test_debug_output():
@@ -188,5 +308,8 @@ def test_debug_output():
 
 test_batch()
 test_record()
+test_record_keys()
 test_shot_paths()
+test_shot_errors()
+test_sheets_steps()
 test_debug_output()

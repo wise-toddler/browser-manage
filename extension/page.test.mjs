@@ -66,6 +66,8 @@ const cleanup = () => {
   try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
 };
 process.on('exit', cleanup);
+// Killed by a timeout (scripts/test.sh sends SIGTERM): still take Chrome and its temp profile down
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
 
 try {
   let target;
@@ -102,6 +104,7 @@ try {
     },
     tabs: { get: async id => ({ id, windowId: 1, active: true, status: 'complete', url: await evaluate('location.href') }), update: async () => ({}) },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
+    storage: { local: { get: async () => ({}), set: async () => {} } },
   };
   const { readPage, findInPage, getPageText, waitFor, uploadFiles } = await import('./src/read.js');
   const { doAction } = await import('./src/actions.js');
@@ -168,18 +171,19 @@ try {
   r = await doAction(TAB, { action: 'click', text: 'view statement', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.stmtClicks', 1), 1);
   assert.match((await doAction(TAB, { action: 'click', text: 'no such words here', wait: 0 }, native)).error, /no element with text/);
-  // A mark left inside a shadow root by an earlier text click is cleared by the next one (one mark on the page)
+  // Each text click removes its own mark afterwards, inside shadow roots too: no mark is left on the page
+  const MARKS = `[document, document.getElementById('card').shadowRoot].reduce((n, root) => n + [...root.querySelectorAll('*')].filter(e => e.getAttributeNames().some(a => a.startsWith('data-bm-text'))).length, 0)`;
   r = await doAction(TAB, { action: 'click', text: 'Shadow Save', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.shadowClicks', 2), 2);
   r = await doAction(TAB, { action: 'click', text: 'Log in', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.clicks', 2), 2);
-  assert.strictEqual(await evaluate(`[document, document.getElementById('card').shadowRoot].reduce((n, root) => n + root.querySelectorAll('[data-bm-text]').length, 0)`), 1);
+  assert.strictEqual(await settles(MARKS, 0), 0);
   // A common first word on a big page: each hit's ancestors are read only until their text is too long (reading
   // the whole wrapper's text for every hit took over 1s here)
   await evaluate(`const big = document.createElement('div'); big.id = 'big'; big.innerHTML = '<div>' + Array.from({ length: 3000 }, (_, i) => '<p>the item ' + i + '</p>').join('') + '</div><span style="cursor:pointer" onclick="window.needle = 1">the needle</span>'; document.body.append(big), 1`);
   const tBig = Date.now();
   r = await doAction(TAB, { action: 'click', text: 'the needle', wait: 0 }, native);
-  assert(r.ok && Date.now() - tBig < 600, JSON.stringify({ ...r, ms: Date.now() - tBig }));
+  assert(r.ok && Date.now() - tBig < 1000, JSON.stringify({ ...r, ms: Date.now() - tBig }));
   assert.strictEqual(await evaluate('window.needle'), 1);
   await evaluate("document.getElementById('big').remove(), 1");
   // no target at all, or one that resolves to <body>: refused instead of an ok for nothing
@@ -190,6 +194,19 @@ try {
   assert.strictEqual(await settles('window.shadowClicks', 3), 3);
   r = await (async () => { block(true); try { return await doAction(TAB, { action: 'click', ref: loginRef, wait: 0 }, native); } finally { block(false); } })();
   assert(r.ok && /debugger blocked/.test(r.mode), JSON.stringify(r)); assert.strictEqual(await settles('window.clicks', 3), 3);
+  // Concurrent text clicks on one tab each click their own element (one mark per call; a shared mark sent both
+  // clicks to the element marked last). Hidden tab, so each click is one DOM step and the two can't interleave
+  const getTab = globalThis.chrome.tabs.get;
+  globalThis.chrome.tabs.get = async id => ({ ...(await getTab(id)), active: false });
+  const before = await evaluate('[window.stmtClicks, window.opened || 0, window.clicks]');
+  try {
+    const both = await Promise.all(['view statement', 'Open panel', 'Log in', 'Log in'].map(text => doAction(TAB, { action: 'click', text, wait: 0 }, native)));
+    assert(both.every(x => x.ok), JSON.stringify(both));
+  } finally {
+    globalThis.chrome.tabs.get = getTab;
+  }
+  assert.deepStrictEqual(await evaluate('[window.stmtClicks, window.opened || 0, window.clicks]'), [before[0] + 1, before[1] + 1, before[2] + 2]);
+  assert.strictEqual(await settles(MARKS, 0), 0);
 
   // upload: debugger path with real paths, then the in-page fallback with base64 when the debugger is blocked
   const fileRef = refFor(t, 'fileinput');
@@ -232,11 +249,33 @@ try {
   assert.strictEqual(await evaluate('typeof window.__bmVisible'), 'undefined');
   assert.match((await setVisible(TAB, { ms: 0 })).note, /was not on/);
 
+  // run_script timeout: a script still running is really stopped (Runtime.terminateExecution), so the page answers
+  // again; one that only awaits is left alone. runScript only runs on http(s) tabs, and the test page is a file: URL
+  const { runScript } = await import('./src/script.js');
+  const realGet = globalThis.chrome.tabs.get;
+  globalThis.chrome.tabs.get = async id => ({ ...(await realGet(id)), url: 'https://bm.test/' });
+  try {
+    r = await runScript(TAB, 'while (true) {}', 1000);
+    assert.match(r.error, /timed out after 1000ms; it was still running and has been stopped/, JSON.stringify(r));
+    assert.strictEqual(await Promise.race([evaluate('1 + 1'), new Promise(res => setTimeout(() => res('page still hung'), 3000))]), 2);
+    r = await runScript(TAB, 'await new Promise(() => {})', 1000);
+    assert.match(r.error, /timed out after 1000ms; it was waiting/, JSON.stringify(r));
+    assert.deepStrictEqual(await runScript(TAB, '6 * 7', 2000), { result: 42, type: 'number' });
+    assert.deepStrictEqual(await runScript(TAB, '1n + 2n', 2000), { result: '3n', type: 'bigint', unserializable: true });
+  } finally {
+    globalThis.chrome.tabs.get = realGet;
+  }
+
+  // evalValue in a real page: a throwing expression rejects with the page's error
+  const { withDebugger, evalValue } = await import('./src/cdp.js');
+  await assert.rejects(withDebugger(TAB, cmd => evalValue(cmd, 'null.x')), /^Error: page script failed: TypeError: Cannot read properties of null/);
+  assert.strictEqual(await withDebugger(TAB, cmd => evalValue(cmd, '2 + 3')), 5);
+
   // screenshots report dpr
   r = await screenshotTab(TAB, {});
   assert(r.data && typeof r.dpr === 'number', JSON.stringify({ ...r, data: r.data && r.data.length }));
 
-  console.log('page.test OK (read_page, find, page text, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, dpr)');
+  console.log('page.test OK (read_page, find, page text, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;

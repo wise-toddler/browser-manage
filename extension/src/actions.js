@@ -1,10 +1,10 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
 import {
-  withDebugger, inPage, getDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
-  isDebuggerUnavailable, isDebuggerMissing, unavailableReason, noDebuggerResult,
+  withDebugger, inPage, getDialog, clearDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
+  isDebuggerUnavailable, unavailableReason, debuggerRefusal,
 } from './cdp.js';
-import { domAction, selectorCenter, focusForTyping, markByText, describePoint } from './page.js';
-import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete } from './util.js';
+import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
+import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete, stillLoading } from './util.js';
 import { refSelector, notFound } from './read.js';
 import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
@@ -14,6 +14,9 @@ const HIDDEN_KEY_TIMEOUT_MS = 3000;
 // How long type waits for its target to exist, take focus and be editable (a slow app may still be booting)
 const TYPE_READY_MS = 5000;
 const LOAD_WAIT_MS = 10000;
+// Caller numbers that reach CDP input events or hold the call open: absurd ones are refused before anything is sent
+const MAX_COORD = 100000; // CSS px: x/y of a click, scroll deltas
+const MAX_WAIT_MS = 30000; // the settle wait after an action
 
 // In-page snippets, evaluated as strings: built here from shared parts, each still one self-contained expression
 // The focused element, followed into open shadow roots, as `a`
@@ -60,11 +63,12 @@ async function settled(tabId, p, extra = {}) {
   return { ok: true, ...extra, ...many, url: (await chrome.tabs.get(tabId)).url };
 }
 
-// After a navigation: wait for the page to load, then say where the tab ended up
+// After a navigation: wait for the page to load, then say where the tab ended up, and if it hadn't finished loading
 async function afterNavigation(tabId) {
   await sleep(300);
-  await waitForComplete(tabId, LOAD_WAIT_MS);
-  return { ok: true, url: (await chrome.tabs.get(tabId)).url };
+  const loaded = await waitForComplete(tabId, LOAD_WAIT_MS);
+  const out = { ok: true, url: (await chrome.tabs.get(tabId)).url };
+  return loaded ? out : { ...out, ...stillLoading(LOAD_WAIT_MS) };
 }
 
 // The DOM fallback's answer ('ok', { ok, hit } or a reason) as the action's result
@@ -170,7 +174,8 @@ async function resolvePoint(p, cmd) {
   // A real click goes to whatever is on top at that point: when that isn't the target (a modal not open yet, an
   // overlay, the target off-screen) it would land on something else, on X a feed post. Refuse instead
   if (p.action === 'click' && !c.onTop) {
-    return { error: `click refused: ${p.ref != null ? `ref ${p.ref}` : p.selector} is not what's on top at its centre (${c.top} is); nothing was clicked. Read the page again for the right element` };
+    const what = p.ref != null ? `ref ${p.ref}` : p.byText ? `the element with text "${p.text}"` : p.selector;
+    return { error: `click refused: ${what} is not what's on top at its centre (${c.top} is); nothing was clicked. Read the page again for the right element` };
   }
   return { x: c.x, y: c.y };
 }
@@ -202,31 +207,41 @@ async function typeText(tabId, p, cmd, hidden, input) {
   // The editor typing starts in (outermost contenteditable around the focus, else the field): rich editors
   // (X's Draft.js) re-render on Enter, so focus inside it again counts as still in the field
   await evalValue(cmd, MARK_EDITOR);
-  if (p.clear) {
-    // Select what's in the field first so the text replaces it (Cmd/Ctrl+A, with the editing command spelled out)
-    const sel = selectAllEvent();
-    await input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...sel, commands: ['selectAll'] }, 'type');
-    await input('Input.dispatchKeyEvent', { type: 'keyUp', ...sel }, 'type');
-  }
-  await evalValue(cmd, INPUT_COUNTER);
-  // Let a hidden app run what it queued for the next frame before the first keystroke
-  if (hidden) await pumpFrames(cmd, 1);
-  // One keystroke per character, as a real keyboard sends: editors that act on keydown (Sheets) ignore bare
-  // text insertion
-  const chars = [...p.text];
-  for (const [i, ch] of chars.entries()) {
-    await typeChar(input, ch);
-    // Enter commits a line (a cell in Sheets); on a hidden tab give the app frames to finish before the next
-    if (ch === '\n' && hidden) await pumpFrames(cmd, 1);
-    // Enter can submit a form and drop focus; then the rest would land on the page as shortcuts, so stop
-    if (ch === '\n' && i < chars.length - 1 && !(await backInField(cmd, hidden))) {
-      return { error: `type: focus left the field after typing ${JSON.stringify(chars.slice(0, i + 1).join(''))} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}` };
+  try {
+    if (p.clear) {
+      // Select what's in the field first so the text replaces it (Cmd/Ctrl+A, with the editing command spelled out)
+      const sel = selectAllEvent();
+      await input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...sel, commands: ['selectAll'] }, 'type');
+      await input('Input.dispatchKeyEvent', { type: 'keyUp', ...sel }, 'type');
     }
+    await evalValue(cmd, INPUT_COUNTER);
+    // Let a hidden app run what it queued for the next frame before the first keystroke
+    if (hidden) await pumpFrames(cmd, 1);
+    // One keystroke per character, as a real keyboard sends: editors that act on keydown (Sheets) ignore bare
+    // text insertion
+    const chars = [...p.text];
+    for (const [i, ch] of chars.entries()) {
+      try {
+        await typeChar(input, ch);
+      } catch (e) {
+        // Still a TimeoutError (the stuck session is dropped), now saying how far typing got
+        if (isTimeout(e)) throw new TimeoutError(`${e.message}; ${i} of ${chars.length} characters were typed before it`);
+        throw e;
+      }
+      // Enter commits a line (a cell in Sheets); on a hidden tab give the app frames to finish before the next
+      if (ch === '\n' && hidden) await pumpFrames(cmd, 1);
+      // Enter can submit a form and drop focus; then the rest would land on the page as shortcuts, so stop
+      if (ch === '\n' && i < chars.length - 1 && !(await backInField(cmd, hidden))) {
+        return { error: `type: focus left the field after typing ${JSON.stringify(chars.slice(0, i + 1).join(''))} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}` };
+      }
+    }
+    const mode = hidden ? { mode: 'cdp (tab hidden)' } : {};
+    if (/[^\n]/.test(p.text) && (await evalValue(cmd, INPUT_COUNT)) === 0) return settled(tabId, p, { ...mode, warning: NO_INPUT_WARNING });
+    return settled(tabId, p, mode);
+  } finally {
+    // Every way out, errors included: the editor mark must not stay on the page (short: the tab may be stuck)
+    await cmd('Runtime.evaluate', { expression: CLEAR_EDITOR_MARK }, HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
   }
-  await cmd('Runtime.evaluate', { expression: CLEAR_EDITOR_MARK });
-  const mode = hidden ? { mode: 'cdp (tab hidden)' } : {};
-  if (/[^\n]/.test(p.text) && (await evalValue(cmd, INPUT_COUNT)) === 0) return settled(tabId, p, { ...mode, warning: NO_INPUT_WARNING });
-  return settled(tabId, p, mode);
 }
 
 // One character as a real keyboard sends it; characters with no key (emoji, accents) are inserted as text
@@ -271,7 +286,7 @@ async function reloadTab(tabId, p) {
     const r = await withDebugger(tabId, async cmd => {
       const open = getDialog(tabId);
       if (open && open.type !== 'beforeunload') return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
-      if (open) { await cmd('Page.handleJavaScriptDialog', { accept: true }); accepted = true; return {}; }
+      if (open && await answerDialog(tabId, cmd, { accept: true })) { accepted = true; return {}; }
       await cmd('Page.enable');
       await cmd('Page.reload', { ignoreCache: !!p.hard });
       return {};
@@ -327,58 +342,117 @@ async function paintFor(tabId, p) {
   });
 }
 
+// Answer the tab's open dialog: false when Chrome says none is showing (its close event was missed). The stale
+// record is dropped then, or every later call on the tab would keep failing with "showing a dialog"
+async function answerDialog(tabId, cmd, params) {
+  try {
+    await cmd('Page.handleJavaScriptDialog', params);
+    return true;
+  } catch (e) {
+    if (!/no dialog is showing/i.test(e?.message || '')) throw e;
+    clearDialog(tabId);
+    return false;
+  }
+}
+
 // Close the JS dialog open in the tab (accept=false cancels; text answers a prompt)
 async function handleDialog(tabId, p) {
   return withDebugger(tabId, async cmd => {
     const d = getDialog(tabId);
     if (!d) return { error: 'no dialog is open in this tab (or it opened before browser-manage attached to it)' };
-    await cmd('Page.handleJavaScriptDialog', { accept: p.accept !== false, ...(p.text != null ? { promptText: String(p.text) } : {}) });
+    if (!(await answerDialog(tabId, cmd, { accept: p.accept !== false, ...(p.text != null ? { promptText: String(p.text) } : {}) }))) {
+      return { ok: true, dialog: d, alreadyClosed: true, note: 'the dialog had already closed; the tab is usable again' };
+    }
     return { ok: true, dialog: d, accepted: p.accept !== false };
   }, { allowDialog: true });
 }
 
+// What's wrong with the numbers an action was given, or null
+function badNumbers(p) {
+  const num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi; // false for NaN too
+  for (const k of ['x', 'y']) if (p[k] != null && !num(p[k], 0, MAX_COORD)) return `${k} must be a number of CSS px in 0..${MAX_COORD}`;
+  for (const k of ['deltaX', 'deltaY']) if (p[k] != null && !num(p[k], -MAX_COORD, MAX_COORD)) return `${k} must be a number of px within ±${MAX_COORD}`;
+  if (p.wait != null && !num(p.wait, 0, MAX_WAIT_MS)) return `wait must be 0..${MAX_WAIT_MS} ms`;
+  return null;
+}
+
+async function activateTab(tabId, p, ctx) {
+  const blocked = focusBlocked(p, ctx, 'activate');
+  if (blocked) return blocked;
+  const t = await chrome.tabs.update(tabId, { active: true });
+  await chrome.windows.update(t.windowId, { focused: true });
+  return { ok: true };
+}
+
+async function navigateTab(tabId, p) {
+  if (!/^https?:\/\//.test(p.url || '')) return { error: 'navigate needs an http(s) url' };
+  await chrome.tabs.update(tabId, { url: p.url });
+  return afterNavigation(tabId);
+}
+
+async function goHistory(tabId, p) {
+  await (p.action === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
+  return afterNavigation(tabId);
+}
+
+// browser_action's sub-actions other than input (click/type/key/scroll), each with its traits. tabLevel: it acts
+// on the tab itself through chrome.tabs (no page script, no debugger), so it works on a browser page and needs no
+// loaded page; the others attach the debugger to the page, so main.js refuses browser pages and loads a
+// never-loaded tab first (isTabLevel). A new sub-action goes here, with its tabLevel
+const SUB_ACTIONS = {
+  activate: { tabLevel: true, run: activateTab },
+  navigate: { tabLevel: true, run: navigateTab },
+  back: { tabLevel: true, run: goHistory },
+  forward: { tabLevel: true, run: goHistory },
+  reload: { tabLevel: false, run: reloadTab },
+  paint: { tabLevel: false, run: paintFor },
+  visible: { tabLevel: false, run: setVisible },
+  dialog: { tabLevel: false, run: handleDialog },
+};
+export const SUB_ACTION_NAMES = [...Object.keys(SUB_ACTIONS), ...INPUT_ACTIONS];
+export const isTabLevel = action => !!SUB_ACTIONS[action]?.tabLevel;
+
 export async function doAction(tabId, p, ctx) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
+  const bad = badNumbers(p);
+  if (bad) return { error: bad };
   if (p.ref != null) {
     const selector = refSelector(p.ref);
     if (!selector) return { error: `bad ref: ${p.ref}` };
     p = { ...p, selector };
   }
-  if (p.action === 'click' && p.selector == null && p.x == null) {
-    // Without a target the click would go to document.activeElement (<body>) and report ok for nothing
-    if (typeof p.text !== 'string' || !p.text.trim()) return { error: 'click needs a target: selector, ref, text or x/y' };
-    try {
-      const m = await inPage(tabId, markByText, [p.text]);
-      if (!m || m.error) return { error: m?.error || `no element with text "${p.text}"` };
-      p = { ...p, selector: m.selector, textMatches: m.matches };
-    } catch (e) {
-      return { error: e.message };
-    }
-  }
+  if (p.action === 'click' && p.selector == null && p.x == null) return clickByText(tabId, p);
+  const sub = SUB_ACTIONS[p.action];
+  if (!sub) return inputAction(tabId, p);
   try {
-    if (p.action === 'activate') {
-      const blocked = focusBlocked(p, ctx, 'activate');
-      if (blocked) return blocked;
-      const t = await chrome.tabs.update(tabId, { active: true });
-      await chrome.windows.update(t.windowId, { focused: true });
-      return { ok: true };
-    }
-    if (p.action === 'navigate') {
-      if (!/^https?:\/\//.test(p.url || '')) return { error: 'navigate needs an http(s) url' };
-      await chrome.tabs.update(tabId, { url: p.url });
-      return await afterNavigation(tabId);
-    }
-    if (p.action === 'reload') return await reloadTab(tabId, p);
-    if (p.action === 'paint') return await paintFor(tabId, p);
-    if (p.action === 'visible') return await setVisible(tabId, p);
-    if (p.action === 'dialog') return await handleDialog(tabId, p);
-    if (p.action === 'back' || p.action === 'forward') {
-      await (p.action === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
-      return await afterNavigation(tabId);
-    }
+    return await sub.run(tabId, p, ctx);
   } catch (e) {
-    return isDebuggerMissing(e) ? noDebuggerResult(p.action) : { error: e.message };
+    return isDebuggerUnavailable(e) ? debuggerRefusal(p.action, e) : { error: e.message };
   }
+}
+
+// click text=...: mark the element with an attribute of this call's own, click it through the selector path, then
+// remove the mark (not awaited: the click may have started a navigation, and the answer doesn't depend on it)
+async function clickByText(tabId, p) {
+  // Without a target the click would go to document.activeElement (<body>) and report ok for nothing
+  if (typeof p.text !== 'string' || !p.text.trim()) return { error: 'click needs a target: selector, ref, text or x/y' };
+  const mark = `data-bm-text-${crypto.randomUUID().slice(0, 8)}`;
+  let m;
+  try {
+    m = await inPage(tabId, markByText, [p.text, mark]);
+  } catch (e) {
+    return { error: e.message };
+  }
+  if (!m || m.error) return { error: m?.error || `no element with text "${p.text}"` };
+  try {
+    return await inputAction(tabId, { ...p, selector: m.selector, textMatches: m.matches, byText: true });
+  } finally {
+    inPage(tabId, unmarkText, [mark]).catch(() => {});
+  }
+}
+
+// click/type/key/scroll: real CDP input, or the DOM fallback where the debugger is refused or missing
+async function inputAction(tabId, p) {
   let refused;
   try {
     return await withDebugger(tabId, cmd => cdpAction(tabId, p, cmd));
@@ -387,9 +461,7 @@ export async function doAction(tabId, p, ctx) {
     refused = e;
   }
   // Debugger refused by another extension's frame, or none in this browser: DOM fallback through chrome.scripting
-  if (!INPUT_ACTIONS.includes(p.action)) {
-    return isDebuggerMissing(refused) ? noDebuggerResult(p.action) : { error: `${p.action} needs the debugger, which is blocked by another extension's frame in this tab` };
-  }
+  if (!INPUT_ACTIONS.includes(p.action)) return debuggerRefusal(p.action, refused);
   const mode = `dom-fallback (${unavailableReason(refused)})`;
   try {
     return await domResult(tabId, p, await inPage(tabId, domAction, [p]), mode);
