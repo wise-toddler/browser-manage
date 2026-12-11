@@ -103,7 +103,7 @@ const restart = async (n, tracking, activeTabId, tabs, during = () => {}) => {
 let tr = await restart(1, { 7001: { createdAt: 1, lastVisitedAt: t0, domain: 'a.com', totalFocusMs: 1000, focusStartedAt: t0 },
   7002: { createdAt: 1, lastVisitedAt: 1, domain: 'b.com', totalFocusMs: 0, focusStartedAt: t0 } }, 7001, [7001, 7002, 7003]);
 assert.deepStrictEqual([tr[7001].focusStartedAt, tr[7002].focusStartedAt, tr[7002].totalFocusMs], [t0, null, 0], 'active focus restored, stray one dropped');
-on.activated({ tabId: 7003 });
+await on.activated({ tabId: 7003 });
 assert.strictEqual(tr[7001].focusStartedAt, null);
 assert.ok(Math.abs(tr[7001].totalFocusMs - (1000 + Date.now() - t0)) < 1000, `focus ended by the next activation: ${tr[7001].totalFocusMs}`);
 // The activation that woke the worker came in before storage loaded: the stored focus ended at that activation
@@ -113,6 +113,14 @@ tr = await restart(2, { 8001: { createdAt: 1, lastVisitedAt: t0, domain: 'a.com'
 assert.strictEqual(tr[8001].focusStartedAt, null);
 assert.ok(Math.abs(tr[8001].totalFocusMs - (switchedAt - t0)) < 1000, `focus ended at the switch: ${tr[8001].totalFocusMs}`);
 assert.strictEqual(tr[8002].activationCount, 1);
+// An activation and a close that wake the worker: the stored history survives, and the close is logged
+store.decisionLog = [];
+tr = await restart(3, { 9001: { createdAt: 1, lastVisitedAt: 1, domain: 'mail.example.com', activationCount: 42, activationTimestamps: [], totalFocusMs: 5 },
+  9002: { createdAt: 1, lastVisitedAt: 1, domain: 'gone.example.com', activationCount: 3, activationTimestamps: [], totalFocusMs: 0 } }, null, [9001],
+  () => { on.activated({ tabId: 9001 }); on.removed(9002); });
+assert.deepStrictEqual([tr[9001].createdAt, tr[9001].domain, tr[9001].activationCount], [1, 'mail.example.com', 43], JSON.stringify(tr[9001]));
+await sleep(300); // the decision flush
+assert.deepStrictEqual(store.decisionLog.map(d => [d.domain, d.outcome]), [['gone.example.com', 'closed']], JSON.stringify(store.decisionLog));
 
 console.log('tracking decision queue + focus restore after a worker restart OK');
 process.exit(0); // the 5s tabTracking persist debounce would otherwise keep node alive

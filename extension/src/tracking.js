@@ -13,6 +13,9 @@ const state = {
   pendingOps: [], // (decisionLog, domainStats) => void
   flushTimer: null,
   flushChain: Promise.resolve(),
+  // Stored entries as loaded at worker start: a close that woke the worker still finds its tab's entry
+  storedAtStart: {},
+  initialized: false, // listeners wait for initTracking only until it is done, then run synchronously
 };
 
 export const getTabTracking = () => state.tabTracking;
@@ -91,7 +94,10 @@ function flushDecisions() {
     if (!state.pendingOps.length) return;
     const ops = state.pendingOps.splice(0);
     try {
-      const { decisionLog = [], domainStats = {} } = await chrome.storage.local.get(['decisionLog', 'domainStats']);
+      const got = await chrome.storage.local.get(['decisionLog', 'domainStats']);
+      // A malformed stored value must not make every later flush throw (and the queue grow without bound)
+      const decisionLog = Array.isArray(got.decisionLog) ? got.decisionLog : [];
+      const domainStats = got.domainStats && typeof got.domainStats === 'object' ? got.domainStats : {};
       for (const op of ops) op(decisionLog, domainStats);
       await chrome.storage.local.set({ decisionLog: decisionLog.slice(-DECISION_LOG_CAP), domainStats });
     } catch (e) {
@@ -103,13 +109,15 @@ function flushDecisions() {
   return state.flushChain;
 }
 
-chrome.tabs.onCreated.addListener((tab) => {
+chrome.tabs.onCreated.addListener(async (tab) => {
+  if (!state.initialized) await ready;
   state.tabTracking[tab.id] = newTrackingEntry(tab);
   persistTracking();
 });
 
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   const now = Date.now();
+  if (!state.initialized) await ready;
   // End focus for previous tab
   if (state.activeTabId && state.tabTracking[state.activeTabId]) {
     const prev = state.tabTracking[state.activeTabId];
@@ -139,7 +147,11 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   persistTracking();
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  if (!state.initialized) await ready;
+  // A tab closed while its close woke the worker is gone from the startup query: use its stored entry
+  if (!state.tabTracking[tabId] && state.storedAtStart[tabId]) state.tabTracking[tabId] = state.storedAtStart[tabId];
+  delete state.storedAtStart[tabId];
   const entry = state.tabTracking[tabId];
   if (entry && isTrackableDomain(entry.domain)) {
     const features = extractFeatures(tabId);
@@ -153,7 +165,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 // Detect redirects: domain change within same tab
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (!state.initialized) await ready;
   if (changeInfo.url && state.tabTracking[tabId]) {
     const newDomain = getDomainFromUrl(changeInfo.url);
     const oldDomain = state.tabTracking[tabId].domain;
@@ -166,13 +179,15 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 });
 
-// Startup: stored entries, then backfill existing tabs that predate tracking + migrate old entries. One sequence:
-// the listeners above may already have added entries, which a late storage load must not wipe; stored entries
-// whose tab is gone are dropped (tab ids are reused after a browser restart, so a new tab would inherit them)
+// Startup: stored entries, then backfill existing tabs that predate tracking + migrate old entries. The listeners
+// above await it: a tab event is often what wakes the worker, and handled before the load it made a fresh entry
+// that replaced the stored one (history lost). Stored entries whose tab is gone are dropped (tab ids are reused
+// after a browser restart, so a new tab would inherit them)
 async function initTracking() {
   const { tabTracking: stored = {}, activeTabId: storedActive = null } = await chrome.storage.local.get(['tabTracking', 'activeTabId']);
   const tabs = await chrome.tabs.query({});
   const live = new Set(tabs.map(t => String(t.id)));
+  state.storedAtStart = stored;
   for (const [id, e] of Object.entries(stored)) if (live.has(id) && !state.tabTracking[id]) state.tabTracking[id] = e;
   restoreFocus(stored, storedActive);
   for (const tab of tabs) {
@@ -186,7 +201,7 @@ async function initTracking() {
   }
   persistTracking();
 }
-initTracking().catch(e => console.error('tab tracking init failed', e));
+const ready = initTracking().catch(e => console.error('tab tracking init failed', e)).finally(() => { state.initialized = true; });
 
 // A focus that was running when the worker stopped (focusStartedAt of the stored active tab) must end exactly once:
 // with no activation since the restart it is still running, so activeTabId comes back with it and the next

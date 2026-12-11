@@ -5,7 +5,7 @@ import assert from 'node:assert';
 const listener = () => ({ addListener() {} });
 globalThis.chrome = { debugger: { onDetach: listener(), onEvent: listener() }, tabs: { onRemoved: listener() }, scripting: {} };
 
-const { newCapture, reduceEvent, isPageMessage, DEBUG_BUFFER_CAP } = await import('./src/debug.js');
+const { newCapture, reduceEvent, isPageMessage, DEBUG_BUFFER_CAP, debugCapture } = await import('./src/debug.js');
 
 const cap = newCapture(0);
 const str = v => ({ type: 'string', value: v });
@@ -71,4 +71,17 @@ assert.strictEqual(big.network.size, DEBUG_BUFFER_CAP);
 assert.ok(!big.network.has('q0') && big.network.has(`q${DEBUG_BUFFER_CAP + 6}`));
 assert.deepStrictEqual(big.dropped, { console: 7, network: 7 });
 
-console.log('debug reducer OK');
+// A one-shot capture's timer ends only its own capture: stopped early and replaced by a persistent one, the
+// persistent one keeps running
+Object.assign(chrome.debugger, { attach: async () => {}, detach: async () => {}, getTargets: async () => [], sendCommand: async () => ({}) });
+chrome.tabs.get = async id => ({ id, status: 'complete', url: 'https://example.com/' });
+const oneShot = debugCapture(9, { mode: 'start', durationMs: 150 });
+await new Promise(r => setTimeout(r, 30));
+assert.strictEqual((await debugCapture(9, { mode: 'stop' })).stopped, true);
+assert.strictEqual((await debugCapture(9, { mode: 'start' })).capturing, true);
+const shot = await oneShot;
+assert.deepStrictEqual([shot.superseded, shot.stopped], [true, false], JSON.stringify(shot));
+assert.strictEqual((await debugCapture(9, { mode: 'status' })).capturing, true, 'the persistent capture survives the old timer');
+await debugCapture(9, { mode: 'stop' });
+
+console.log('debug reducer and one-shot ownership OK');
