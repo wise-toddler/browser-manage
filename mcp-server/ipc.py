@@ -19,6 +19,8 @@ PING_TIMEOUT_S = 3
 RECOVER_WAIT_S = 30
 # A registry entry whose host saw no pong for this long is gone (hosts ping every 30s)
 STALE_ENTRY_S = 300
+# The browser closes the native port on a host-to-extension message over 1MB (host.py refuses those too)
+MAX_REQUEST_BYTES = 1 << 20
 
 
 def get_active_profiles() -> list[dict]:
@@ -142,10 +144,14 @@ def _send_to_socket(path: str, action: str, payload: dict, timeout: float) -> An
     """One request/response over the host's Unix socket (newline-delimited JSON); socket errors raise."""
     # One request per connection, so the reply needs no matching against this id
     rid = uuid.uuid4().hex
+    line = json.dumps({"id": rid, "action": action, "payload": payload}).encode('utf-8') + b'\n'
+    if len(line) > MAX_REQUEST_BYTES:
+        return {"error": f"request too large ({len(line) >> 10} KB): native messaging carries at most 1MB per message to the "
+                         "extension (send less code or smaller files)", "retryable": False}
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         s.connect(path)
-        s.sendall(json.dumps({"id": rid, "action": action, "payload": payload}).encode('utf-8') + b'\n')
+        s.sendall(line)
         buf = bytearray()
         while True:
             chunk = s.recv(1 << 20)

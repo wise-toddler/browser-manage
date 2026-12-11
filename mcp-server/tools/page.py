@@ -8,8 +8,9 @@ import os
 from ipc import send_extension_command
 from tools import tool, schema, text, ext_error, tab_id_error, TAB_ID, REF_PROP
 
-# Native messaging caps host→extension messages at 1MB and base64 adds a third, so the
-# in-page upload fallback (debugger blocked) only gets file bytes up to this much in total
+# Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
+# in-page upload fallback (debugger blocked) only gets file bytes up to this much in total (~930KB once encoded;
+# test_page_tools checks a full one still fits)
 UPLOAD_FALLBACK_MAX = 700 * 1024
 
 

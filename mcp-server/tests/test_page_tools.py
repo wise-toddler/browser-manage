@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import ipc  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.page as page  # noqa: E402
 from tools import REGISTRY, dispatch, ext_error, ext_result, tab_id_error, write_out  # noqa: E402
@@ -89,6 +90,12 @@ with tempfile.TemporaryDirectory() as d:
     assert p["paths"] == [small] and p["files"][0]["name"] == "s.txt" and p["files"][0]["type"] == "text/plain", p
     run("browser_upload", {"tab_id": 5, "paths": [small, big], "selector": "#f"})
     assert "files" not in sent[-1][1], "over the cap: no base64 payload"
+    # The fallback payload at the cap, as ipc sends it, still fits the browser's 1MB message limit
+    with open(big, "wb") as f:
+        f.write(b"\0" * page.UPLOAD_FALLBACK_MAX)
+    resolved, files = page._upload_files([big])
+    line = json.dumps({"id": "0" * 32, "action": "uploadFiles", "payload": {"tabId": 5, "paths": resolved, "ref": 1, "selector": None, "files": files}})
+    assert files and len(line) + 1 < ipc.MAX_REQUEST_BYTES - 50_000, len(line)
     home_rel = "~/" + os.path.relpath(small, os.path.expanduser("~")) if small.startswith(os.path.expanduser("~")) else None
     if home_rel:
         run("browser_upload", {"tab_id": 5, "paths": [home_rel], "ref": 1})
@@ -110,7 +117,6 @@ assert _landed("'=literal", "=literal") and not _landed("'=literal", "'=literal"
 print("PASS sheets read-back checks")
 # run_script out_path: the full result goes to a file (string as-is, other values as JSON, base64 decoded to bytes)
 import base64  # noqa: E402
-import ipc  # noqa: E402
 import tools.script as script  # noqa: E402
 with tempfile.TemporaryDirectory() as d:
     answers = {"s": {"result": "a,b\n1,2", "type": "string"}, "o": {"result": {"k": [1, 2]}, "type": "object"},

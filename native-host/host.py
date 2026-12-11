@@ -27,8 +27,12 @@ PENDING_TTL_S = 120
 HEARTBEAT_S = 30
 # A log past this size is moved to <log>.1 when a host starts (it gets a line per extension message)
 LOG_MAX_BYTES = 5 << 20
-# A socket request line can't grow past this without its newline (run_script code and upload payloads are far smaller)
-MAX_REQUEST_BYTES = 16 << 20
+# The browser closes the port on a host-to-extension message over 1MB, cutting off every client of the profile
+MAX_TO_EXTENSION_BYTES = 1 << 20
+# A frame length past this can only be a corrupt stream: the browser sends at most 64MB per message
+MAX_FROM_EXTENSION_BYTES = 64 << 20
+# A socket request line can't grow past this without its newline (anything over MAX_TO_EXTENSION_BYTES is refused anyway)
+MAX_REQUEST_BYTES = 2 << 20
 
 
 def log(msg: str) -> None:
@@ -51,9 +55,11 @@ def set_nonblocking(fd: int) -> None:
     fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
 
 
-def send_message(message: dict) -> None:
-    """Send a message to stdout (native messaging protocol); exit if the port is dead."""
+def send_message(message: dict) -> bool:
+    """Send a message to stdout (native messaging protocol); False if it's over the browser's 1MB cap; exit if the port is dead."""
     encoded = json.dumps(message).encode('utf-8')
+    if len(encoded) > MAX_TO_EXTENSION_BYTES:
+        return False
     try:
         sys.stdout.buffer.write(struct.pack('=I', len(encoded)))
         sys.stdout.buffer.write(encoded)
@@ -61,6 +67,7 @@ def send_message(message: dict) -> None:
     except BrokenPipeError:
         log("Extension port broken (EPIPE), exiting")
         sys.exit(0)
+    return True
 
 
 def profile_name(name: object) -> str | None:
@@ -136,6 +143,10 @@ class Host:
         if len(self._inbuf) < 4:
             return None
         length = struct.unpack('=I', self._inbuf[:4])[0]
+        if length > MAX_FROM_EXTENSION_BYTES:
+            # Waiting for that many bytes would stall every reply behind it; a new host starts on the extension's reconnect
+            log(f"Frame length {length} is past {MAX_FROM_EXTENSION_BYTES}: the stream is corrupt, exiting")
+            sys.exit(1)
         if len(self._inbuf) < 4 + length:
             return None
         raw = bytes(self._inbuf[4:4 + length])
@@ -283,7 +294,12 @@ class Host:
         self._next_id += 1
         rid = f"s{os.getpid()}-{self._next_id}"
         self.pending[rid] = (conn, req.get('id'), time.time())
-        send_message({'id': rid, 'action': req.get('action'), 'payload': req.get('payload', {})})
+        if not send_message({'id': rid, 'action': req.get('action'), 'payload': req.get('payload', {})}):
+            # Sending it would make the browser close the port: refuse this one request, keep the port for the rest
+            self.pending.pop(rid, None)
+            log(f"Refused a {req.get('action')!r} request over {MAX_TO_EXTENSION_BYTES} bytes")
+            self.reply(conn, req.get('id'), {'error': "request too large: native messaging carries at most 1MB per message to the "
+                                                      "extension (send less code or smaller files)", 'retryable': False})
 
     def reply(self, conn: socket.socket, client_id: object, result: object) -> None:
         """Queue one newline-terminated response and send as much as the client's socket takes right now."""

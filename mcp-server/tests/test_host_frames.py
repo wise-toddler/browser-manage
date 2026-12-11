@@ -36,6 +36,15 @@ def main():
         assert not h._inbuf, (size, len(h._inbuf))
     print("PASS frames reassemble across split reads (1, 7, 4096 bytes, all at once), bad JSON skipped")
 
+    h = host.Host()
+    h._inbuf.extend(struct.pack("=I", host.MAX_FROM_EXTENSION_BYTES + 1))
+    try:
+        h.next_message()
+        raise AssertionError("a corrupt frame length must end the host")
+    except SystemExit as e:
+        assert e.code == 1, e.code
+    print("PASS a frame length past 64MB (corrupt stream) exits instead of stalling every reply")
+
 
 if __name__ == "__main__":
     main()
