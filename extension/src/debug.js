@@ -145,8 +145,8 @@ function status(tabId) {
 }
 
 async function start(tabId, reload, durationMs) {
-  const refused = await serial(tabId, () => begin(tabId, reload));
-  if (refused) return refused;
+  const early = await serial(tabId, () => begin(tabId, reload));
+  if (early) return early;
   if (reload) {
     await sleep(300);
     await waitForComplete(tabId, LOAD_WAIT_MS);
@@ -192,7 +192,8 @@ async function end(tabId) {
   if (!cap?.active) return { capturing: false, stopped: false };
   cap.active = false;
   cap.endedAt = Date.now();
-  // Best effort: the session may be gone already, and the unpin below ends it (and its events) anyway
+  // Best effort: the session may be gone already, the unpin below usually ends it, and an inactive capture ignores
+  // whatever events still arrive
   try { await withDebugger(tabId, async cmd => { await cmd('Network.disable'); await cmd('Log.disable'); }); } catch {}
   unpin(tabId);
   return { capturing: false, stopped: true, console: cap.console.length, network: cap.network.size };
