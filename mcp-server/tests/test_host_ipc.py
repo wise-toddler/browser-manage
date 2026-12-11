@@ -70,8 +70,16 @@ class FakeExtension:
     def send(self, msg):
         data = json.dumps(msg).encode()
         with self.lock:
+            # An answer thread (a ping reply) can finish after close(): the port is gone, drop it
+            if self.proc.stdin.closed:
+                return
             self.proc.stdin.write(struct.pack("=I", len(data)) + data)
             self.proc.stdin.flush()
+
+    def close(self):
+        """Close the port (stdin EOF), as the browser does when the extension goes away."""
+        with self.lock:
+            self.proc.stdin.close()
 
     def read_frame(self):
         head = self.proc.stdout.read(4)
@@ -139,8 +147,11 @@ def check_bad_requests(ext):
 
 def check_late_reply():
     """B1: a reply that comes after its client timed out is logged and dropped, never handed to anyone else."""
+    # Socket request ids are 's<pid>-<n>' strings; the non-object message in check_bad_requests logs id None
+    late = "Dropped reply for unknown id 's"
+    before = host_log().count(late)
     assert ipc.send_to_entry(entry(), "slow", {"late": 1}, timeout=0.3) == {"error": ipc.TIMEOUT_ERROR}
-    assert wait_for(lambda: "Dropped reply for unknown id" in host_log()), "late reply not dropped"
+    assert wait_for(lambda: host_log().count(late) > before), "late reply not dropped"
     assert ipc.send_extension_command("echo", {"after": 1}, profile=PROFILE) == {"after": 1}
     assert not [f for f in os.listdir(TMP) if f.endswith("-result.json")], os.listdir(TMP)
     print("PASS late reply after a timeout is dropped; the next request gets its own answer")
@@ -162,7 +173,7 @@ def check_host_restart(ext, sock):
     """B3: Chrome starts a new host for the profile before the old one exits; the old one's exit keeps the new socket."""
     ext2 = FakeExtension()
     assert wait_for(lambda: (entry() or {}).get("pid") == ext2.proc.pid), entry()
-    ext.proc.stdin.close()
+    ext.close()
     assert ext.proc.wait(timeout=5) == 0, ext.proc.returncode
     assert os.path.exists(sock), "old host removed the new host's socket"
     assert entry()["pid"] == ext2.proc.pid, entry()
@@ -267,7 +278,7 @@ def main():
     check_stalled_client(sock)
     ext2 = check_host_restart(ext, sock)
 
-    ext2.proc.stdin.close()
+    ext2.close()
     assert ext2.proc.wait(timeout=5) == 0, ext2.proc.returncode
     assert not os.path.exists(sock), "socket left behind"
     assert entry() is None, "registry entry left behind"
