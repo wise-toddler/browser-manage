@@ -75,7 +75,13 @@ export async function setVisible(tabId, p = {}) {
       v.scriptId = (await cmd('Page.addScriptToEvaluateOnNewDocument', { source: SPOOF })).identifier;
       await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
       await cmd('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
-      await cmd('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 });
+      // A tab that is still loading its first page refuses ("Unable to capture screenshot"): retry while it loads
+      for (let i = 0; ; i++) {
+        try { await cmd('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 }); break; } catch (e) {
+          if (i >= 8 || !/capture screenshot/i.test(e?.message || '')) throw e;
+          await new Promise(r => setTimeout(r, 750));
+        }
+      }
       return (await cmd('Runtime.evaluate', { expression: SPOOF, returnByValue: true })).result?.value;
     });
     await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(() => {});
