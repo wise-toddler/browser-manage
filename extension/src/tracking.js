@@ -1,6 +1,7 @@
 // --- Tab time tracking, decision log, domain stats, periodic checkpoint ---
+// tabs.js imports this module (its closes are logged as the extension's), so this one doesn't import tabs.js: the
+// listing callers pass in the tabs (getTabs) themselves
 import { getDomainFromUrl } from './util.js';
-import { getTabs } from './tabs.js';
 import { tabFeatures } from './shared.js';
 
 // All mutable module state lives here; storage writes go only through the Persistence section below
@@ -291,8 +292,8 @@ export async function recordCleanupResult(kept = [], closed = []) {
   return { data: { recorded: true, kept: kept.length, closed: closed.length } };
 }
 
-export async function getTabActivity() {
-  const tabs = await getTabs();
+// tabs: the open tabs as getTabs lists them
+export function getTabActivity(tabs) {
   const now = Date.now();
   return tabs.map(t => {
     const tracking = state.tabTracking[t.id] || { createdAt: now, lastVisitedAt: now };
@@ -306,8 +307,8 @@ export async function getTabActivity() {
   });
 }
 
-export async function getStaleTabs(thresholdHours = 2) {
-  const activity = await getTabActivity();
+export function getStaleTabs(tabs, thresholdHours = 2) {
+  const activity = getTabActivity(tabs);
   const thresholdMs = thresholdHours * 3600000;
   const now = Date.now();
   return activity.filter(t => {
