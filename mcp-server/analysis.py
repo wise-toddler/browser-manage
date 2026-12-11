@@ -15,6 +15,9 @@ ONE_TIME_PATTERNS = [
     'mail.google.com',         # email opened in browser
 ]
 
+# Sign-in / auth pages, by URL only: a title like "Sign in fails on Safari" (an issue, a doc) doesn't make one
+SIGNIN_URL_PATTERNS = ['accounts.google.com', '/signin', '/oauth/']
+
 # New-tab pages, matched as URL prefixes; tools/tabs.py uses this list and the popup keeps the same one (extension/src/shared.js)
 NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']
 
@@ -216,7 +219,6 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
     seen_urls = set()
     for t in tabs:
         url = t.get('url', '')
-        title = t.get('title', '')
         is_grouped = t.get('groupId', -1) != -1
 
         # Grouped tabs — skip
@@ -240,7 +242,7 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
             continue
 
         # Sign-in / auth pages
-        if 'accounts.google.com' in url or 'Sign In' in title or 'Sign in' in title or '/signin' in url or '/oauth/' in url:
+        if any(p in url for p in SIGNIN_URL_PATTERNS):
             categories['signin_pages'].append(t)
             continue
 
