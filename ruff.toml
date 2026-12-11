@@ -1,0 +1,7 @@
+target-version = "py310"
+
+[lint]
+# Small, high-signal set. No "I": isort would reorder server.py's tool imports, which set the tool listing order
+select = ["E", "F", "W", "B"]
+# E501: tool descriptions are long one-line strings; E731: lambda helpers in the test scripts
+ignore = ["E501", "E731"]

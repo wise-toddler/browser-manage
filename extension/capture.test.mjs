@@ -48,7 +48,9 @@ writeFileSync(page, `<!doctype html><html><head><title>Capture</title><style>
 
 const port = await new Promise(res => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
 const chromeProc = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
-  '--no-first-run', '--no-default-browser-check', '--window-size=800,600', 'about:blank'], { stdio: 'ignore' });
+  // A hidden tab's renderer gets the lowest CPU priority (macOS): on a busy machine its CDP calls took seconds and the
+  // test failed at random hidden-tab steps. The tab stays hidden, so hidden-tab behaviour is still what's tested
+  '--no-first-run', '--no-default-browser-check', '--disable-renderer-backgrounding', '--window-size=800,600', 'about:blank'], { stdio: 'ignore' });
 let ws, cleaned = false;
 const cleanup = () => {
   if (cleaned) return; cleaned = true;
@@ -57,6 +59,8 @@ const cleanup = () => {
   try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
 };
 process.on('exit', cleanup);
+// Killed by a timeout: still take Chrome and its temp profile down
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
 
 const png = b64 => { const b = Buffer.from(b64, 'base64'); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; };
 

@@ -65,7 +65,7 @@ browser-manage/
 ### Adding New Features
 1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`)
 2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place)
-3. Run `node extension/registry.test.mjs`, `node extension/cdp.test.mjs`, `uv run python3 mcp-server/tests/test_host_ipc.py`
+3. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|py`); CI runs the same on every PR. Releases bump only `extension/manifest.json` (pyproject reads its version from there)
 4. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
 5. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate
 
