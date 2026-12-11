@@ -50,7 +50,7 @@ const port = await new Promise(res => { const s = net.createServer().listen(0, (
 const chromeProc = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
   // A hidden tab's renderer gets the lowest CPU priority (macOS): on a busy machine its CDP calls took seconds and the
   // test failed at random hidden-tab steps. The tab stays hidden, so hidden-tab behaviour is still what's tested
-  '--no-first-run', '--no-default-browser-check', '--disable-renderer-backgrounding', '--window-size=800,600', 'about:blank'], { stdio: 'ignore' });
+  '--no-first-run', '--no-default-browser-check', '--disable-renderer-backgrounding', '--hide-scrollbars', '--window-size=800,600', 'about:blank'], { stdio: 'ignore' });
 let ws, cleaned = false;
 const cleanup = () => {
   if (cleaned) return; cleaned = true;
@@ -94,7 +94,8 @@ try {
     await send('Runtime.enable', {}, sessions[tab]);
   }
   const evaluate = (tab, expr) => send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessions[tab]).then(r => r.result.value);
-  for (const tab of [1, 2]) for (let i = 0; i < 50 && (await evaluate(tab, 'document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 100));
+  // Up to 30s for each page to finish parsing (slow CI runners)
+  for (const tab of [1, 2]) for (let i = 0; i < 300 && (await evaluate(tab, 'document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 100));
   assert.strictEqual(await evaluate(1, 'document.visibilityState'), 'visible');
   assert.strictEqual(await evaluate(2, 'document.visibilityState'), 'hidden', 'background target must be hidden for this test to mean anything');
 

@@ -54,7 +54,8 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
 
 const port = await new Promise(res => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
-  '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+  // --hide-scrollbars: Linux draws classic scrollbars that take 15px from the viewport (macOS overlays them)
+  '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
 let ws;
 let cleaned = false;
 const cleanup = () => {
@@ -80,7 +81,8 @@ try {
   ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.id && waiting.has(m.id)) { const { res, rej } = waiting.get(m.id); waiting.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); } };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
-  for (let i = 0; i < 50 && (await evaluate('document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 100));
+  // Up to 30s for the page to finish parsing: a slow CI runner read it half-built at 5s
+  for (let i = 0; i < 300 && (await evaluate('document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 100));
 
   const TAB = 1;
   let blockDebugger = false;
