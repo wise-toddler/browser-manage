@@ -41,7 +41,11 @@ globalThis.chrome = {
     onDetach: { addListener: fn => detachFns.push(fn) },
     onEvent: { addListener: fn => eventFns.push(fn), removeListener: fn => eventFns.splice(eventFns.indexOf(fn), 1) },
   },
-  tabs: { get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), update: async () => ({}), onRemoved: listener() },
+  tabs: {
+    get: async id => ({ id, windowId: 1, active: false, status: 'complete', url: 'https://example.com/' }), onRemoved: listener(),
+    // Tab 47: the user cancels the infobar just as visible mode exempts the tab from discarding
+    update: async (id, props) => { if (id === 47 && props.autoDiscardable === false) onDetach({ tabId: 47 }); return {}; },
+  },
   windows: { get: async id => ({ id, focused: true }) },
   storage: { local: { get: async () => ({}), set: async () => {} } },
 };
@@ -147,6 +151,19 @@ failing.add('Runtime.evaluate');
 const stopped = await setVisible(35, { ms: 0 });
 failing.delete('Runtime.evaluate');
 assert.ok(stopped.ok && stopped.visible === false && /may still think it is visible/.test(stopped.warning), JSON.stringify(stopped));
+
+// Stopping with a dialog open still undoes the session side, leaves the blocked page alone and says why
+assert.ok((await setVisible(45, { ms: 5000 })).ok);
+emit(45, 'Page.javascriptDialogOpening', { type: 'alert', message: 'hi' });
+const stopped45 = await setVisible(45, { ms: 0 });
+assert.ok(stopped45.ok && /a dialog blocks the page/.test(stopped45.warning), JSON.stringify(stopped45));
+assert.ok(methods(45).includes('Page.removeScriptToEvaluateOnNewDocument'));
+emit(45, 'Page.javascriptDialogClosed');
+
+// The session ending while the mode starts is a failure, not ok for a mode that is already gone
+const gone47 = await setVisible(47, { ms: 5000 });
+assert.match(gone47.error || '', /session ended while it was starting/, JSON.stringify(gone47));
+assert.strictEqual(isVisibleMode(47), false);
 
 // paint on a tab in visible mode leaves visible mode's screencast running
 assert.ok((await setVisible(36, { ms: 5000 })).ok);

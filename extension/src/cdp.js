@@ -219,3 +219,9 @@ export async function inPage(tabId, func, args, ms = CDP_TIMEOUT_MS, world = 'MA
   const [r] = await withTimeout(chrome.scripting.executeScript({ target: { tabId }, world, func, args }), ms, 'executeScript');
   return r?.result;
 }
+
+// The same in the main world of every frame of the tab that takes scripts (iframes included): one result per frame
+export async function inEveryFrame(tabId, func, args = [], ms = CDP_TIMEOUT_MS) {
+  const rs = await withTimeout(chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func, args }), ms, 'executeScript');
+  return rs.map(r => r?.result);
+}

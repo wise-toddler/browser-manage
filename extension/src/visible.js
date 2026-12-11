@@ -8,7 +8,8 @@
 // session meanwhile; the next worker start detaches it and undoes the live page's spoof (cdp.js reconcile), but the
 // tab stays exempt from discarding (autoDiscardable is not restored)
 import {
-  withDebugger, pin, unpin, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, onDebuggerDetach, onLeftoverCleanup, HAS_DEBUGGER, noDebuggerResult,
+  withDebugger, pin, unpin, evalValue, inEveryFrame, getDialog, SCREENCAST_TINY, ackFrame, onDebuggerEvent, onDebuggerDetach, onLeftoverCleanup,
+  HAS_DEBUGGER, noDebuggerResult,
 } from './cdp.js';
 import { sleep, serialByKey } from './util.js';
 
@@ -21,7 +22,8 @@ const serial = serialByKey();
 // Runs in every new document before the page's own scripts (and once in the live page's main frame; iframes that
 // were already loaded aren't covered): visibilityState/hidden say visible, and the browser's own visibilitychange
 // events are swallowed so the app never hears "hidden" (pagehide/blur still go through).
-// Own properties on `document` shadow the prototype's getters, so turning the mode off just deletes them
+// Own properties on `document` shadow the prototype's getters, so turning the mode off just deletes them, in the
+// main frame and in every iframe the script ran in while the mode was on
 const SPOOF = `(() => {
   if (window.__bmVisible) return 'already';
   const props = { visibilityState: 'visible', hidden: false, webkitVisibilityState: 'visible', webkitHidden: false };
@@ -40,7 +42,8 @@ const SPOOF = `(() => {
   if (document.readyState !== 'loading') wake(); else document.addEventListener('DOMContentLoaded', wake, { once: true });
   return 'on';
 })()`;
-const UNSPOOF = 'window.__bmVisible ? (window.__bmVisible.off(), "off") : "none"';
+function unspoof() { return window.__bmVisible ? (window.__bmVisible.off(), 'off') : 'none'; }
+const UNSPOOF = `(${unspoof})()`;
 // A session left from before a worker restart: its page may still be spoofed
 onLeftoverCleanup(UNSPOOF);
 
@@ -112,6 +115,11 @@ async function start(tabId, p) {
       return evalValue(cmd, SPOOF).catch(e => { warnings.push(`the live page was not told it is visible (${e.message})`); return 'failed'; });
     });
     await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(e => warnings.push(`the tab can still be discarded (${e.message})`));
+    // The session ended meanwhile (tab closed, infobar cancelled): the detach handler already forgot the mode
+    if (on.get(tabId) !== v) {
+      await chrome.tabs.update(tabId, { autoDiscardable: v.autoDiscardable }).catch(() => {});
+      throw new Error('the debugger session ended while it was starting (tab closed, or the debugging infobar was cancelled)');
+    }
     v.timer = setTimeout(() => stopVisible(tabId, 'expired'), ms);
     return { ok: true, visible: true, ms, page: live, ...(warnings.length ? { warning: warnings.join('; ') } : {}) };
   } catch (e) {
@@ -125,19 +133,25 @@ async function start(tabId, p) {
   }
 }
 
-// Undo the mode in its session and in the live page; false when the page may still be spoofed
+// Undo the mode in its session and in the live page; false when the page may still be spoofed. allowDialog: a
+// dialog open at stop doesn't block the session commands, only the page itself, which is left alone then
 async function teardown(tabId, v) {
+  let clean;
   try {
-    return await withDebugger(tabId, async cmd => {
+    clean = await withDebugger(tabId, async cmd => {
       // The screencast ends with the session anyway; only the spoof can outlive a failure here
       await cmd('Page.stopScreencast').catch(() => {});
       const removed = !v.scriptId || await cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier: v.scriptId }).then(() => true, () => false);
-      const page = await evalValue(cmd, UNSPOOF).catch(() => null);
+      const page = getDialog(tabId) ? null : await evalValue(cmd, UNSPOOF).catch(() => null);
       return removed && (page === 'off' || page === 'none');
-    });
+    }, { allowDialog: true });
   } catch {
     return false;
   }
+  // Iframes the script spoofed (the evaluate above reaches only the main frame). Best effort: frames that refuse
+  // scripts can't be reached, and a failure here doesn't count against the main frame's answer
+  if (!getDialog(tabId)) await inEveryFrame(tabId, unspoof).catch(() => {});
+  return clean;
 }
 
 async function stop(tabId, why) {
@@ -146,9 +160,11 @@ async function stop(tabId, why) {
   clearTimeout(v.timer);
   on.delete(tabId);
   const clean = await teardown(tabId, v);
+  // Read now: the unpin below can detach, and that forgets the dialog
+  const reason = getDialog(tabId) ? 'a dialog blocks the page, so it could not be told' : 'undoing the spoof failed';
   // Fails quietly for a closed tab; logged since an open one stays exempt from discarding
   await chrome.tabs.update(tabId, { autoDiscardable: v.autoDiscardable }).catch(e => console.warn('visible mode: autoDiscardable not restored', e?.message));
   unpin(tabId, 'visible');
-  const warning = clean ? {} : { warning: 'the page may still think it is visible (undoing the spoof failed); reload it to be sure' };
+  const warning = clean ? {} : { warning: `the page may still think it is visible (${reason}); reload it to be sure` };
   return { ok: true, visible: false, [why]: true, frames: v.frames, ...warning };
 }
