@@ -25,7 +25,7 @@ function copies(name) {
 }
 
 // name -> how many in-page functions carry a copy
-const EXPECTED = { deepAll: 4, pick: 3, deepQuery: 5, CLICKABLE: 2 };
+const EXPECTED = { deepAll: 4, pick: 3, deepQuery: 6, CLICKABLE: 2 };
 for (const [name, n] of Object.entries(EXPECTED)) {
   const found = copies(name);
   assert.strictEqual(found.length, n, `${name}: expected ${n} copies in page.js, found ${found.length}`);

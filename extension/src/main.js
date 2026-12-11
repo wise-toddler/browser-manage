@@ -14,6 +14,7 @@ import { debugCapture, readConsole, readNetwork } from './debug.js';
 import { readPage, findInPage, getPageText, waitFor } from './read.js';
 import { setViewport } from './viewport.js';
 import { tabHandle, resolveTab, addHandles } from './handles.js';
+import { download } from './download.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
 let port = null;
@@ -79,8 +80,8 @@ export const ACTIONS = {
   // named tab handles (handles.js): browser_tab, and a name in another tool's tab_id
   tabHandle: { inPage: false, run: p => tabHandle(p) },
   resolveTab: { inPage: false, run: p => resolveTab(p) },
-  // round 3 contract stub: download (filled in by its own module)
-  download: { inPage: true, run: () => ({ error: 'not implemented' }) },
+  // fetch with the page's session (download.js); the server writes the file
+  download: { inPage: true, run: p => download(p.tabId, p) },
 
   // popup / extension pages
   // Popup: name this profile; the host puts it in the registry so --profile=<name> finds it

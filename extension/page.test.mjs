@@ -64,9 +64,21 @@ const ROUTES = { '/a': HTML('Page A', '<h1>Alpha</h1><p>first page</p>'), '/b': 
       document.getElementById('save').onclick = () => setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<p role="status">Saved</p>'), 300);
       document.getElementById('al').onclick = () => alert('Are you sure?');
       document.getElementById('up').onchange = e => document.body.insertAdjacentHTML('beforeend', '<p role="status">Uploaded ' + e.target.files.length + '</p>');
-    </script>`) };
+    </script>`),
+  // Downloads: a link to a file that needs the session cookie, a blob: link the page made, a button with no URL
+  '/dl': HTML('Downloads', `<a id="lnk" href="/file">Statement PDF</a> <a id="bl">Blob file</a> <button id="nolink">No link</button>
+    <script>document.getElementById('bl').href = URL.createObjectURL(new Blob(['blob-bytes'], { type: 'text/plain' }));</script>`) };
 const server = http.createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
+  // Page A sets the session cookie; /file answers only with it (so a download proves the page's cookies went along)
+  if (path === '/a') res.setHeader('set-cookie', 'sid=abc123; Path=/');
+  if (path === '/file') {
+    if (!/\bsid=abc123\b/.test(req.headers.cookie || '')) { res.writeHead(401, { 'content-type': 'text/plain' }); res.end('no session'); return; }
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="stmt.pdf"' });
+    res.end('secret-bytes');
+    return;
+  }
+  if (path === '/forbidden') { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); res.end('Forbidden: session expired'); return; }
   // Answers after 3s: a navigation that is still loading when its timeout_ms runs out
   if (path === '/slow') { setTimeout(() => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(HTML('Slow', '<h1>Slow</h1>')); }, 3000).unref(); return; }
   if (!ROUTES[path]) { res.writeHead(404); res.end('not found'); return; }
@@ -76,6 +88,11 @@ const server = http.createServer((req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 server.unref();
 const base = `http://127.0.0.1:${server.address().port}`;
+// Another port is another origin, and this one sends no CORS headers: the page's fetch of it fails
+const other = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('cross-bytes'); });
+await new Promise(r => other.listen(0, '127.0.0.1', r));
+other.unref();
+const base2 = `http://127.0.0.1:${other.address().port}`;
 
 const port = await new Promise(res => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
@@ -463,7 +480,29 @@ try {
   assert.match(r.changed.target, /^value 0→\d+ chars$/);
   assert(!('action' in r) && !('tab_id' in r), JSON.stringify(r));
 
-  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr, navigation waits + report, action reports + expect + js dialog, wait_for paint, upload report)');
+  // download: page mode carries the page's cookies; a selector or text finds the link; a cross-origin URL without CORS
+  // falls back to the extension's own fetch; HTTP 403 is an error with the body's start; a blob: link works
+  const { download } = await import('./src/download.js');
+  r = await doAction(TAB, { action: 'navigate', url: `${base}/dl` }, native);
+  assert.strictEqual(r.title, 'Downloads', JSON.stringify(r));
+  const body = x => Buffer.from(x.b64, 'base64').toString();
+  for (const p of [{ url: '/file' }, { selector: '#lnk' }, { text: 'statement pdf' }]) {
+    r = await download(TAB, p);
+    assert.deepStrictEqual([r.mode, r.status, r.mime, r.url, r.disposition, r.bytes, body(r)],
+      ['page', 200, 'application/pdf', `${base}/file`, 'attachment; filename="stmt.pdf"', 12, 'secret-bytes'], JSON.stringify(p) + ' ' + JSON.stringify(r));
+  }
+  r = await download(TAB, { url: `${base2}/x` });
+  assert.deepStrictEqual([r.mode, r.status, body(r)], ['extension', 200, 'cross-bytes'], JSON.stringify(r));
+  r = await download(TAB, { url: '/forbidden' });
+  assert.deepStrictEqual(r, { error: `GET ${base}/forbidden returned 403; nothing written`, status: 403, bodyStart: 'Forbidden: session expired' });
+  r = await download(TAB, { selector: '#bl' });
+  assert.deepStrictEqual([r.mode, r.mime, body(r), /^blob:/.test(r.url)], ['page', 'text/plain', 'blob-bytes', true], JSON.stringify(r));
+  assert.match((await download(TAB, { selector: '#nolink' })).error, /^#nolink \(<button>\) has no URL to fetch .* browser_read_network request_id=/);
+  assert.match((await download(TAB, { selector: '#gone' })).error, /^selector not found: #gone/);
+  assert.match((await download(TAB, {})).error, /needs url, selector, ref or text/);
+  assert.match((await download(TAB, { url: '/file', selector: '#lnk' })).error, /exactly one of url, selector, ref, text \(got url and selector\)/);
+
+  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr, navigation waits + report, action reports + expect + js dialog, wait_for paint, upload report, download page/extension/403/blob)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;

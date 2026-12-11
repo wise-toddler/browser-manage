@@ -305,7 +305,7 @@ const NO_DEBUGGER = `
       { action: 'visible', ms: 1000 }, { action: 'reload' }, { action: 'dialog' }],
     runScript: [{ code: '1 + 1' }], findInPage: [{ query: 'x' }], waitFor: [{ urlContains: 'example', timeoutMs: 0 }],
     uploadFiles: [{ selector: '#f', paths: ['/x/a.txt'], files: [{ name: 'a.txt', b64: '' }] }], debugCapture: [{ mode: 'start' }],
-    setViewport: [{ width: 400, height: 400 }],
+    setViewport: [{ width: 400, height: 400 }], download: [{ url: 'data:text/plain;base64,aGk=' }],
   };
   const out = {};
   for (const [name, a] of Object.entries(ACTIONS)) {
@@ -319,12 +319,14 @@ const NO_DEBUGGER = `
 const { out: nd, scripted } = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', NO_DEBUGGER], { encoding: 'utf8' }).trim().split('\n').pop());
 assert.ok(Object.keys(nd).length >= 18, Object.keys(nd).join(' '));
 // Every in-page action either works through its debugger-free fallback or says unsupported: none fails another way
-for (const [k, r] of Object.entries(nd)) if (k !== 'download') assert.ok(!r?.error || r.unsupported, `${k}: ${JSON.stringify(r)}`); // download: a stub until A9
+for (const [k, r] of Object.entries(nd)) assert.ok(!r?.error || r.unsupported, `${k}: ${JSON.stringify(r)}`);
 assert.deepStrictEqual([nd['action:click'].ok, nd['action:click'].mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd['action:click']));
 for (const k of ['action:paint', 'action:visible', 'action:reload', 'action:dialog', 'debugCapture', 'readConsole', 'setViewport', 'getTabsWithMemory', 'getTabMetrics']) {
   assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
 }
 assert.deepStrictEqual(nd.runScript, { result: 2, type: 'number', mode: 'page-eval' });
+// download: the page gave no usable answer here, so the extension fetched it itself
+assert.deepStrictEqual([nd.download.mode, nd.download.b64, nd.download.bytes], ['extension', 'aGk=', 2], JSON.stringify(nd.download));
 assert.ok(nd.uploadFiles.ok && /in-page \(no debugger in this browser\)/.test(nd.uploadFiles.mode), JSON.stringify(nd.uploadFiles));
 assert.ok(nd.screenshot.unsupported && /no debugger in this browser, so the only capture path is the visible window/.test(nd.screenshot.error), JSON.stringify(nd.screenshot));
 assert.ok(scripted.includes('domAction') && scripted.includes('pageEval'));

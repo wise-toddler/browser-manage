@@ -591,6 +591,47 @@ export function domSize() {
   return [document.getElementsByTagName('*').length, document.body ? document.body.textContent.length : 0];
 }
 
+// download's target: the URL an element points at (href, src, data, a media element's current source), or one of a
+// link or media element inside it (a card around its download link); absolute; open shadow roots included
+export function linkTarget(sel) {
+  const deepQuery = (sel, root = document) => {
+    const hit = root.querySelector(sel);
+    if (hit) return hit;
+    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
+    return null;
+  };
+  let el;
+  try { el = deepQuery(sel); } catch (e) { return { error: `bad selector: ${e.message}` }; }
+  if (!el) return { error: 'not found' };
+  const own = e => e.getAttribute('href') || e.currentSrc || e.getAttribute('src') || e.getAttribute('data') || '';
+  let u = own(el);
+  if (!u) { const inner = el.querySelector('a[href],img[src],video,audio,source[src],embed[src],iframe[src],object[data]'); if (inner) u = own(inner); }
+  let url = null;
+  try { url = u ? new URL(u, document.baseURI).href : null; } catch { url = null; }
+  // Only what fetch can get: no javascript: or mailto: links
+  if (!url || !/^(https?|blob|data):/.test(url)) return { error: 'no url', tag: el.tagName.toLowerCase() };
+  return { url };
+}
+
+// download, page mode (run_script's path, so it runs in the page's main world): fetch url with the page's cookies and
+// answer its status, MIME type, final URL, Content-Disposition and the body as base64; max: the byte limit; an HTTP
+// error answers the start of a text body instead; a fetch that throws (CORS, network) answers fetchError
+export async function pageDownload(url, max) {
+  try {
+    const r = await fetch(url, { credentials: 'include' });
+    const head = { status: r.status, mime: (r.headers.get('content-type') || '').split(';')[0].trim(), url: r.url || url, disposition: r.headers.get('content-disposition') };
+    if (r.status >= 400) return { ...head, bodyStart: /^text\/|json|xml/.test(head.mime) ? (await r.text()).slice(0, 300) : '' };
+    const len = Number(r.headers.get('content-length'));
+    if (len > max) return { ...head, tooBig: len };
+    const blob = await r.blob();
+    if (blob.size > max) return { ...head, tooBig: blob.size };
+    const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+    return { ...head, bytes: blob.size, b64: data.slice(data.indexOf(',') + 1) };
+  } catch (e) {
+    return { fetchError: String(e) };
+  }
+}
+
 // wait_for probe: is the selector present (open shadow roots included) / is the text on the page?
 export function waitProbe(p) {
   const deepQuery = (sel, root = document) => {
