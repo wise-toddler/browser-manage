@@ -1,4 +1,4 @@
-#!/opt/homebrew/bin/python3.13
+#!/usr/bin/env python3
 """Native messaging host for Tab Manager extension."""
 
 # Annotations stay strings: this file must also run on the macOS system Python (3.9)
