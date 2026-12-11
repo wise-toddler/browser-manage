@@ -59,7 +59,7 @@ browser-manage/
 └── mcp-server/
     ├── server.py              # thin: lists/dispatches from the tool registry
     ├── ipc.py                 # profile registry + socket transport
-    ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions
+    ├── tools/                 # @tool modules: tabs, profiles, learning, script, capture, actions, page, debug, batch, record, sheets
     ├── analysis.py            # cleanup categories, PR status, dispose classifier
     └── tests/                 # plain scripts; scripts/test.sh runs them all
 ```

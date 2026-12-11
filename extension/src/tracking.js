@@ -229,8 +229,11 @@ function extractFeatures(tabId) {
     hasOpener: entry.openerTabId !== null,
     openerDomain: entry.openerDomain || '',
     domainTabCount: f.domainTabCount,
+    // Another tab on the same domain is open: not the exact-URL duplicate rule (shared.js duplicateKey). The stored
+    // key keeps its old name, since logged decisions and analysis.py read it
     isDuplicate: f.domainTabCount > 1,
     redirectCount: f.redirectCount,
+    // Not tracked: always false in logged decisions (analysis.py fills it from the live tab instead)
     isGrouped: false,
   };
 }

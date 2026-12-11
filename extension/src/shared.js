@@ -1,6 +1,7 @@
 // Shared by the worker (tabs.js, tracking.js) and the popup (preview.js, loaded as a module): pure constants and
 // functions only. No chrome.* and nothing that runs at import, so the popup can load it.
-// The arrays stay one-line JSON-compatible literals: the MCP server's drift test parses them.
+// The arrays stay one-line JSON-compatible literals, so they can be parsed from outside (the MCP server's drift test
+// reads NEW_TAB_URLS).
 
 // Memory-heavy apps by URL substring: flagged as hogs before (popup) or alongside (worker) measured memory
 export const HOG_URL_PATTERNS = ["console.cloud.google.com/logs", "console.cloud.google.com/bigquery", "console.cloud.google.com/sql", "console.cloud.google.com/kubernetes", "vscode.dev", "github.dev", "colab.research.google.com", "sentry.io", "app.datadoghq.com", "one.newrelic.com", "grafana.com", "figma.com/design", "stackblitz.com", "replit.com", "idx.google.com"];
