@@ -77,8 +77,8 @@ async function loadExtendedData() {
     $('stat-decisions').textContent = decisionLog.length;
 
     updateTabCounts();
-    // Re-render if on a filtered view
-    if (currentView !== 'all') renderTabs();
+    // Re-render the current view, "all" included: its temperature, idle and dispose badges come from this data
+    renderTabs();
 
     // Update stale stat
     renderStaleStat();
