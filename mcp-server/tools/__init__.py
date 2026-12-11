@@ -1,10 +1,15 @@
 """Tool registry: each module registers its tools with @tool; server.py lists and dispatches from REGISTRY."""
 
 import json
+import os
+import stat
+import tempfile
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from mcp.types import Tool, TextContent
+
+from ipc import BASE_DIR
 
 # Optional profile param added to extension-based tools
 PROFILE_PROP = {
@@ -73,6 +78,39 @@ def ext_error(result, expect: type = object) -> str | None:
 def tab_id_error(args: dict) -> str | None:
     """'Error: ...' text when args has no integer tab_id, else None."""
     return None if isinstance(args.get("tab_id"), int) else "Error: tab_id (integer) is required"
+
+
+def out_path_error(path: str) -> str | None:
+    """'Error: ...' text when an out_path isn't an absolute path in an existing directory, else None."""
+    if os.path.isabs(path) and os.path.isdir(os.path.dirname(path)):
+        return None
+    return f"Error: out_path must be an absolute path in an existing directory: {path}"
+
+
+def write_out(path: str, data: bytes) -> str | None:
+    """Write data to path (new files 0600), never through a symlink or into a special or hard-linked file; 'Error: ...' text or None."""
+    # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them
+    if os.path.islink(path):
+        return f"Error: refusing to write {path}: it is a symlink"
+    try:
+        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                return f"Error: refusing to write {path}: not a regular file, or it has other hard links"
+            f.truncate()
+            f.write(data)
+    except OSError as e:
+        return f"Error: could not write {path}: {e.strerror or e}"
+    return None
+
+
+def new_tmp_file(prefix: str, suffix: str) -> str:
+    """A new empty 0600 file in BASE_DIR named prefix<random>suffix: unguessable, so nothing can be planted there first."""
+    fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=BASE_DIR)
+    os.close(fd)
+    return path
 
 
 def ext_result(result) -> list:

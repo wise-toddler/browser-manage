@@ -1,12 +1,12 @@
 """Console + network capture for a tab (CDP Runtime/Log/Network over a pinned debugger session)."""
 
 import base64
+import binascii
 import json
-import os
 import time
 
 from ipc import send_extension_command
-from tools import tool, schema, text, ext_error, tab_id_error
+from tools import tool, schema, text, ext_error, tab_id_error, out_path_error, write_out
 
 INFOBAR = "While capture is on, the browser shows its 'debugging this browser' infobar."
 
@@ -92,16 +92,21 @@ async def browser_read_network(args):
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
                "limit": args.get("limit", 100), "clear": args.get("clear", False), "requestId": args.get("request_id")}
     out_path = args.get("out_path") if args.get("request_id") else None
-    if out_path and not (os.path.isabs(out_path) and os.path.isdir(os.path.dirname(out_path))):
-        return [text(f"Error: out_path must be an absolute path in an existing directory: {out_path}")]
+    if out_path and (err := out_path_error(out_path)):
+        return [text(err)]
     r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=60 if out_path else 30, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
         return [text(err)]
     if out_path:
-        body = r.get("body", "")
-        data = base64.b64decode(body) if r.get("base64") else body.encode("utf-8")
-        with open(out_path, "wb") as f:
-            f.write(data)
+        body = r.get("body") or ""
+        if not isinstance(body, str):
+            return [text(f"Error: unexpected response body: {body!r:.200}")]
+        try:
+            data = base64.b64decode(body, validate=True) if r.get("base64") else body.encode("utf-8")
+        except (binascii.Error, ValueError) as e:
+            return [text(f"Error: response body is not valid base64: {e}")]
+        if (err := write_out(out_path, data)):
+            return [text(err)]
         return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 64 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):
         head = f"{r.get('status')} {r.get('mime')} {r.get('url')} ({r.get('length')} chars{', truncated to 20000' if r.get('truncated') else ''}{', base64' if r.get('base64') else ''})"

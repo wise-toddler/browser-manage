@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import server  # noqa: E402,F401  (registers every tool)
 import tools.page as page  # noqa: E402
-from tools import REGISTRY, dispatch, ext_error, ext_result, tab_id_error  # noqa: E402
+from tools import REGISTRY, dispatch, ext_error, ext_result, tab_id_error, write_out  # noqa: E402
 from tools.sheets import _landed, _first_cell  # noqa: E402
 
 sent = []
@@ -112,6 +112,34 @@ with tempfile.TemporaryDirectory() as d:
         assert sent[-1][1]["full"] is True and sent[-1][2] > 40, sent[-1]
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": "relative.txt"}).startswith("Error: out_path must be an absolute path")
 print("PASS run_script out_path")
+
+
+def read(path):
+    """File bytes."""
+    with open(path, "rb") as f:
+        return f.read()
+
+
+# write_out (run_script/read_network/screenshot/record): new files 0600; never through a symlink, into a FIFO or a hard-linked file
+with tempfile.TemporaryDirectory() as d:
+    new = os.path.join(d, "new.bin")
+    assert write_out(new, b"abc") is None and read(new) == b"abc" and os.stat(new).st_mode & 0o777 == 0o600
+    os.chmod(new, 0o644)
+    assert write_out(new, b"x") is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # overwrite keeps the mode
+    victim, link, hard, fifo = (os.path.join(d, n) for n in ("victim", "link", "hard", "fifo"))
+    with open(victim, "wb") as f:
+        f.write(b"keep")
+    os.symlink(victim, link)
+    os.link(victim, hard)
+    os.mkfifo(fifo)
+    assert write_out(link, b"evil").startswith("Error: refusing to write") and read(victim) == b"keep"
+    assert write_out(hard, b"evil").startswith("Error: refusing to write") and read(victim) == b"keep"
+    assert write_out(fifo, b"x").startswith("Error:")  # and doesn't hang waiting for a reader
+    assert write_out(os.path.join(d, "missing", "f"), b"x").startswith("Error: could not write")
+    script.send_extension_command = lambda a, p, timeout=10, profile=None: {"result": "page data", "type": "string"}
+    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith("Error: refusing to write")
+    assert read(victim) == b"keep"
+print("PASS write_out: 0600, overwrite, symlink/hard link/FIFO refused, errors as text")
 
 # Profiles: popup name (any case), exact key or a unique part of it; an ambiguous one is refused, never guessed; stale entries ignored
 import socket  # noqa: E402

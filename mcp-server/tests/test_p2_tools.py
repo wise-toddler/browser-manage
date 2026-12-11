@@ -5,7 +5,9 @@ import base64
 import io
 import json
 import os
+import re
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -112,7 +114,7 @@ def test_record():
     run("browser_screenshot", {"tab_id": 7, "profile": "edge-aaa"})
     assert len(rec["frames"]) == 3  # stopped: no new frames
 
-    path = "/tmp/tab-manager-p2-test.gif"
+    path = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "rec.gif")
     out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path}))[0]
     assert out.startswith(f"Saved {path}: 3 frames"), out
     gif = Image.open(path)
@@ -133,6 +135,17 @@ def test_record():
     print(f"PASS record: frames from start/action screenshots only (right tab+profile, not after stop), labels, GIF 3 frames 960px, red click ring at (120,60), durations 800/800/2000")
 
 
+def test_shot_paths():
+    shots = [texts(run("browser_screenshot", {"tab_id": 3}))[0] for _ in range(2)]
+    paths = [re.match(r"Saved (\S+) ", t)[1] for t in shots]
+    assert paths[0] != paths[1], paths  # same tab, same second: still two files
+    for p in paths:
+        assert os.path.dirname(p) == capture.SHOT_DIR and os.path.basename(p).startswith("tab-manager-shot-3-"), p
+        assert os.stat(p).st_mode & 0o777 == 0o600 and os.path.getsize(p) > 0, p
+        os.remove(p)
+    print("PASS default screenshot paths: unguessable, unique per shot, 0600")
+
+
 def test_debug_output():
     t = texts(run("browser_read_console", {"tab_id": 1}))[0]
     assert t.splitlines()[0] == "2 of 3 console messages", t
@@ -150,4 +163,5 @@ def test_debug_output():
 
 test_batch()
 test_record()
+test_shot_paths()
 test_debug_output()

@@ -3,10 +3,9 @@
 import base64
 import binascii
 import json
-import os
 
 from ipc import send_extension_command
-from tools import tool, schema, text, as_json, ext_result
+from tools import tool, schema, text, as_json, ext_result, out_path_error, write_out
 
 
 @tool("browser_run_script", "Run JavaScript in a tab's page context (like the DevTools console) and return the result. Plain code returns its last expression; top-level `await` works; code with a top-level `return` runs as an async function body and returns that value. A sleeping (frozen) background tab is woken first, or you get a clear 'tab is frozen' error. Results over 20,000 characters come back cut (`truncated`, with the full `length`); pass out_path to get the whole result written to a file instead (up to 64 MB; out_encoding=base64 decodes a base64 string result into bytes, e.g. a PDF fetched in the page). In a background tab that never painted, innerText can be empty: use textContent. Allowed on all sites by default; the allowlist can be narrowed from the extension popup. Every run is logged.", schema({
@@ -23,8 +22,8 @@ async def run_script(args):
     # Allowlist is enforced inside the extension against the tab's real hostname
     timeout_ms = min(max(int(args.get("timeout_ms") or 8000), 1000), 60000)
     out_path = args.get("out_path")
-    if out_path and not (os.path.isabs(out_path) and os.path.isdir(os.path.dirname(out_path))):
-        return [text(f"Error: out_path must be an absolute path in an existing directory: {out_path}")]
+    if out_path and (err := out_path_error(out_path)):
+        return [text(err)]
     # IPC wait outlives the script timeout so the extension's own timeout/frozen error comes back, not ours
     # (plus time to move a big result when it goes to a file)
     result = send_extension_command("runScript", {"tabId": tab_id, "code": code, "timeoutMs": timeout_ms, "full": bool(out_path)},
@@ -46,8 +45,8 @@ def _write_result(result: dict, path: str, encoding: str) -> str:
             return f"Error: result is not valid base64: {e}"
     else:
         data = (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).encode("utf-8")
-    with open(path, "wb") as f:
-        f.write(data)
+    if (err := write_out(path, data)):
+        return err
     extra = {k: v for k, v in result.items() if k in ("woke", "truncated", "length", "mode")}
     return json.dumps({"path": path, "bytes": len(data), "type": result.get("type"), **extra})
 
