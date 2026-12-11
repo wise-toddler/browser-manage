@@ -168,14 +168,28 @@ try {
   r = await doAction(TAB, { action: 'click', text: 'view statement', wait: 0 }, native);
   assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.stmtClicks', 1), 1);
   assert.match((await doAction(TAB, { action: 'click', text: 'no such words here', wait: 0 }, native)).error, /no element with text/);
+  // A mark left inside a shadow root by an earlier text click is cleared by the next one (one mark on the page)
+  r = await doAction(TAB, { action: 'click', text: 'Shadow Save', wait: 0 }, native);
+  assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.shadowClicks', 2), 2);
+  r = await doAction(TAB, { action: 'click', text: 'Log in', wait: 0 }, native);
+  assert(r.ok, JSON.stringify(r)); assert.strictEqual(await settles('window.clicks', 2), 2);
+  assert.strictEqual(await evaluate(`[document, document.getElementById('card').shadowRoot].reduce((n, root) => n + root.querySelectorAll('[data-bm-text]').length, 0)`), 1);
+  // A common first word on a big page: each hit's ancestors are read only until their text is too long (reading
+  // the whole wrapper's text for every hit took over 1s here)
+  await evaluate(`const big = document.createElement('div'); big.id = 'big'; big.innerHTML = '<div>' + Array.from({ length: 3000 }, (_, i) => '<p>the item ' + i + '</p>').join('') + '</div><span style="cursor:pointer" onclick="window.needle = 1">the needle</span>'; document.body.append(big), 1`);
+  const tBig = Date.now();
+  r = await doAction(TAB, { action: 'click', text: 'the needle', wait: 0 }, native);
+  assert(r.ok && Date.now() - tBig < 600, JSON.stringify({ ...r, ms: Date.now() - tBig }));
+  assert.strictEqual(await evaluate('window.needle'), 1);
+  await evaluate("document.getElementById('big').remove(), 1");
   // no target at all, or one that resolves to <body>: refused instead of an ok for nothing
   assert.match((await doAction(TAB, { action: 'click', wait: 0 }, native)).error, /click needs a target/);
   assert.match(await evaluate(`document.activeElement.blur(), (${domAction})(${JSON.stringify({ action: 'click', x: 1, y: 2000 })})`), /no element|nothing clickable/);
   // DOM fallback (hidden tabs / blocked debugger) resolves refs inside shadow roots too
   assert.deepStrictEqual(await evaluate(`(${domAction})(${JSON.stringify({ action: 'click', selector: `[data-bm-ref="${shadowRef}"]` })})`), { ok: true, hit: 'button#s' });
-  assert.strictEqual(await settles('window.shadowClicks', 2), 2);
+  assert.strictEqual(await settles('window.shadowClicks', 3), 3);
   r = await (async () => { block(true); try { return await doAction(TAB, { action: 'click', ref: loginRef, wait: 0 }, native); } finally { block(false); } })();
-  assert(r.ok && /debugger blocked/.test(r.mode), JSON.stringify(r)); assert.strictEqual(await settles('window.clicks', 2), 2);
+  assert(r.ok && /debugger blocked/.test(r.mode), JSON.stringify(r)); assert.strictEqual(await settles('window.clicks', 3), 3);
 
   // upload: debugger path with real paths, then the in-page fallback with base64 when the debugger is blocked
   const fileRef = refFor(t, 'fileinput');

@@ -108,25 +108,38 @@ export function markByText(text) {
   const want = clean(text);
   if (!want) return { error: 'text is empty' };
   const MARK = 'data-bm-text';
-  for (const old of document.querySelectorAll(`[${MARK}]`)) old.removeAttribute(MARK);
   const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
     '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
     '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
   const shown = e => !e.closest('[hidden],[aria-hidden=true]') && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }));
   const label = e => clean([e.getAttribute('aria-label'), e.getAttribute('title'), e.tagName === 'INPUT' ? e.value : ''].filter(Boolean).join(' '));
+  // An element's cleaned text, or null once it passes 200 chars. Read node by node so it stops there: this runs for
+  // every text node holding the first word, and a big ancestor's whole textContent costs its whole subtree
+  const MAX_TEXT = 200;
+  const shortText = e => {
+    const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    let s = '';
+    for (let n; (n = w.nextNode());) {
+      s += n.data.replace(/\s+/g, ' ');
+      if (s.length > MAX_TEXT && clean(s).length > MAX_TEXT) return null;
+    }
+    return clean(s);
+  };
   // Text nodes holding the first word, climbed (a few levels, short texts only) to the element whose whole text
   // has the wanted text: "View <b>Statement</b>" splits across nodes. Labels (aria-label, title, button value) too
   const first = want.split(' ')[0];
   const exact = [], partial = [];
   const add = (e, t) => { if (t === want) exact.push(e); else if (t.includes(want)) partial.push(e); };
   const scan = root => {
+    // Marks left by earlier calls go first, in every root (they can sit in shadow roots, where the click found them)
+    for (const old of root.querySelectorAll(`[${MARK}]`)) old.removeAttribute(MARK);
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n; (n = w.nextNode());) {
       if (!n.textContent.toLowerCase().includes(first)) continue;
       let e = n.parentElement;
       for (let up = 0; e && up < 4 && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BODY|HTML)$/.test(e.tagName); up++, e = e.parentElement) {
-        const t = clean(e.textContent);
-        if (t.length > 200) break;
+        const t = shortText(e);
+        if (t === null) break;
         if (t.includes(want)) { add(e, t); break; }
       }
     }
