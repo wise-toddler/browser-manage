@@ -187,6 +187,19 @@ try {
   assert.match((await getPageText(TAB, { selector: 'div[' })).error, /^bad selector/);
   assert.match((await getPageText(TAB, { ref: 99999 })).error, /ref 99999 not found/);
 
+  // pageState, the change report's snapshot: title, dialogs, notices (alerts and invalid fields before headings),
+  // the target's state, interactive elements, text length
+  const { pageState } = await import('./src/page.js');
+  let st = await evaluate(`(${pageState})('#remember')`);
+  assert.deepStrictEqual([st.title, st.target, st.dialogs.length, st.url.endsWith('page.html')], ['BM Test', { checked: true }, 1, true], JSON.stringify(st));
+  assert(st.notes.includes('heading "Test Page"') && st.elements > 10 && st.text > 100, JSON.stringify(st));
+  await evaluate(`document.body.insertAdjacentHTML('beforeend', '<div role="alert" id="al">Saved!</div><input id="bad" aria-invalid="true" aria-label="Amount" aria-describedby="bad-msg"><span id="bad-msg">Too big</span>'), 1`);
+  st = await evaluate(`(${pageState})('#team')`);
+  assert.deepStrictEqual(st.notes.slice(0, 2), ['alert "Saved!"', 'invalid "Amount: Too big"'], JSON.stringify(st.notes));
+  assert.deepStrictEqual(st.target, { value_length: 4 });
+  assert.strictEqual((await evaluate(`(${pageState})('#s')`)).target !== null, true, 'the target is found inside a shadow root');
+  await evaluate("['al', 'bad', 'bad-msg'].forEach(id => document.getElementById(id).remove()), 1");
+
   // actions by ref: CDP path (visible headless tab), shadow DOM included; click reports `at`
   r = await doAction(TAB, { action: 'click', ref: `ref_${loginRef}`, wait: 0 }, native);
   assert(r.ok && r.at && typeof r.at.x === 'number', JSON.stringify(r));
@@ -305,7 +318,7 @@ try {
   r = await screenshotTab(TAB, {});
   assert(r.data && typeof r.dpr === 'number', JSON.stringify({ ...r, data: r.data && r.data.length }));
 
-  console.log('page.test OK (read_page, find, page text scope/paging/fallback, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr)');
+  console.log('page.test OK (read_page, find, page text scope/paging/fallback, pageState, ref actions incl. shadow DOM + fallback, click by text, upload x2, wait_for, visible mode, run_script timeout stop, dpr)');
 } catch (e) {
   console.error(e);
   process.exitCode = 1;

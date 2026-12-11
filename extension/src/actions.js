@@ -1,13 +1,14 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
 import {
-  withDebugger, inPage, getDialog, clearDialog, evalValue, SCREENCAST_TINY, ackFrame, onDebuggerEvent, sendDebuggerCommand,
+  withDebugger, inPage, getDialog, clearDialog, evalValue, onDebuggerEvent, sendDebuggerCommand,
   isDebuggerUnavailable, unavailableReason, debuggerRefusal,
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
 import { sleep, focusBlocked, isTimeout, TimeoutError, waitForComplete, stillLoading } from './util.js';
 import { refSelector, notFound } from './read.js';
-import { setVisible, isVisibleMode, visibleFrames } from './visible.js';
+import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
+import { pumpFrames, paintWhile } from './observe.js';
 
 const INPUT_ACTIONS = ['click', 'type', 'key', 'scroll'];
 const HIDDEN_KEY_TIMEOUT_MS = 3000;
@@ -45,16 +46,6 @@ const NO_INPUT_WARNING = 'no input event reached the page while typing: the text
 // DOM-fallback results say so: untrusted events fill plain forms but editors ignore them, so ok alone isn't proof
 const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs and canvas apps '
   + 'ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden tabs too)';
-
-// A hidden tab renders no frames, so requestAnimationFrame never runs and apps that apply input on the next
-// frame (Google Sheets) never do. An offscreen capture makes the renderer produce a few frames
-async function pumpFrames(cmd, n = 2) {
-  for (let i = 0; i < n; i++) {
-    // A nudge, not a step that must work: the input that follows has its own timeout guard
-    await cmd('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 }, captureBeyondViewport: true },
-      HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
-  }
-}
 
 async function settled(tabId, p, extra = {}) {
   await sleep(p.wait ?? 400);
@@ -301,14 +292,15 @@ async function reloadTab(tabId, p) {
 
 // Keep a hidden tab painting for ms (max 15s): its page thinks it's focused and gets frames all along, so a
 // multi-step flow that runs across frames and timers (an image editor, an upload pipeline) can finish.
-// method: 'screencast' (the browser streams frames; each is acknowledged) or 'pump' (a tiny capture every ~50ms)
+// method: 'screencast' (the browser streams frames; each is acknowledged; visible mode's own stream when that is
+// on) or 'pump' (a tiny capture every ~50ms)
 async function paintFor(tabId, p) {
   const ms = Math.min(Math.max(Number(p.ms) || 3000, 100), 15000);
   return withDebugger(tabId, async cmd => {
     await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    const end = Date.now() + ms;
-    let frames = 0;
     if (p.method === 'pump') {
+      const end = Date.now() + ms;
+      let frames = 0;
       while (Date.now() < end) {
         await pumpFrames(cmd, 1);
         frames++;
@@ -316,29 +308,8 @@ async function paintFor(tabId, p) {
       }
       return { ok: true, method: 'pump', ms, frames };
     }
-    // Visible mode already streams frames for this tab through the same session's screencast: starting or stopping
-    // one here would end its stream, so the page just gets the time
-    if (isVisibleMode(tabId)) {
-      const before = visibleFrames(tabId);
-      await sleep(ms);
-      return { ok: true, method: 'visible-mode', ms, frames: Math.max(0, visibleFrames(tabId) - before) };
-    }
-    const onEvent = ({ tabId: t }, method, params) => {
-      if (t !== tabId || method !== 'Page.screencastFrame') return;
-      frames++;
-      ackFrame(tabId, params);
-    };
-    const unsubscribe = onDebuggerEvent(onEvent);
-    try {
-      await cmd('Page.enable');
-      await cmd('Page.startScreencast', SCREENCAST_TINY);
-      await sleep(Math.max(0, end - Date.now()));
-    } finally {
-      // Visible mode may have started meanwhile, on this same screencast: leave it running then
-      if (!isVisibleMode(tabId)) await cmd('Page.stopScreencast').catch(() => {});
-      unsubscribe();
-    }
-    return { ok: true, method: 'screencast', ms, frames };
+    const r = await paintWhile(tabId, () => sleep(ms), { strict: true });
+    return { ok: true, method: r.method, ms, frames: r.frames };
   });
 }
 
