@@ -3,7 +3,18 @@
 import assert from 'node:assert';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const jitter = () => sleep(Math.random() * 4);
+// Seeded jitter: a failure prints its seed, and BM_SEED=<seed> replays the same interleaving
+const seed = Number(process.env.BM_SEED) || Date.now() % 2 ** 31;
+let rnd = seed;
+// mulberry32
+const random = () => {
+  rnd = (rnd + 0x6D2B79F5) | 0;
+  let t = Math.imul(rnd ^ (rnd >>> 15), 1 | rnd);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+process.on('exit', code => { if (code) console.log(`tracking.test failed with BM_SEED=${seed}`); });
+const jitter = () => sleep(random() * 4);
 // Stored from an earlier run: 5000's tab is gone (ids are reused after a browser restart), 5001's is still open
 const store = { tabTracking: { 5000: { createdAt: 1, domain: 'gone.com' }, 5001: { createdAt: 2, domain: 'kept.com', lastVisitedAt: 2 } } };
 const liveTabs = [{ id: 5001, url: 'https://kept.com/' }, { id: 5002, url: 'https://new.com/' }];

@@ -20,6 +20,9 @@ os.environ["TAB_MANAGER_DIR"] = TMP
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.dirname(HERE)
 HOST = os.path.join(os.path.dirname(SERVER_DIR), "native-host", "host.py")
+# The interpreter the host runs under: scripts/test.sh py39 sets it to a Python 3.9 (the macOS system Python)
+# BM_HOST_PYTHON / HOST_PYTHON run the host under another interpreter, e.g. /usr/bin/python3 (3.9), which the browser may pick
+HOST_PYTHON = os.environ.get("BM_HOST_PYTHON") or os.environ.get("HOST_PYTHON") or sys.executable
 sys.path.insert(0, SERVER_DIR)
 
 import ipc  # noqa: E402
@@ -61,8 +64,7 @@ class FakeExtension:
     """Drives host.py over its stdin/stdout like the browser does."""
 
     def __init__(self):
-        # HOST_PYTHON runs the host under another interpreter, e.g. /usr/bin/python3 (3.9), which the browser may pick
-        self.proc = subprocess.Popen([os.environ.get("HOST_PYTHON", sys.executable), HOST, "chrome-extension://test/"], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([HOST_PYTHON, HOST, "chrome-extension://test/"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, env={**os.environ, "TAB_MANAGER_DIR": TMP})
         # A frame over the browser's 1MB cap, which would have closed the port
         self.oversized = 0
@@ -215,6 +217,7 @@ def check_host_restart(ext, sock):
 
 
 def main():
+    print("host runs under", subprocess.run([HOST_PYTHON, "-c", "import sys; print(sys.version.split()[0])"], capture_output=True, text=True).stdout.strip())
     ext = FakeExtension()
     assert wait_for(lambda: entry() and entry().get("sock") and os.path.exists(entry()["sock"])), "host never registered a socket"
     sock = entry()["sock"]
@@ -302,6 +305,9 @@ def main():
         assert isinstance(out, list) and out, (n, out)
         bad = [c.text for c in out if getattr(c, "text", "").startswith(("Error", "Screenshot error"))]
         assert not bad and not isinstance(out, tools.Failed), (n, bad)
+        # A tool can also fail without an "Error" prefix (sheets_write aborts a cell, ok:false): not with these answers
+        failed = [c.text for c in out if '"ok": false' in getattr(c, "text", "") or "aborted" in getattr(c, "text", "")]
+        assert not failed, (n, failed)
     tools.record._discard_all()
     print(f"PASS all {len(names)} tools dispatch through the registry")
 

@@ -16,7 +16,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
               <run dir>/tab-manager-registry.json            memory, debugger
 ```
 
-## Available MCP Tools
+## Available MCP Tools (33)
 
 | Tool | Description | Backend |
 |------|-------------|---------|
@@ -84,7 +84,9 @@ All extension-based tools take `--profile`: the name you gave the profile in the
 cd native-host
 ./install.sh
 ```
-This registers the native messaging host for Chrome and Edge.
+This registers the native messaging host for Chrome and Edge (macOS paths under `~/Library/Application Support`; it asks for the extension ID).
+
+The browser runs `native-host/host.py` directly, so the interpreter on its first line (`#!/opt/homebrew/bin/python3.13`) must exist on your machine; if it doesn't, point that line at a Python you have. host.py needs only the standard library and runs on Python 3.9+ (the macOS system Python is 3.9; CI checks 3.9).
 
 ### 3. Configure MCP Server
 Add to Claude settings:
@@ -129,20 +131,39 @@ Tabs are flagged as memory hogs via two methods:
 ```
 browser-manage/
 ├── extension/                 # Edge/Chrome extension (MV3, module service worker)
-│   ├── manifest.json
-│   ├── src/main.js            # native port + the single action registry (native + popup)
-│   ├── src/cdp.js             # shared debugger sessions (refcounted, idle detach, pin)
+│   ├── manifest.json          # the only place the version lives (pyproject reads it from here)
+│   ├── src/main.js            # native port + the single action registry, ACTIONS (native + popup)
+│   ├── src/cdp.js             # the only module touching chrome.debugger: shared sessions (refcounted, idle detach, pin)
 │   ├── src/page.js            # self-contained in-page functions (serialized into tabs)
-│   ├── src/{actions,capture,script,tabs,tracking,util}.js
+│   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
+│   ├── src/keys.js            # pure key tables for CDP keyboard input
+│   ├── src/actions.js         # click/type/key/scroll/navigate with real CDP input, the focus gate
+│   ├── src/read.js            # read_page, find, page text, wait_for, upload
+│   ├── src/capture.js         # screenshots (background tabs too)
+│   ├── src/viewport.js        # viewport / device emulation
+│   ├── src/visible.js         # makes a background tab render as if it were visible
+│   ├── src/script.js          # run_script behind the popup-managed domain allowlist
+│   ├── src/debug.js           # console + network capture
+│   ├── src/tabs.js            # tab listing, open/close/group, memory, the popup's pending changes
+│   ├── src/tracking.js        # time tracking, decision log, domain stats, checkpoint
+│   ├── src/util.js            # small shared helpers (tab-edit retry, timeouts, focus gate)
 │   ├── preview.html/js        # popup
-│   └── *.test.js / *.test.mjs # node tests, no deps
-├── native-host/host.py        # native messaging <-> Unix socket (<run dir>/tab-manager-<browser>-<profile>.sock)
-└── mcp-server/
-    ├── server.py              # thin: lists/dispatches from the tool registry
-    ├── ipc.py                 # profile registry + socket transport
-    ├── tools/                 # @tool modules: tabs, profiles, learning, script, page, capture, actions, debug, batch, record, sheets
-    ├── analysis.py            # cleanup categories, PR status, dispose classifier
-    └── tests/test_host_ipc.py
+│   ├── features.fixture.json  # one tab's features, checked by both the JS and the Python tests
+│   └── *.test.js / *.test.mjs # node tests, no deps (page/capture drive a throwaway headless Chrome)
+├── native-host/
+│   ├── host.py                # native messaging <-> Unix socket (<run dir>/tab-manager-<browser>-<profile>.sock)
+│   └── install.sh             # registers the host for Chrome and Edge (macOS)
+├── mcp-server/
+│   ├── server.py              # thin: lists/dispatches from the tool registry
+│   ├── ipc.py                 # profile registry + socket transport
+│   ├── tools/                 # @tool modules: tabs, profiles, learning, page, actions, capture, script, sheets,
+│   │                          #   debug, batch, record (+ __init__.py: the registry and shared helpers)
+│   ├── analysis.py            # cleanup categories, PR status, dispose classifier
+│   ├── bm.py                  # the owner's ad-hoc CLI over the tools (status, domains, predictions, insights);
+│   │                          #   profile aliases are hard-coded at the top, untested
+│   └── tests/                 # plain scripts, one per area (see Development)
+├── scripts/test.sh            # every check; CI runs the same targets
+└── .github/workflows/ci.yml
 ```
 
 ## Debug
@@ -159,6 +180,47 @@ python3 -m json.tool ~/Library/Application\ Support/tab-manager/tab-manager-regi
 mcp-call browser-manage browser_get_tabs_ext --profile=work | python3 -m json.tool
 ```
 
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/), Node 22.4 or newer, and Google Chrome for the headless-Chrome tests
+(found at the macOS path or as `google-chrome`/`chromium` on PATH; `CHROME=/path` overrides). The product itself is macOS-only
+(install.sh writes the macOS NativeMessagingHosts paths); the tests also run on Linux.
+
+```bash
+scripts/test.sh            # everything: lint, js, chrome, py, and py39 when a Python 3.9 is found
+scripts/test.sh lint       # ruff (version pinned in test.sh), node --check, shellcheck if installed
+scripts/test.sh js         # browserless node tests: every extension/*.test.* that doesn't use Chrome
+scripts/test.sh chrome     # node tests that read process.env.CHROME; a missing Chrome fails unless ALLOW_SKIP_CHROME=1
+scripts/test.sh py         # every mcp-server/tests/test_*.py (TAB_MANAGER_DIR keeps them off the live sockets)
+scripts/test.sh py39       # host.py imported and run as the native host under Python 3.9 (PY39=/path, else python3.9 or /usr/bin/python3)
+```
+
+Test files are found by glob, and CI calls these same targets, so a new test file runs in CI without editing the workflow.
+`SKIP_TESTS="a.test.mjs ..."` skips named files (CI skips capture.test on Linux, where headless Chrome never paints a hidden tab).
+No GNU coreutils needed: without `timeout` the script bounds each test with a perl watchdog.
+`COVERAGE=1 scripts/test.sh py` runs the Python tests under coverage.py (host.py and server.py subprocesses included) and
+prints the report; CI does this on Python 3.13, with the floor in `mcp-server/.coveragerc`.
+
+| Area | Tests |
+|------|-------|
+| Action registry, focus gate, unloaded tabs, popup messages | `extension/registry.test.mjs` |
+| Tab listing, close/group, pending changes, activity, stale tabs, checkpoint | `extension/tabs.test.mjs` |
+| Decision log and domain stats under bulk closes | `extension/tracking.test.mjs` |
+| Popup helpers and rendering (escaping) | `extension/popup.test.mjs` |
+| Shared lists and classifier maths, in-page copies, key tables, debugger sessions, console/network, script allowlist | `shared`, `page_copies`, `keys`, `cdp`, `debug`, `host_allowed` tests |
+| Page reading, actions, uploads, dialogs, screenshots in real headless Chrome | `extension/page.test.mjs`, `extension/capture.test.mjs` |
+| Native host and socket IPC, every tool through the registry | `mcp-server/tests/test_host_ipc.py`, `test_host_frames.py` |
+| server.py over stdio (raw JSON-RPC, as mcp-call speaks it) | `test_protocol.py` |
+| Page tools, run_script out_path, safe file writes, profile resolution, timeouts | `test_page_tools.py` |
+| Batch, recording, debug output | `test_p2_tools.py` |
+| browser_sheets_write: write path, every safety abort, dialogs, retry | `test_sheets.py` |
+| Cleanup categories, the dispose classifier, JS/Python feature parity | `test_analysis.py`, `test_classifier.py` |
+| Python ↔ extension contract (action names, payload keys), README tool list | `test_contract.py` |
+
+To add a tool: register the handler in `ACTIONS` (`extension/src/main.js`), add the `@tool` in `mcp-server/tools/`, add it to the
+table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `send_extension_command`
+the way `test_page_tools.py` does.
+
 ## License
 
-MIT
+MIT (see [LICENSE](LICENSE))

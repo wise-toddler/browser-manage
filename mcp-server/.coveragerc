@@ -1,0 +1,20 @@
+# Used by `COVERAGE=1 scripts/test.sh py` (CI's Python 3.13 job): coverage.py is fetched by uv for that run only
+[run]
+parallel = true
+# host.py and server.py run as subprocesses of the tests; measure them too
+patch = subprocess
+relative_files = true
+# test_protocol's own process runs no measured code (server.py runs in its subprocess)
+disable_warnings = no-data-collected
+source =
+    .
+    ../native-host
+omit =
+    tests/*
+    .venv/*
+
+[report]
+skip_empty = true
+sort = cover
+# Measured at 78% (86% without bm.py, the untested personal CLI); the floor leaves room for timing-dependent host paths
+fail_under = 75

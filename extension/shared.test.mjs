@@ -43,6 +43,9 @@ assert.deepStrictEqual(f, {
   avgFocusPerVisit: 1500, sessionCount: 2, domainTabCount: 2, redirectCount: 1,
 });
 assert.deepStrictEqual(Object.keys(f), FEATURE_KEYS, 'features are exactly the classifier keys');
+// The fixture the Python side checks too (tests/test_classifier.py): both compute the same features from one entry
+const fx = JSON.parse(readFileSync(new URL('./features.fixture.json', import.meta.url), 'utf8'));
+assert.deepStrictEqual(tabFeatures(fx.tracking[fx.tab], fx.tracking, fx.now), fx.expected);
 // A focus still running (the worker passes it in), and defaults for a bare entry
 assert.strictEqual(tabFeatures(tracking[1], tracking, now, 5000).avgFocusPerVisit, 2500);
 const bare = tabFeatures(tracking[3], tracking, now);
