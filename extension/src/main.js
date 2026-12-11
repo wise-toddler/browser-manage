@@ -19,6 +19,7 @@ import { setViewport } from './viewport.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
 let port = null;
+let reconnectTimer = null;
 
 // handler(payload, ctx): ctx.source is 'native' (an agent via the host) or 'popup' (a human, via an
 // extension page); ctx.sender is the runtime sender for popup calls
@@ -120,55 +121,70 @@ async function getBrowserInfo() {
   return { browser, profile: profileId, name: data.profileName || null };
 }
 
-// Connect to native host on startup
-function connectNative() {
-  try {
-    port = chrome.runtime.connectNative(NATIVE_HOST);
-    console.log('Connected to native host');
-
-    // Identify browser+profile on connect
-    getBrowserInfo().then(info => port.postMessage({ action: 'identify', payload: info }));
-
-    port.onMessage.addListener(async (message) => {
-      console.log('Received from native:', message);
-      const { action, id, payload } = message;
-      const result = await dispatch(action, payload || {}, { source: 'native' });
-      // Send result back to native host
-      if (port) port.postMessage({ id, result });
-    });
-
-    port.onDisconnect.addListener(() => {
-      console.log('Native host disconnected:', chrome.runtime.lastError?.message);
-      port = null;
-      // Reconnect after 2 seconds
-      setTimeout(connectNative, 2000);
-    });
-  } catch (err) {
-    console.error('Failed to connect to native host:', err);
-    setTimeout(connectNative, 5000);
-  }
+function scheduleReconnect(ms) {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(connectNative, ms);
 }
 
-// Messages from the popup and other extension pages. Unknown actions get no reply,
-// and a failing handler replies with nothing, as before (preview.js treats a missing reply as empty)
+// Connect to native host on startup
+function connectNative() {
+  // One port per worker: the keepalive alarm and a pending reconnect can both get here, and a second port
+  // would register a second host for this profile
+  if (port) return;
+  clearTimeout(reconnectTimer);
+  let p;
+  try {
+    p = chrome.runtime.connectNative(NATIVE_HOST);
+  } catch (err) {
+    console.error('Failed to connect to native host:', err);
+    scheduleReconnect(5000);
+    return;
+  }
+  port = p;
+  console.log('Connected to native host');
+  // The listeners below use this connection's own port: the global one may already be null or a newer one
+
+  // Identify browser+profile on connect
+  getBrowserInfo().then(info => p.postMessage({ action: 'identify', payload: info }))
+    .catch(e => console.error('identify failed:', e?.message));
+
+  p.onMessage.addListener(async (message) => {
+    const { action, id, payload } = message;
+    // The action only: payloads carry whole scripts and base64 files
+    console.log('Received from native:', action);
+    const result = await dispatch(action, payload || {}, { source: 'native' });
+    // Back to the host that asked; it may have gone meanwhile
+    try { p.postMessage({ id, result }); } catch (e) { console.warn(`reply to ${action} dropped:`, e?.message); }
+  });
+
+  p.onDisconnect.addListener(() => {
+    console.log('Native host disconnected:', chrome.runtime.lastError?.message);
+    if (port === p) port = null;
+    scheduleReconnect(2000);
+  });
+}
+
+// Messages from the popup and other extension pages. Unknown actions get no reply; a failing handler replies
+// { error } like dispatch does, so the popup can tell a failure from an empty result
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = ACTIONS[message?.action];
   if (!handler) return;
   const { action, ...payload } = message;
   Promise.resolve()
     .then(() => handler(payload, { source: 'popup', sender }))
-    .then(sendResponse, () => sendResponse());
+    .then(sendResponse, e => sendResponse({ error: e?.message || String(e) }));
   return true;
 });
 
-// MV3 keepalive: 20s alarm keeps service worker alive (SW suspends after 30s idle)
+// MV3 keepalive: a 20s alarm wakes the worker before its 30s idle suspend (Chrome may round alarm periods up to
+// 30s; the open native port keeps the worker alive on its own as well)
 chrome.alarms.create('keepalive', { periodInMinutes: 20/60 });
 // Periodic checkpoint: tabs still alive = survived signal
 chrome.alarms.create('checkpoint', { periodInMinutes: 30 });
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'keepalive') {
-    // Ping native port to keep both SW and connection alive
-    if (!port) connectNative();
+    // Reconnect the native port if it dropped (the alarm itself is what keeps the worker awake)
+    connectNative();
     return;
   }
   if (alarm.name === 'checkpoint') await runCheckpoint();

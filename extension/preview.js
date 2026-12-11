@@ -17,10 +17,13 @@ const FEATURE_KEYS = ['ageMinutes','idleMinutes','activationCount','avgGapMinute
 
 const $ = id => document.getElementById(id);
 
-// One request to the worker; resolves with its reply (nothing when the handler failed)
+// One request to the worker; resolves with its reply ({ error } when the handler failed)
 function send(action, payload = {}) {
   return chrome.runtime.sendMessage({ action, ...payload });
 }
+
+// A reply that should be a list: anything else (an { error } reply) shows as empty
+const asList = r => (Array.isArray(r) ? r : []);
 
 // --- Data loading ---
 
@@ -28,8 +31,8 @@ async function init() {
   try {
     // Load tabs and pending changes in parallel
     const [tabs, pending] = await Promise.all([send('getTabs'), send('getPendingChanges')]);
-    allTabs = tabs || [];
-    pendingChanges = pending;
+    allTabs = asList(tabs);
+    pendingChanges = pending?.error ? null : pending;
 
     // Set profile badge
     const data = await chrome.storage.local.get(['profileId', 'profileName']);
@@ -52,7 +55,7 @@ async function init() {
 
 // Re-fetch tabs and everything derived from them (Refresh)
 async function reloadTabs() {
-  allTabs = (await send('getTabs')) || [];
+  allTabs = asList(await send('getTabs'));
   memoryData = null; // stale after a refetch; measured again only on demand
   renderStats();
   renderStatsLoading();
@@ -401,6 +404,7 @@ async function withBusy(btn, busyLabel, fn) {
 $('profile-name').addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter') return;
   const r = await send('setProfileName', { name: $('profile-name').value });
+  if (r?.error) { showToast('Error: ' + r.error); return; }
   $('profile-name').value = r?.name || '';
   showToast(r?.name ? `Profile named "${r.name}"` : 'Profile name cleared');
 });
@@ -412,7 +416,9 @@ $('btn-dupes').addEventListener('click', () => withBusy($('btn-dupes'), 'Finding
     showToast('No duplicates found');
     return;
   }
-  await chrome.tabs.remove(toClose);
+  // Through the worker: retried while the user drags a tab, and logged as the extension's close, not a manual one
+  const r = await send('closeTabs', { tabIds: toClose });
+  if (r?.error) { showToast('Error: ' + r.error); return; }
   dropTabs(toClose);
   rerender();
   showToast(`Closed ${toClose.length} duplicate tabs`);
@@ -435,7 +441,7 @@ $('apply-btn').addEventListener('click', async () => {
   dropTabs(pendingChanges?.toClose || []);
   pendingChanges = null;
   renderPending();
-  allTabs = (await send('getTabs')) || [];
+  allTabs = asList(await send('getTabs'));
   rerender();
   showToast('Changes applied');
 });
