@@ -537,11 +537,42 @@ def check_fake_clock() -> None:
     print("PASS tests/fakes.FakeClock: sleep(30) moves time() and monotonic() by exactly 30 s")
 
 
+def check_fake_extension() -> None:
+    """[CT4] tests/fakes.FakeExtension refuses an undeclared or mistyped payload key, serves replies per action, records waits."""
+    fake = fakes.FakeExtension()
+    # An action whose one required payload key is tabId (an int)
+    action = next(a for a, t in ACTIONS.items() if [k for k, ty in t["payload"].items() if not ty.endswith("?")] == ["tabId"])
+    fake.script(action, {"ok": 1}, {"error": "boom", "gone": True})
+    for bad in ({"tabId": 1, "noSuchKey": 1}, {"tabId": "1"}, {}):
+        try:
+            fake.call(action, bad, profile="p", extra_s=0)
+        except fakes.PayloadError:
+            continue
+        raise AssertionError(f"FakeExtension took {action} {bad}")
+    first, second, third = (fake.call(action, {"tabId": 1}, profile="p", extra_s=0) for _ in range(3))
+    assert isinstance(first, reply.Ok) and first.value == {"ok": 1}, first
+    assert isinstance(second, reply.ExtFailure) and second.fields.get("gone") is True, second
+    assert isinstance(third, reply.ExtFailure), "the last scripted reply repeats"
+    recorded = [(c.action, c.payload, c.wait_s) for c in fake.calls]
+    assert [(a, p) for a, p, _ in recorded] == [(action, {"tabId": 1})] * 3, recorded
+    cap = numbers(LIMITS)[typing.cast(str, limit_key(LIMITS, "MAX_TIMEOUT_S"))]
+    assert all(isinstance(w, (int, float)) and 0 < w <= cap for _, _, w in recorded), recorded
+    other = next(a for a in ACTIONS if a != action)
+    try:
+        fake.call(other, {}, profile="p", extra_s=0)
+    except LookupError:
+        pass
+    else:
+        raise AssertionError(f"FakeExtension answered {other}, which nothing scripted")
+    print(f"PASS [CT4] tests/fakes.FakeExtension refuses undeclared, mistyped and missing payload keys ({action}), serves "
+          "scripted replies per action (the last repeating, a dict with error as ExtFailure), records (action, payload, wait_s)")
+
+
 def main() -> None:
     failed = []
     for check in (check_action_names, check_tables, check_limits_and_rules, check_host_copies, check_python39, check_gen_all,
                   check_regenerated_value, check_inequalities, check_base_numbers, check_base_rules, check_rules, check_reply, check_port,
-                  check_fake_clock):
+                  check_fake_clock, check_fake_extension):
         try:
             check()
         except Exception:
