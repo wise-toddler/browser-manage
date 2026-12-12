@@ -4,7 +4,7 @@ import json
 
 from analysis import find_duplicates
 from ipc import DEFAULT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, tab_row, HANDLE_RE, TAB_IDS
+from tools import Failed, tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, tab_row, HANDLE_RE, TAB_IDS
 
 
 # Tabs not visited for this long are stale (the extension's getStaleTabs falls back to the same, main.js)
@@ -34,16 +34,17 @@ async def create_group(args: dict) -> list:
     profile, group_name, tab_ids = args.get("profile"), args.get("name"), args.get("tab_ids", [])
     if not group_name or not tab_ids:
         return fail("Error: name and tab_ids are required")
-    # Check for existing group with same name first
+    # Check for existing group with same name first; without that listing a new group could duplicate one
     existing = send_extension_command("getTabs", {}, profile=profile)
-    if isinstance(existing, list):
-        for t in tab_list(existing):
-            gi = t['groupInfo']
-            if gi and gi.get('title') == group_name:
-                result = send_extension_command("addToGroup", {"groupId": t['groupId'], "tabIds": tab_ids}, profile=profile)
-                if (err := ext_error(result)):
-                    return fail(err, result)
-                return [text(f"Added {len(tab_ids)} tabs to existing group '{group_name}'")]
+    if (err := ext_error(existing, list)):
+        return fail(err, existing)
+    for t in tab_list(existing):
+        gi = t['groupInfo']
+        if gi and gi.get('title') == group_name:
+            result = send_extension_command("addToGroup", {"groupId": t['groupId'], "tabIds": tab_ids}, profile=profile)
+            if (err := ext_error(result)):
+                return fail(err, result)
+            return [text(f"Added {len(tab_ids)} tabs to existing group '{group_name}'")]
     result = send_extension_command("createGroup", {"name": group_name, "color": args.get("color", GROUP_COLOR), "tabIds": tab_ids}, profile=profile)
     if (err := ext_error(result)):
         return fail(err, result)
@@ -184,15 +185,28 @@ async def open_tabs(args: dict) -> list:
     # Older extensions return only tabIds; strict=False because a URL the browser refused has no id
     opened = [t for t in as_list(result.get("tabs")) if isinstance(t, dict) and isinstance(t.get("tabId"), int)] \
         or [{"tabId": i, "url": u} for i, u in zip(tab_ids, urls, strict=False)]
-    group_ids = {}
+    # group_id: -1 for a tab in no group, null when it couldn't be read
+    group_ids: dict[int, int | None] = {}
+    known = True
+    grouped: list = []
     group = args.get("group")
     if group and tab_ids:
         grouped = await dispatch("browser_create_group", {"name": group, "color": args.get("color", GROUP_COLOR), "tab_ids": tab_ids, "profile": profile})
-        msg += f"; {grouped[0].text}"
-        group_ids = {t["id"]: t.get("groupId", -1) for t in tab_list(send_extension_command("getTabs", {}, profile=profile))}
-    tabs = [{"tab_id": t["tabId"], "url": t.get("url"), "group_id": group_ids.get(t["tabId"], -1), "ready": t.get("ready"), "title": t.get("title")}
-            for t in opened]
-    return [text(msg), text(json.dumps(tabs))] + ([text(json.dumps({"failed": failed}))] if failed else [])
+        known = False
+        if not isinstance(grouped, Failed):
+            msg += f"; {grouped[0].text}"
+            listing = send_extension_command("getTabs", {}, profile=profile)
+            if (err := ext_error(listing, list)):
+                msg += f"; group ids unknown ({err})"
+            else:
+                group_ids, known = {t["id"]: t.get("groupId", -1) for t in tab_list(listing)}, True
+    tabs = [{"tab_id": t["tabId"], "url": t.get("url"), "group_id": group_ids.get(t["tabId"], -1) if known else None, "ready": t.get("ready"),
+             "title": t.get("title")} for t in opened]
+    rest = [text(json.dumps(tabs))] + ([text(json.dumps({"failed": failed}))] if failed else [])
+    if isinstance(grouped, Failed):
+        # The tabs are open but not grouped as asked: a failed call, the opened tabs still listed (then the grouping's flags)
+        return Failed([text(f"Error: {msg}, but grouping them failed: {grouped[0].text.removeprefix('Error: ')}"), *rest, *grouped[1:]])
+    return [text(msg), *rest]
 
 
 @tool("browser_tab", "Named tab handle (find or open): the tab bound to name, else an open tab matching url/match "
