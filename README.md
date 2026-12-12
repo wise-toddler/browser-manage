@@ -221,6 +221,7 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | Area | Tests |
 |------|-------|
 | Action registry, focus gate, unloaded tabs, popup messages | `extension/registry.test.mjs` |
+| browser_action's pipeline: up-front validation, input channel and mode, text-click marks, DOM fallback texts, result key order, expect errors, limits | `extension/actions.test.mjs` |
 | Tab listing, close/group, activity, stale tabs, checkpoint | `extension/tabs.test.mjs` |
 | Decision log and domain stats under bulk closes | `extension/tracking.test.mjs` |
 | Popup helpers and rendering (escaping) | `extension/popup.test.mjs` |
