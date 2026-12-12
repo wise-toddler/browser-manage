@@ -295,7 +295,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     connectNative();
     return;
   }
-  if (alarm.name === 'checkpoint') await runCheckpoint();
+  // Logged like the decision flushes: a failed tab query must not be an unhandled rejection
+  if (alarm.name === 'checkpoint') await runCheckpoint().catch(e => console.error('checkpoint failed', e));
 });
 
 // Connect on startup
