@@ -107,7 +107,8 @@ function captureTarget(p) {
   if (p.ref != null && !selector) return fail(`bad ref: ${p.ref}`);
   const clip = p.clip && typeof p.clip === 'object' ? p.clip : null;
   const bad = clip && badClip(clip);
-  return bad ? fail(bad) : { selector, clip, notFound: notFound(p) };
+  // (only the keys screenshot takes: a crop is never a text target)
+  return bad ? fail(bad) : { selector, clip, notFound: notFound({ ref: p.ref, selector: p.selector }) };
 }
 
 /**
