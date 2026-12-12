@@ -286,7 +286,25 @@ with tempfile.TemporaryDirectory() as d:
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith(f"Error: {link} already exists; pass overwrite=true")
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link, "overwrite": True}).startswith("Error: refusing to write")
     assert read(victim) == b"keep"
-print("PASS write_out: 0600 (also a replaced file), no overwrite without overwrite=true, executable/symlink/hard link/FIFO refused, errors as text")
+    # FAT/exFAT/SMB volumes report rwx for every file, also one this call just made: a new file is written; a refused
+    # write never leaves a file it created behind (a hard link made between the check and the open, here)
+    real_fstat, real_open = os.fstat, os.open
+    os.fstat = lambda fd: os.stat_result((real_fstat(fd).st_mode | 0o111, *real_fstat(fd)[1:10]))
+    try:
+        fat = os.path.join(d, "fat.json")
+        assert write_out(fat, b"{}") is None and read(fat) == b"{}", os.listdir(d)
+        assert write_out(fat, b"evil", overwrite=True) == f"Error: refusing to write {fat}: it is executable" and read(fat) == b"{}"
+    finally:
+        os.fstat = real_fstat
+    raced = os.path.join(d, "raced")
+    os.open = lambda p, flags, mode=0o777: (fd := real_open(p, flags, mode), os.link(p, p + ".2"), fd)[2] if p == raced else real_open(p, flags, mode)
+    try:
+        assert write_out(raced, b"x") == f"Error: refusing to write {raced}: not a regular file, or it has other hard links"
+    finally:
+        os.open = real_open
+    assert not os.path.exists(raced), os.listdir(d)
+print("PASS write_out: 0600 (also a replaced file), no overwrite without overwrite=true, executable/symlink/hard link/FIFO refused, errors as text, "
+      "new files on rwx volumes written, a refused new file not left behind")
 
 # Path policy: hidden paths and ~/Library are never written or read; the server's own run-dir files are exempt
 with tempfile.TemporaryDirectory() as d:

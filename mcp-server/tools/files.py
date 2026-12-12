@@ -75,20 +75,23 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
     if os.path.islink(path):
         return f"Error: refusing to write {path}: it is a symlink"
     existed = os.path.lexists(path)
+    refused: str | None = None
     try:
         # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open; O_EXCL: no overwrite
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | (0 if overwrite or own else os.O_EXCL), 0o600)
         with os.fdopen(fd, "wb") as f:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
-                return f"Error: refusing to write {path}: not a regular file, or it has other hard links"
-            # Page bytes must not replace a program or script (~/bin, /opt/homebrew/bin, an app bundle): no execute bit
-            if st.st_mode & 0o111:
-                return f"Error: refusing to write {path}: it is executable"
-            # What a page sent is this user's only, also in a replaced file that others could read
-            os.fchmod(fd, 0o600)
-            f.truncate()
-            f.write(data)
+                refused = "not a regular file, or it has other hard links"
+            # Page bytes must not replace a program or script (~/bin, /opt/homebrew/bin, an app bundle): no execute bit.
+            # Only on a file that was there before: FAT/exFAT/SMB volumes report rwx for every file, also one just made
+            elif existed and st.st_mode & 0o111:
+                refused = "it is executable"
+            else:
+                # What a page sent is this user's only, also in a replaced file that others could read
+                os.fchmod(fd, 0o600)
+                f.truncate()
+                f.write(data)
     except FileExistsError:
         return f"Error: {path} already exists; pass overwrite=true to replace it"
     except OSError as e:
@@ -97,6 +100,12 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
             with contextlib.suppress(OSError):
                 os.unlink(path)
         return f"Error: could not write {path}: {e.strerror or e}"
+    if refused:
+        # Nor does an empty one this call created before refusing it
+        if not existed:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+        return f"Error: refusing to write {path}: {refused}"
     return None
 
 

@@ -13,6 +13,8 @@ checks the manifest's version has a section here, and the release workflow check
 - Lint: pinned ESLint (`scripts/lint/`), mypy with the server's real dependencies, shellcheck pinned via `uvx`.
 - CI: Python on macOS and 3.14/3.15, the smoke job, a c8 JS coverage report, branch coverage (floor 82), actions pinned
   by SHA, a release workflow that attaches the extension zip. `scripts/test.sh` lists every failure at the end.
+- Fixes: new files on FAT/exFAT/SMB volumes (where every file reads as executable) are written again, and a refused
+  write leaves no empty file behind.
 
 ## 3.2.1 (2026-12-11)
 
