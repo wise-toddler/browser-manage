@@ -854,7 +854,9 @@ export function linkTarget(sel) {
 // function body (there the value comes from `return`, since eval can't report a body's last expression).
 // Only a parse error moves on to the next form: eval throws it before any of the code runs, and a wrapper that parses
 // never throws (its errors reject the promise it returns). The value is awaited apart from that, so code that ran is
-// never run again, whatever it throws (JSON.parse's SyntaxError included)
+// never run again, whatever it throws (JSON.parse's SyntaxError included). One contrived case still runs twice: code that
+// itself throws a SyntaxError with one of these messages while running (its own `eval("await 1")`) looks like a parse
+// error and runs again in the wrapper; telling them apart needs a parse that doesn't run the code, which eval has not
 export async function pageEval(c) {
   const parse = src => { try { return { v: (0, eval)(src) }; } catch (err) { return { err }; } };
   let r = parse(c);
