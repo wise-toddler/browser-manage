@@ -137,8 +137,14 @@ browser-manage/
 │   │                          #   lib/: the helpers they share (dom.js) and snapshotPage's units (snapshot.js)
 │   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
 │   ├── src/keys.js            # pure key tables for CDP keyboard input
-│   ├── src/actions.js         # click/type/key/scroll/navigate with real CDP input, the focus gate
-│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits
+│   ├── src/actions.js         # browser_action as one pipeline: SUB_ACTIONS, validate up front, normalize, act, report
+│   ├── src/input.js           # click/type/key/scroll: real CDP input (a driver each), or the DOM fallback
+│   ├── src/target.js          # click text=...: the element found by its text, marked for the selector path
+│   ├── src/report.js          # the change report around an action, expect_*, the result's keys in order
+│   ├── src/navigation.js      # navigate/back/forward/reload/activate and the wait for a load
+│   ├── src/dialog.js          # JS dialogs: action=dialog, and an input that raises one ending at once
+│   ├── src/limits.js          # browser_action's defaults and ranges (the drift test reads them)
+│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits, action=paint
 │   ├── src/read.js            # read_page, find, page text, wait_for, upload
 │   ├── src/capture.js         # screenshots (background tabs too)
 │   ├── src/viewport.js        # viewport / device emulation

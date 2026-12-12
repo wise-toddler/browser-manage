@@ -5,8 +5,9 @@
 // mid-navigation) never fails the action: the report says unknown instead
 import { withDebugger, inPage, getDialog, onDebuggerEvent, SCREENCAST_TINY, ackFrame, HAS_DEBUGGER } from './cdp.js';
 import { pageState, domSize } from './page.js';
-import { sleep, isTimeout, isBrowserPage, waitForComplete, isPainting } from './util.js';
+import { sleep, isTimeout, isBrowserPage, waitForComplete, isPainting, clampNumber } from './util.js';
 import { isVisibleMode, visibleFrames } from './visible.js';
+import { PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS } from './limits.js';
 
 // One snapshot or settle probe: a page that takes longer is frozen or busy, and the action doesn't wait on it
 const SNAPSHOT_MS = 1500;
@@ -21,6 +22,8 @@ const SETTLE_POLL_MS = 100;
 // A frame pump is a nudge, never a step that must work
 const PUMP_MS = 3000;
 const PUMP_SHOT = { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 }, captureBeyondViewport: true };
+// action=paint method=pump: a tiny capture this often
+const PAINT_PUMP_MS = 50;
 
 const cut = s => (s.length > ITEM_MAX ? s.slice(0, ITEM_MAX - 1) + '…' : s);
 const list = xs => xs.slice(0, LIST_MAX).map(cut);
@@ -214,6 +217,29 @@ export async function paintWhile(tabId, fn, { strict = false } = {}) {
   } finally {
     off();
   }
+}
+
+// Keep a hidden tab painting for ms (max 15s): its page thinks it's focused and gets frames all along, so a
+// multi-step flow that runs across frames and timers (an image editor, an upload pipeline) can finish.
+// method: 'screencast' (the browser streams frames; each is acknowledged; visible mode's own stream when that is
+// on) or 'pump' (a tiny capture every ~50ms). browser_action action=paint
+export async function paintFor(tabId, p) {
+  const ms = clampNumber(Number(p.ms) || PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS, PAINT_MS);
+  return withDebugger(tabId, async cmd => {
+    await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    if (p.method === 'pump') {
+      const end = Date.now() + ms;
+      let frames = 0;
+      while (Date.now() < end) {
+        await pumpFrames(cmd, 1);
+        frames++;
+        await sleep(PAINT_PUMP_MS);
+      }
+      return { ok: true, method: 'pump', ms, frames };
+    }
+    const r = await paintWhile(tabId, () => sleep(ms), { strict: true });
+    return { ok: true, method: r.method, ms, frames: r.frames };
+  });
 }
 
 // Wait for the DOM to settle after a load: no change in element count or text length for 500ms, at most 2s (or what

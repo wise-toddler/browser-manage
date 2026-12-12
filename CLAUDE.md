@@ -62,9 +62,13 @@ browser-manage/
 │   ├── src/keys.js            # pure key tables for CDP keyboard input
 │   ├── src/page.js            # GENERATED from page-src by scripts/gen-page.mjs (checked in, never edited by hand)
 │   ├── page-src/              # in-page functions (serialized into tabs) by caller; lib/: their shared helpers, written once
-│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits
+│   ├── src/actions.js         # browser_action as one pipeline: validate → normalize → (report around:) target → act → result
+│   ├── src/{input,target,report,navigation,dialog}.js  # its steps: CDP/DOM input drivers, text targets, change report +
+│   │                          #   expect_* + result keys, navigation sub-actions + load waits, JS dialogs
+│   ├── src/limits.js          # browser_action's caller-facing defaults and ranges (test_extension_drift reads them)
+│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits, action=paint
 │   ├── src/handles.js         # named tab handles (browser_tab); src/download.js: fetch with the page's session
-│   ├── src/{actions,capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
+│   ├── src/{capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
 │   ├── *.test.js / *.test.mjs # node tests, no deps (page/capture: headless Chrome)
 │   ├── extension.smoke.mjs    # the real extension loaded into Chrome for Testing (scripts/test.sh smoke)
@@ -95,6 +99,8 @@ browser-manage/
    `SUB_ACTIONS` (`src/actions.js`) with its traits on the entry: `input` (real CDP input), `tabLevel` (true only when it
    acts through `chrome.tabs` and needs no page), `navigation` (waits for the load) and `reported` (gets a change report);
    registry.test checks every entry has them. Add it to the schema enum in `tools/actions.py` too (registry.test compares the two).
+   Its arguments are checked in `validateAction` before anything runs (a new check goes there, not mid-run); an input
+   sub-action gets a driver in `DRIVERS` (`src/input.js`), any other its `run`; a caller-facing default or range goes in `src/limits.js`.
    Code that runs inside the page goes in `extension/page-src/` (a helper several functions share in `page-src/lib/`), then
    `node scripts/gen-page.mjs` regenerates `extension/src/page.js`; call it with `pageCall(fn, ...args)` (cdp.js) or `inPage`
 2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). `schema()` refuses

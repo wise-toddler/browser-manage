@@ -12,6 +12,12 @@ checks the manifest's version has a section here, and the release workflow check
 - Server internals, no behaviour change: `tools/__init__.py` split into `results`, `schemas`, `registry`, `args`, `handles`
   and `dispatch` (the package only re-exports them; tool modules import the submodules); `ext_call` replaces the
   send → `ext_error` → `fail` pair at 25 call sites; `dispatch()` checks a required `tab_id` once instead of 14 handlers.
+- `browser_action` is one pipeline (`actions.js`: validate, normalize, then the change report around target, act,
+  navigation, expect and the result), its steps in `input.js` (a driver per input sub-action), `target.js`, `report.js`,
+  `navigation.js`, `dialog.js`, and its defaults and ranges in `limits.js`. Every argument is checked before the snapshot or
+  the debugger attach: an unknown sub-action always says `unknown action: X`, and `navigate` without an http(s) url, a
+  `click` with x but no y and `type` without text are refused up front (a no-debugger browser typed "undefined" before).
+  Error texts and result keys (and their order) are unchanged.
 
 ## 3.3.0 (2026-12-12)
 
