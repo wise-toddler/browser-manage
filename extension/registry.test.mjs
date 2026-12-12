@@ -50,8 +50,8 @@ globalThis.chrome = {
     },
     get: async id => {
       if (id === 404 || (id === 405 && closed405)) throw new Error(`No tab with id: ${id}.`);
-      // 10, 11: discarded by the browser to save memory, until reloaded
-      const discarded = (id === 10 || id === 11) && !reloaded.has(id);
+      // 10, 11, 12: discarded by the browser to save memory, until reloaded
+      const discarded = (id === 10 || id === 11 || id === 12) && !reloaded.has(id);
       return { id, windowId: 1, active: id === 9, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
       // 8: a page that never finishes loading
       status: (id === 7 && !reloaded.has(7)) || discarded ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded };
@@ -181,6 +181,15 @@ assert.deepStrictEqual([u.text, u.loaded], ['hi', 'the tab was discarded (the br
 u = await dispatch('runScript', { tabId: 11, code: '1' });
 assert.ok(!u.discarded && /was discarded .* reloaded first/.test(u.loaded), JSON.stringify(u));
 assert.deepStrictEqual(calls.filter(c => c[0] === 'tabs.reload').map(c => c[1]), [7, 10, 11]);
+// Calls that only read the extension's state or the tab's URL leave a discarded tab as it is: capture status and stop
+// (status is the default mode), wait_for on url_contains alone. One that reads the page loads it first
+for (const [a, p] of [['debugCapture', { mode: 'status' }], ['debugCapture', { mode: 'stop' }], ['debugCapture', {}],
+  ['waitFor', { urlContains: 'example', timeoutMs: 0, paint: false }]]) {
+  u = await dispatch(a, { tabId: 12, ...p });
+  assert.ok(!u.loaded && !reloaded.has(12), `${a} ${JSON.stringify(p)} reloaded the discarded tab: ${JSON.stringify(u)}`);
+}
+u = await dispatch('waitFor', { tabId: 12, text: 'hi', timeoutMs: 0, paint: false });
+assert.ok(/was discarded .* reloaded first/.test(u.loaded) && reloaded.has(12), JSON.stringify(u));
 // Popup messages: a failing handler replies { error }, not nothing (the popup took that for success)
 const fromPopup = (message) => new Promise(res => { assert.strictEqual(popupListener(message, {}, res), true); });
 ACTIONS.failing = { inPage: false, run: () => { throw new Error('boom'); } };

@@ -15,7 +15,8 @@ checks the manifest's version has a section here, and the release workflow check
   by SHA, a release workflow that attaches the extension zip. `scripts/test.sh` lists every failure at the end.
 - Fixes: new files on FAT/exFAT/SMB volumes (where every file reads as executable) are written again, and a refused
   write leaves no empty file behind. `browser_open_tabs` whose grouping failed says the tabs are open (`retryable: false`,
-  `opened_tab_ids`), so a retry doesn't open them twice.
+  `opened_tab_ids`), so a retry doesn't open them twice. Capture status/stop and `wait_for` on `url_contains` alone no
+  longer reload a discarded tab.
 
 ## 3.2.1 (2026-12-11)
 

@@ -104,8 +104,9 @@ export const ACTIONS = {
     keys: ['tabId', 'selector', 'ref', 'offset', 'maxChars', 'timeoutMs'],
     run: p => getPageText(p.tabId, p),
   },
+  // url_contains alone reads only the tab's URL: a discarded tab isn't reloaded for it
   waitFor: {
-    inPage: true,
+    inPage: p => !!(p.selector || p.ref || p.text),
     keys: ['tabId', 'selector', 'ref', 'text', 'urlContains', 'gone', 'timeoutMs', 'paint'],
     run: p => waitFor(p.tabId, p),
   },
@@ -117,7 +118,8 @@ export const ACTIONS = {
     run: p => uploadReported(p.tabId, p),
   },
   // console/network capture
-  debugCapture: { inPage: true, keys: ['tabId', 'mode', 'reload', 'durationMs'], run: p => debugCapture(p.tabId, p) },
+  // Only start works in the page: status and stop read the extension's own state, so a discarded tab stays as it is
+  debugCapture: { inPage: p => p.mode === 'start', keys: ['tabId', 'mode', 'reload', 'durationMs'], run: p => debugCapture(p.tabId, p) },
   readConsole: {
     inPage: true,
     keys: ['tabId', 'pattern', 'onlyErrors', 'limit', 'clear', 'pageOnly'],
