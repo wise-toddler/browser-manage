@@ -3,7 +3,6 @@
 // calls, ctx.source 'popup'), the storage keys the popup reads, the script allowlist it alone writes, a human's tab
 // switch, and favicon URLs from the browser's own cache. The rest of popup/ is pure (state.js, views.js) or DOM
 // (main.js).
-/* global chrome */
 import { SCRIPT_ALLOWLIST_DEFAULT } from '../src/core/allowlist.js';
 
 /** A failure reply from the worker ({ error, ...fields }) as an Error: message is its error text, reply the reply */
