@@ -12,7 +12,8 @@
 //   another extension's frame). scripting.executeScript evaluates in the page (ISOLATED: an isolated world of its
 //   own). tabs.get reads url, title and status off the live page. .cdpLog lists the CDP methods the extension sent,
 //   .focusCalls() every tabs.update({active}) / windows.update({focused}) and focus-taking CDP method.
-// Usage: CHROME=/path (else Google Chrome's default path); a test that finds no Chrome prints SKIP and exits 0.
+// Usage: CHROME=/path (else Google Chrome's default path). A test that finds no Chrome fails, so a misconfigured CI can't
+// pass without running it; ALLOW_SKIP_CHROME=1 (a local opt-out, as scripts/test.sh's) prints SKIP and exits 0 instead.
 import console from 'node:console';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -26,11 +27,15 @@ export const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Con
 // Ceilings only (a busy runner is slow; none of these is what a test measures)
 const START_MS = 30000, READY_MS = 30000, POLL_MS = 50, TAB_READ_MS = 2000;
 
-// Exit 0 with a SKIP line when there is no Chrome to run (scripts/test.sh decides whether that is allowed)
+// No Chrome to run: exit 1 (CHROME set to a missing path, CI, anywhere), or 0 with a SKIP line under ALLOW_SKIP_CHROME=1
 export function requireChrome(name) {
   if (existsSync(CHROME)) return;
-  console.log(`SKIP ${name}: Chrome not found at ${CHROME} (set CHROME=/path)`);
-  process.exit(0);
+  if (process.env.ALLOW_SKIP_CHROME === '1') {
+    console.log(`SKIP ${name}: Chrome not found at ${CHROME} (ALLOW_SKIP_CHROME=1)`);
+    process.exit(0);
+  }
+  console.log(`FAIL ${name}: Chrome not found at ${CHROME}: set CHROME=/path, or ALLOW_SKIP_CHROME=1 to skip`);
+  process.exit(1);
 }
 
 // A fresh private dir under TMPDIR for one test run
