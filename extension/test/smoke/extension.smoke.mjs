@@ -1,6 +1,6 @@
 // Run: CFT=/path/to/chrome-for-testing node extension/test/smoke/extension.smoke.mjs   (scripts/test.sh smoke)
 // The real extension, loaded unpacked into a throwaway headless Chrome for Testing profile (branded Chrome ignores
-// --load-extension), with the rewrite's real native host (native-host/host_next.py until WS7's swap makes it host.py):
+// --load-extension), with the real native host (native-host/host.py):
 // Chrome starts the host from the throwaway profile's own NativeMessagingHosts dir (Chromium's user-level dir), the
 // worker identifies itself, the host registers in a temp run dir, and the server's real transport
 // (browser_manage.transport.client.ExtensionClient) sends ping and getTabs through it. When Chrome goes, the host must
@@ -32,8 +32,7 @@ const REPO = resolve(HERE, '..', '..', '..');
 const EXT = process.env.EXT_DIR ? resolve(process.env.EXT_DIR) : join(REPO, 'extension');
 if (!existsSync(join(EXT, 'manifest.json'))) { console.error(`extension.smoke: no manifest.json in ${EXT} (EXT_DIR)`); process.exit(1); }
 const MANIFEST = JSON.parse(readFileSync(join(EXT, 'manifest.json'), 'utf8'));
-const HOST = process.env.BM_HOST ? resolve(process.env.BM_HOST)
-  : [join(REPO, 'native-host', 'host_next.py'), join(REPO, 'native-host', 'host.py')].find(p => existsSync(p));
+const HOST = process.env.BM_HOST ? resolve(process.env.BM_HOST) : join(REPO, 'native-host', 'host.py');
 const py = spawnSync(process.env.BM_PYTHON || 'python3', ['-c', 'import sys; print(sys.executable); sys.exit(sys.version_info < (3, 10))'], { encoding: 'utf8' });
 const PYTHON = py.stdout?.trim();
 if (py.status !== 0 || !PYTHON) { console.error(`extension.smoke: set BM_PYTHON to a Python 3.10+ (${py.error || py.stdout}${py.stderr})`); process.exit(1); }

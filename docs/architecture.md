@@ -146,7 +146,7 @@ Import order (AST test `tests/unit/test_layers.py`): shared/gen ← core ← tra
 `time.sleep/monotonic/time`; only `transport/` opens sockets; only `files/` opens caller paths for writing.
 
 ### 1.6 Host (`native-host/`)
-`host.py` (shebang entry, 3.9; `host_next.py` until the swap renames it) + `bm_host/` (one class per module: `link`,
+`host.py` (shebang entry, 3.9) + `bm_host/` (one class per module: `link`,
 `clients`, `pending`, `registry`, `listener`, `log`, `host`) + `bm_shared/` (generated copies).
 Classes, each unit-testable under 3.9: `ExtensionLink` (frames),
 `ClientHub` (socket clients, outboxes), `Pending` (ids + TTL), `RegistryFile` (locked RMW, atomic replace), `Listener`
