@@ -224,6 +224,15 @@ with tempfile.TemporaryDirectory() as d:
     if home_rel:
         run("browser_upload", {"tab_id": 5, "paths": [home_rel], "ref": 1})
         assert sent[-1][1]["paths"] == [small]
+    # A file this user can't read is refused by name, before anything is sent (it raised PermissionError), also past the cap
+    n = len(sent)
+    for path in (small, big):
+        os.chmod(path, 0)
+        try:
+            out = asyncio.run(dispatch("browser_upload", {"tab_id": 5, "paths": [path], "ref": 1}))
+        finally:
+            os.chmod(path, 0o600)
+        assert isinstance(out, Failed) and out[0].text == f"Error: can't read {path}: Permission denied" and len(sent) == n, out
 print("PASS upload validation")
 
 # Shared error helpers

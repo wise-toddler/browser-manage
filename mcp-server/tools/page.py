@@ -176,13 +176,20 @@ def _upload_files(paths: list[Any]) -> tuple[list[str], list[dict[str, str]] | N
         if not os.path.isfile(full):
             raise ValueError(f"not a file: {p}")
         resolved.append(full)
-    if sum(os.path.getsize(p) for p in resolved) > UPLOAD_FALLBACK_MAX:
-        return resolved, None
-    files = []
-    for p in resolved:
-        with open(p, "rb") as f:
-            files.append({"name": os.path.basename(p), "type": mimetypes.guess_type(p)[0] or "application/octet-stream",
-                          "b64": base64.b64encode(f.read()).decode("ascii")})
+    # An unreadable file (no permission, gone meanwhile) is a refused path too, also one too big for the fallback
+    try:
+        for p in resolved:
+            with open(p, "rb"):
+                pass
+        if sum(os.path.getsize(p) for p in resolved) > UPLOAD_FALLBACK_MAX:
+            return resolved, None
+        files = []
+        for p in resolved:
+            with open(p, "rb") as f:
+                files.append({"name": os.path.basename(p), "type": mimetypes.guess_type(p)[0] or "application/octet-stream",
+                              "b64": base64.b64encode(f.read()).decode("ascii")})
+    except OSError as e:
+        raise ValueError(f"can't read {e.filename}: {e.strerror or e}") from e
     return resolved, files
 
 
