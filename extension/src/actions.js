@@ -1,19 +1,15 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
-import { getDialog, isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
-import { sleep } from './util.js';
-import { refSelector, targetSelector, waitFor, uploadFiles } from './read.js';
+import { isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
+import { refSelector, targetSelector, uploadFiles } from './read.js';
 import { setVisible } from './visible.js';
 import { keyEvent } from './keys.js';
-import { observeAround, paintFor } from './observe.js';
-import { handleDialog, dialogQuote } from './dialog.js';
-import { followNavigation, activateTab, navigateTab, goHistory, reloadTab } from './navigation.js';
+import { paintFor } from './observe.js';
+import { handleDialog } from './dialog.js';
+import { activateTab, navigateTab, goHistory, reloadTab } from './navigation.js';
 import { actionTimeout, MAX_COORD, MAX_WAIT_MS, SETTLE_MS, SCROLL_DELTA_Y, UPLOAD_PAUSE_MS } from './limits.js';
 import { runInput } from './input.js';
 import { resolveTarget } from './target.js';
-
-// A DOM-fallback click that changed nothing: never retried by itself, since a retry could toggle something twice
-const NOTHING_CHANGED_WARNING = 'no visible change detected: if the click should have changed the page, retry with real=true '
-  + 'or action=visible first; if it toggles state, check before retrying';
+import { reportAround } from './report.js';
 
 // What's wrong with the numbers an action was given, or null
 function badNumbers(p) {
@@ -73,7 +69,7 @@ export async function doAction(tabId, p, ctx) {
   if (p.ref != null && !refSelector(p.ref)) return { error: `bad ref: ${p.ref}` };
   p = normalizeAction(p);
   if (!isReported(p.action)) return runAction(tabId, p, ctx);
-  return reported(tabId, p, () => runAction(tabId, p, ctx));
+  return reportAround(tabId, p, () => runAction(tabId, p, ctx), { nav: isNavigation(p.action), timeoutMs: actionTimeout(p), target: p.selector ?? null });
 }
 
 // The action as the steps after validation read it: a ref as its selector, the defaults filled in. Pure
@@ -97,97 +93,12 @@ async function runAction(tabId, p, ctx) {
   }
 }
 
-// expect_*: the condition waited for after the action (read.js waitFor's), or null
-function expectation(p) {
-  const e = {
-    selector: p.expectSelector || undefined, text: p.expectText || undefined, urlContains: p.expectUrl || undefined, gone: !!p.expectGone,
-  };
-  return e.selector || e.text || e.urlContains ? e : null;
-}
-
-// An expectation that failed, as the error the agent hears: the action itself went through, so it must not be
-// repeated blindly. w is waitFor's answer (last: what the final poll saw); ms the timeout_ms budget; dialog: a JS
-// dialog blocking the page
-function expectError(what, e, w, ms, dialog) {
-  const tail = `The ${what} was sent; don't repeat it blindly.`;
-  if (dialog) {
-    return `${what} done, but it opened a ${dialog.type} dialog ("${dialogQuote(dialog)}") that blocks the page, `
-      + `so the expectation could not be checked; answer it with action=dialog. ${tail}`;
-  }
-  const last = w.last;
-  // No answer at all (the tab closed), or every poll failed (a page that takes no scripts): nothing was compared
-  const unchecked = !last ? w.error : w.lastError && !Object.keys(last).length ? w.lastError : null;
-  if (unchecked) {
-    const why = String(unchecked).replace(/No tab with id: \d+\.?/, 'the tab closed');
-    return `${what} done, but the expectation could not be checked: ${why}. ${tail}`;
-  }
-  const missed = [
-    e.text && last.text !== !e.gone && `expect_text ${JSON.stringify(e.text)} did not ${e.gone ? 'disappear' : 'appear'}`,
-    e.selector && last.selector !== !e.gone && `expect_selector ${JSON.stringify(e.selector)} did not ${e.gone ? 'disappear' : 'match'}`,
-    e.urlContains && !last.url && `expect_url ${JSON.stringify(e.urlContains)} never matched the URL`,
-  ].filter(Boolean);
-  return `${what} done, but ${missed.join(' and ') || 'the expectation was not met'} within ${ms}ms. ${tail}`;
-}
-
-// An action with its change report: the page before and after it (observe.js). A click, key, dialog answer or upload
-// that started a navigation waits for it the way navigate does; expect_* is then waited for within what is left of
-// timeout_ms (navigations count their load in it). The result starts with action, tab_id, url, title and ready
-// (actionKeys; upload keeps its own keys), then the action's own keys, then changed (none with report=false) and
-// expect. An error result is returned as it is; an expectation not met is an error that keeps changed
-async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys = true, pause = 0 } = {}) {
-  const nav = isNavigation(p.action);
-  // wait_until=none on a navigation: there is no new page to look at yet
-  const report = p.report !== false && !(nav && p.waitUntil === 'none');
-  const exp = expectation(p);
-  const timeoutMs = actionTimeout(p);
-  return observeAround(tabId, { report, target }, async watch => {
-    const t0 = Date.now();
-    let out = await run();
-    if (out?.error) return out;
-    const deadline = (nav ? t0 : Date.now()) + timeoutMs;
-    if (!nav && !getDialog(tabId) && p.waitUntil !== 'none' && !out.tabClosed
-      && (watch.seen.navigated || (await chrome.tabs.get(tabId).catch(() => null))?.status === 'loading')) {
-      out = await followNavigation(tabId, p, out, deadline);
-    }
-    if (pause) await sleep(pause);
-    let expect, painted = out.painted;
-    if (exp) {
-      const ms = Math.max(0, deadline - Date.now());
-      const dialog = getDialog(tabId);
-      const w = dialog ? { last: null } : await waitFor(tabId, { ...exp, timeoutMs: ms, paint: p.paint });
-      expect = w.ok ? { met: true, matched: w.matched, waited_ms: w.elapsedMs } : { met: false, last: w.last ?? null };
-      if (w.painted) painted = true;
-      if (!w.ok) {
-        const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
-        return {
-          error: expectError(p.action, exp, w, timeoutMs, dialog), ...(changed ? { changed } : {}), expect,
-          url: tab ? tab.pendingUrl || tab.url : null, title: tab?.title,
-        };
-      }
-    }
-    const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
-    const { ok, url, ...rest } = out;
-    if (p.action === 'click' && /^dom-fallback/.test(rest.mode || '') && changed?.nothing) rest.warning = NOTHING_CHANGED_WARNING;
-    const tail = {
-      ...(painted != null ? { painted } : {}), ...(tab ? {} : { tabClosed: true }),
-      ...(changed ? { changed } : {}), ...(expect ? { expect } : {}),
-    };
-    if (!actionKeys) return { ok: true, ...rest, ...tail };
-    return {
-      ok: true, action: p.action, tab_id: tabId,
-      url: tab ? tab.pendingUrl || tab.url || url : null, title: tab?.title,
-      ready: rest.ready ?? (tab ? (tab.status === 'complete' ? 'complete' : 'loading') : undefined),
-      ...rest, ...tail,
-    };
-  });
-}
-
 // browser_upload: the file input gets the files (read.js), with browser_action's change report and expect_*; the
 // page is given a moment to react before the second snapshot (a preview, a status line)
 export async function uploadReported(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  return reported(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p),
-    { target: targetSelector(p) ?? null, actionKeys: false, pause: UPLOAD_PAUSE_MS });
+  return reportAround(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p),
+    { nav: false, timeoutMs: actionTimeout(p), target: targetSelector(p) ?? null, actionKeys: false, pause: UPLOAD_PAUSE_MS });
 }
 
 // click/type/key/scroll: the target resolved (a text click marks its element), the input sent, the mark released
