@@ -1,21 +1,23 @@
-"""browser_tab_report: the read-only tab-hygiene and learning reports in one tool, each run by its (hidden) old tool."""
+"""browser_tab_report: the read-only tab-hygiene and learning reports in one tool, each made by a function in tabs.py or learning.py."""
 
 import json
+from collections.abc import Callable
 from typing import Any
 
-import tools.learning  # noqa: F401  (registers the learning reports this tool runs)
-from tools import Failed, tool, schema, dispatch, fail, as_json
-from tools.tabs import STALE_HOURS
+from tools import Failed, tool, schema, fail, as_json
+from tools.learning import cleanup_report, decisions_report, domains_report, predictions_report
+from tools.tabs import STALE_HOURS, activity_report, memory_report, stale_report
 
-# kind -> the hidden tool that makes that report (its result is returned with tab rows keyed tab_id)
-KINDS = {
-    "cleanup": "browser_smart_cleanup",
-    "stale": "browser_get_stale_tabs",
-    "activity": "browser_get_tab_activity",
-    "memory": "browser_get_memory",
-    "predictions": "browser_get_predictions",
-    "decisions": "browser_get_decision_log",
-    "domains": "browser_get_domain_stats",
+# kind -> the function that makes that report (its result is returned with tab rows keyed tab_id). The old hidden tools
+# (browser_smart_cleanup, browser_get_stale_tabs...) call the same functions, so they can go without touching this one
+KINDS: dict[str, Callable[[dict], list]] = {
+    "cleanup": cleanup_report,
+    "stale": stale_report,
+    "activity": activity_report,
+    "memory": memory_report,
+    "predictions": predictions_report,
+    "decisions": decisions_report,
+    "domains": domains_report,
 }
 # Arguments that only one kind takes
 KIND_OPTIONS = {"check_prs": "cleanup", "threshold_hours": "stale"}
@@ -47,7 +49,7 @@ async def tab_report(args: dict) -> list:
     for option, only in KIND_OPTIONS.items():
         if option in args and kind != only:
             return fail(f"Error: {option} only applies to kind={only}")
-    out = await dispatch(KINDS[kind], {k: v for k, v in args.items() if k != "kind"})
+    out = KINDS[kind]({k: v for k, v in args.items() if k != "kind"})
     if isinstance(out, Failed):
         return out
     try:

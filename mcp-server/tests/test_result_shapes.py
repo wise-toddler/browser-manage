@@ -182,8 +182,21 @@ def check_tab_report():
     tools.tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: {"error": "boom", "retryable": True}
     out = asyncio.run(dispatch("browser_tab_report", {"kind": "activity", "profile": "p"}))
     assert isinstance(out, Failed) and [c.text for c in out] == ["Error: boom", '{"retryable": true}'], out
+    # Every kind works without the old hidden tools (they go in v3.3): the report calls the functions they now wrap
+    tools.tabs.send_extension_command = tools.learning.send_extension_command = lambda action, payload, timeout=10, profile=None: \
+        [{"id": 1, "url": "https://a.test/", "title": "A"}] if action in ("getTabs", "getStaleTabs", "getTabActivity") else {"data": []}
+    hidden = {n: e for n, e in REGISTRY.items() if e.hidden}
+    for n in hidden:
+        del REGISTRY[n]
+    try:
+        for kind in tools.report.KINDS:
+            out = asyncio.run(dispatch("browser_tab_report", {"kind": kind, "profile": "p"}))
+            assert not isinstance(out, Failed) and json.loads(out[0].text), (kind, out)
+    finally:
+        REGISTRY.update(hidden)
     tools.tabs.send_extension_command = tools.learning.send_extension_command = fake_send
-    print("PASS tab_report: kind=stale equals get_stale_tabs with id -> tab_id; memory/cleanup rows renamed, decisions/domains as is; wrong-kind options refused")
+    print("PASS tab_report: kind=stale equals get_stale_tabs with id -> tab_id; memory/cleanup rows renamed, decisions/domains as is; wrong-kind options refused; "
+          "no hidden tool needed")
 
 
 if __name__ == "__main__":

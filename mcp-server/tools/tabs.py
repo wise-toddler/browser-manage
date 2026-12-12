@@ -117,8 +117,8 @@ async def close_duplicates(args: dict) -> list:
     return [text(f"Closed {len(to_close)} duplicate tabs")]
 
 
-@tool("browser_get_memory", "Get memory usage per tab with memory hog detection. Returns tabs sorted by memory.", schema(), hidden=True)
-async def get_memory(args: dict) -> list:
+def memory_report(args: dict) -> list:
+    """Report kind=memory: per-tab JS heap with hogs, sorted by memory."""
     result = send_extension_command("getTabsWithMemory", {}, profile=args.get("profile"))
     # A partial answer (some tabs measured, then an error) is still worth returning
     if (err := ext_error(result)) and not (isinstance(result, dict) and result.get("tabs")):
@@ -126,16 +126,31 @@ async def get_memory(args: dict) -> list:
     return as_json(result)
 
 
+@tool("browser_get_memory", "Get memory usage per tab with memory hog detection. Returns tabs sorted by memory.", schema(), hidden=True)
+async def get_memory(args: dict) -> list:
+    return memory_report(args)
+
+
+def activity_report(args: dict) -> list:
+    """Report kind=activity: open time, last visit and idle time per tab."""
+    return ext_result(send_extension_command("getTabActivity", {}, profile=args.get("profile")))
+
+
 @tool("browser_get_tab_activity", "Get tab activity data: open duration, last visited, idle time for each tab.", schema(), hidden=True)
 async def get_tab_activity(args: dict) -> list:
-    return ext_result(send_extension_command("getTabActivity", {}, profile=args.get("profile")))
+    return activity_report(args)
+
+
+def stale_report(args: dict) -> list:
+    """Report kind=stale: tabs not visited for threshold_hours."""
+    return ext_result(send_extension_command("getStaleTabs", {"thresholdHours": args.get("threshold_hours", STALE_HOURS)}, profile=args.get("profile")))
 
 
 @tool("browser_get_stale_tabs", "Find tabs not visited in X hours. Default threshold is 2 hours.", schema({
     "threshold_hours": {"type": "number", "description": "Hours of inactivity to consider stale", "default": STALE_HOURS},
 }), hidden=True)
 async def get_stale_tabs(args: dict) -> list:
-    return ext_result(send_extension_command("getStaleTabs", {"thresholdHours": args.get("threshold_hours", STALE_HOURS)}, profile=args.get("profile")))
+    return stale_report(args)
 
 
 @tool("browser_close_by_ids", "Close tabs by id or handle name. Ids already gone are reported, not an error.", schema({

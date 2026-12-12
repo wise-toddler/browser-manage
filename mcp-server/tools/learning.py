@@ -33,11 +33,8 @@ def predict_tabs(tabs: list[dict], decision_log: list[dict], domain_stats: dict,
         yield t, features, predict_dispose_probability(features, decision_log, domain_stats)
 
 
-@tool("browser_smart_cleanup", "Auto-categorize tabs: checks GitHub PR merge status, finds duplicates, "
-      "sign-in pages, search results, one-time tabs. Returns categorized report with tab IDs ready for closing.", schema({
-    "check_prs": {"type": "boolean", "description": "Check GitHub PR statuses via gh CLI (slower but accurate)", "default": True},
-}), hidden=True)
-async def smart_cleanup(args: dict) -> list:
+def cleanup_report(args: dict) -> list:
+    """Report kind=cleanup: tabs by category with the ids safe to close, and predictions for the kept ones."""
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
@@ -82,14 +79,32 @@ async def smart_cleanup(args: dict) -> list:
     return as_json(report)
 
 
+@tool("browser_smart_cleanup", "Auto-categorize tabs: checks GitHub PR merge status, finds duplicates, "
+      "sign-in pages, search results, one-time tabs. Returns categorized report with tab IDs ready for closing.", schema({
+    "check_prs": {"type": "boolean", "description": "Check GitHub PR statuses via gh CLI (slower but accurate)", "default": True},
+}), hidden=True)
+async def smart_cleanup(args: dict) -> list:
+    return cleanup_report(args)
+
+
+def decisions_report(args: dict) -> list:
+    """Report kind=decisions: the extension's decision log as is."""
+    return ext_result(send_extension_command("getDecisionLog", {}, profile=args.get("profile")))
+
+
 @tool("browser_get_decision_log", "Get raw decision log (last 500 tab close/keep decisions with features).", schema(), hidden=True)
 async def get_decision_log(args: dict) -> list:
-    return ext_result(send_extension_command("getDecisionLog", {}, profile=args.get("profile")))
+    return decisions_report(args)
+
+
+def domains_report(args: dict) -> list:
+    """Report kind=domains: the extension's per-domain stats as is."""
+    return ext_result(send_extension_command("getDomainStats", {}, profile=args.get("profile")))
 
 
 @tool("browser_get_domain_stats", "Get per-domain aggregates: close rate, avg lifespan, avg activations.", schema(), hidden=True)
 async def get_domain_stats(args: dict) -> list:
-    return ext_result(send_extension_command("getDomainStats", {}, profile=args.get("profile")))
+    return domains_report(args)
 
 
 @tool("browser_record_cleanup", "Record cleanup results for learning: call AFTER closing tabs. The kept tabs are logged as "
@@ -102,8 +117,8 @@ async def record_cleanup(args: dict) -> list:
     return ext_result(send_extension_command("recordCleanupResult", payload, profile=args.get("profile")))
 
 
-@tool("browser_get_predictions", "Get dispose probability for all current tabs. Shows which tabs the model predicts you'll close.", schema(), hidden=True)
-async def get_predictions(args: dict) -> list:
+def predictions_report(args: dict) -> list:
+    """Report kind=predictions: every tab's dispose probability, most disposable first."""
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
@@ -120,3 +135,8 @@ async def get_predictions(args: dict) -> list:
     ]
     predictions.sort(key=lambda x: x.get('dispose_probability') or 0, reverse=True)
     return as_json(predictions)
+
+
+@tool("browser_get_predictions", "Get dispose probability for all current tabs. Shows which tabs the model predicts you'll close.", schema(), hidden=True)
+async def get_predictions(args: dict) -> list:
+    return predictions_report(args)
