@@ -1,7 +1,8 @@
 """What tools return: content blocks, failed calls, and extension answers turned into them."""
 
 import json
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar, overload
 
 from mcp.types import ImageContent, TextContent
 
@@ -9,6 +10,7 @@ from mcp.types import ImageContent, TextContent
 Args = dict[str, Any]
 # What a tool returns: MCP content blocks (a Failed list when the call failed)
 Content = list[TextContent | ImageContent]
+T = TypeVar("T")
 
 
 class Failed(Content):
@@ -46,6 +48,26 @@ def ext_error(result: Any, expect: type | tuple[type, ...] = object) -> str | No
     if not isinstance(result, expect):
         return f"Error: unexpected result: {result}"
     return None
+
+
+@overload
+def ext_call(send: Callable[..., Any], action: str, payload: Any, args: Args, *, timeout: float | None = None) -> dict[str, Any] | Failed:
+    ...
+
+
+@overload
+def ext_call(send: Callable[..., Any], action: str, payload: Any, args: Args, *, timeout: float | None = None, expect: type[T]) -> T | Failed:
+    ...
+
+
+def ext_call(send: Callable[..., Any], action: str, payload: Any, args: Args, *, timeout: float | None = None, expect: type[Any] = dict) -> Any:
+    """One extension call with the caller's profile: its answer, or Failed when it is {error} or not an `expect` instance."""
+    # send is the calling module's own send_extension_command, passed at call time: tests that patch it there still reach it
+    profile = args.get("profile")
+    result = send(action, payload, profile=profile) if timeout is None else send(action, payload, timeout=timeout, profile=profile)
+    if (err := ext_error(result, expect)):
+        return fail(err, result)
+    return result
 
 
 def tab_id_error(args: Args) -> str | None:
