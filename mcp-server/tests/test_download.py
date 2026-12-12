@@ -167,12 +167,19 @@ def check_answers():
         dl.send_extension_command = lambda a, p, timeout=10, profile=None, odd=odd: odd
         assert run({"url": "https://bank.test/doc/z.pdf", "out_path": d})[0].text.startswith("Error: unexpected result")
     dl.send_extension_command = fake_send
+    # Past the cap (its base64 wouldn't fit one 64 MiB native message): refused, nothing written
+    answer.clear()
+    answer.update(ok(data=bytes(dl.DOWNLOAD_MAX_BYTES + 1)))
+    out = run({"url": "https://bank.test/doc/big.pdf", "out_path": d})
+    assert isinstance(out, Failed) and out[0].text.startswith("Error: the file is over the 47.9 MB limit"), out[0].text
+    assert not os.path.exists(os.path.join(d, "big.pdf"))
     # Targets: exactly one of url, selector, ref, text
     n = len(sent)
     assert run({"out_path": d})[0].text == "Error: give exactly one of url, selector, ref, text"
     assert run({"url": "https://x.test/a", "selector": "a", "out_path": d})[0].text == "Error: give exactly one of url, selector, ref, text (got url, selector)"
     assert len(sent) == n
-    print("PASS answers: HTML warning, HTTP 403 (both shapes) writes nothing and quotes the body, other errors, bad base64, odd answers, one target")
+    print("PASS answers: HTML warning, HTTP 403 (both shapes) writes nothing and quotes the body, other errors, bad base64, odd answers, "
+          "over the size cap, one target")
 
 
 if __name__ == "__main__":

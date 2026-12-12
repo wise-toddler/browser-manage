@@ -17,6 +17,7 @@ import analysis  # noqa: E402
 import host  # noqa: E402
 import ipc  # noqa: E402
 import tools.debug  # noqa: E402
+import tools.download  # noqa: E402
 import tools.page  # noqa: E402
 import tools.script  # noqa: E402
 import tools.tabs  # noqa: E402
@@ -78,7 +79,11 @@ def check_defaults() -> None:
     assert js_const("debug.js", "DURATION_MAX_MS") == tools.debug.DURATION_MAX_MS
     assert js_num("main.js", r"getStaleTabs\(await getTabs\(\), p\.thresholdHours \|\| (\d+)\)") == tools.tabs.STALE_HOURS
     assert js_num("tracking.js", r"getStaleTabs\(tabs, thresholdHours = (\d+)\)") == tools.tabs.STALE_HOURS
-    print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours match the extension")
+    # A download crosses as base64 (4/3 of it) in one extension-to-host message, which the browser and host.py cap at 64 MiB:
+    # both sides cap the file so that, with 64 KiB for the other fields, it still fits
+    assert js_const("download.js", "DOWNLOAD_MAX_BYTES") == tools.download.DOWNLOAD_MAX_BYTES
+    assert -(-tools.download.DOWNLOAD_MAX_BYTES // 3) * 4 + (64 << 10) <= host.MAX_FROM_EXTENSION_BYTES, tools.download.DOWNLOAD_MAX_BYTES
+    print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours, download size cap match the extension")
 
 
 # Pairs of URLs and whether the duplicate rule calls them the same page: the exact full URL, query and hash included

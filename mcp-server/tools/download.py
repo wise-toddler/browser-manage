@@ -16,8 +16,12 @@ from tools.files import out_path_error, path_policy_error, write_out
 # Default and range of the fetch's own time limit; the IPC wait adds a CDP call and the transfer (ipc.MAX_TIMEOUT_S caps it)
 DOWNLOAD_TIMEOUT_MS = 30000
 DOWNLOAD_TIMEOUT_RANGE_MS = (1000, 90000)
-# The extension caps a download at this size too (download.js, like run_script's full results)
-DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024
+# The file crosses as base64 (4/3 of it) plus a few short fields in one extension-to-host native message, which the browser
+# caps at 64 MiB (host.py MAX_FROM_EXTENSION_BYTES too): so (64 MiB - 64 KiB for the fields) * 3/4, about 47.9 MiB. The
+# extension caps a download at the same (download.js; test_extension_drift checks)
+DOWNLOAD_MAX_BYTES = (64 * 1024 * 1024 - 64 * 1024) * 3 // 4
+# The cap in MB, rounded down, for the texts
+DOWNLOAD_MAX_MB = DOWNLOAD_MAX_BYTES * 10 // (1 << 20) / 10
 NAME_MAX = 120
 # Not allowed in a file name made from a server's or URL's name (path separators, Windows-reserved, control chars)
 UNSAFE_CHARS = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f]')
@@ -94,7 +98,7 @@ def _http_error(r: dict, url: str | None) -> list:
 
 @tool("browser_download", "Download with a tab's session (cookies, origin) to out_path: a file, or an existing folder "
       "(named by the server, else the URL). Give url (absolute, page-relative, blob:, data:) or the element (selector, ref, text). "
-      "Not for POST forms or downloads a navigation starts.", schema({
+      f"Up to {DOWNLOAD_MAX_MB} MB. Not for POST forms or downloads a navigation starts.", schema({
     **TAB_ID,
     "url": {"type": "string"},
     "selector": {"type": "string"},
@@ -138,7 +142,7 @@ async def browser_download(args: dict) -> list:
     except (binascii.Error, ValueError) as e:
         return fail(f"Error: the file data isn't valid base64: {e}; nothing written")
     if len(data) > DOWNLOAD_MAX_BYTES:
-        return fail(f"Error: the file is over 64 MB ({len(data)} bytes); nothing written")
+        return fail(f"Error: the file is over the {DOWNLOAD_MAX_MB} MB limit ({len(data)} bytes); nothing written")
     mime = r.get("mime") if isinstance(r.get("mime"), str) else ""
     if into_dir:
         name, source = pick_name(r.get("disposition"), r.get("url") or args.get("url"), mime)
