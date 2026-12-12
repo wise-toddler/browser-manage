@@ -99,6 +99,20 @@ def main():
     assert (feats["hasOpener"], feats["isDuplicate"], feats["isGrouped"]) == (1, 0, 0), feats
     print("PASS domain history and boolean features")
 
+    # Odd shapes in the extension's data (a hand-edited store, an older version) count as missing, never raise
+    junk = closed(20) + kept(20) + [{"outcome": "closed", "features": "junk"}, {"outcome": "kept", "features": {"idleMinutes": "9", "ageMinutes": None}}]
+    r = analysis.predict_dispose_probability({"domain": "a.com", "idleMinutes": 640}, junk, {"a.com": "junk"})
+    assert r["total_decisions"] == 42 and 0 <= r["probability"] <= 1, r
+    r = analysis.predict_dispose_probability({"domain": "a.com"}, [], {"a.com": {"totalKept": "3", "totalClosed": None, "avgLifespanMinutes": [1]}})
+    assert r["confidence"] == "cold_start", r
+    at(NOW_MS)
+    f = analysis.extract_features_server_side({"url": "https://c.com/"}, {"activationTimestamps": 5, "createdAt": "x", "lastVisitedAt": None,
+                                                                         "totalFocusMs": "1", "activationCount": [2], "domain": 7}, {})
+    assert (f["domain"], f["ageMinutes"], f["avgGapMinutes"], f["totalFocusMs"], f["activationCount"]) == ("c.com", 0, 0, 0, 0), f
+    f = analysis.extract_features_server_side({}, {"activationTimestamps": [0, "x", 60000, 180000], "activationCount": 3, "totalFocusMs": 300}, {})
+    assert (f["avgGapMinutes"], f["maxGapMinutes"], f["avgFocusPerVisit"]) == (1.5, 2, 100), f
+    print("PASS odd extension data (non-dict stats or features, non-list timestamps, non-numbers) counts as missing")
+
     # The tools: predictions for every open tab, most disposable first; smart_cleanup flags only the confident ones
     tabs = [{"id": 1, "url": "https://a.com/1", "title": "A", "groupId": -1}, {"id": 2, "url": "https://b.com/2", "title": "B", "groupId": -1}]
     now = 640 * 60000
