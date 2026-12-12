@@ -21,8 +21,15 @@ function send(action, payload = {}) {
   return chrome.runtime.sendMessage({ action, ...payload });
 }
 
-// A reply that should be a list: anything else (an { error } reply) shows as empty
+// A reply that should be a list: anything else shows as empty
 const asList = r => (Array.isArray(r) ? r : []);
+
+// The open tabs from the worker. A failed listing throws, so the popup shows the error instead of an empty list
+async function fetchTabs() {
+  const r = await send('getTabs');
+  if (r?.error) throw new Error(r.error);
+  return asList(r);
+}
 
 // A user action that can fail (the worker gone, a tab closed meanwhile, a refused storage write): the failure shows
 // as a toast instead of an unhandled rejection nobody sees
@@ -32,13 +39,13 @@ const guard = fn => (...args) => Promise.resolve().then(() => fn(...args)).catch
 
 async function init() {
   try {
-    allTabs = asList(await send('getTabs'));
-
-    // Set profile badge
+    // Set profile badge (first: it still shows when the tab listing fails)
     const data = await chrome.storage.local.get(['profileId', 'profileName']);
     const browser = navigator.userAgent.includes('Edg/') ? 'Edge' : 'Chrome';
     $('profile-badge').textContent = `${browser} · ${data.profileId || 'unknown'}`;
     $('profile-name').value = data.profileName || '';
+
+    allTabs = await fetchTabs();
 
     renderStats();
     renderStatsLoading();
@@ -54,7 +61,7 @@ async function init() {
 
 // Re-fetch tabs and everything derived from them (Refresh)
 async function reloadTabs() {
-  allTabs = asList(await send('getTabs'));
+  allTabs = await fetchTabs();
   memoryData = null; // stale after a refetch; measured again only on demand
   renderStats();
   renderStatsLoading();
@@ -85,7 +92,9 @@ async function loadExtendedData() {
     renderStaleStat();
 
   } catch (e) {
-    console.log('Extended data load error:', e);
+    // The stale and disposable views stay empty: say why
+    console.warn('Extended data load error:', e);
+    showToast('Error loading tracking data: ' + (e?.message || e));
   }
 }
 
@@ -219,7 +228,7 @@ function tabsForView(view) {
 function renderTabs() {
   const tabs = tabsForView(currentView);
   if (tabs.length === 0) {
-    renderListMessage(`No ${currentView} tabs found`);
+    renderListMessage(currentView === 'all' ? 'No tabs found' : `No ${currentView} tabs found`);
     return;
   }
   $('tab-list').innerHTML = tabs.map(tabItemHtml).join('');
