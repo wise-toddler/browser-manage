@@ -2,7 +2,7 @@
  "tool": "browser_get_stale_tabs",
  "cases": [
   {
-   "name": "test_page_tools.py#65",
+   "name": "test_page_tools.py#66",
    "source": "test_page_tools.py",
    "tool": "browser_get_stale_tabs",
    "args": {

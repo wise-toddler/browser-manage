@@ -197,6 +197,28 @@
       {},
       10
      ]
+    ],
+    "gh_calls": [
+     [
+      "gh",
+      "pr",
+      "view",
+      "https://github.com/o/r/pull/1",
+      "--json",
+      "state",
+      "-q",
+      ".state"
+     ],
+     [
+      "gh",
+      "pr",
+      "view",
+      "https://github.com/o/r/pull/2",
+      "--json",
+      "state",
+      "-q",
+      ".state"
+     ]
     ]
    }
   },

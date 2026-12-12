@@ -188,7 +188,7 @@
    "tool": "browser_read_network",
    "args": {
     "tab_id": 1,
-    "out_path": "<TMP>/tm-p2-jn9ntoyl/net.json",
+    "out_path": "<TMP>/tm-p2-00000001/net.json",
     "profile": "work"
    },
    "profiles": [
@@ -206,7 +206,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-jn9ntoyl/net.json": {
+    "<TMP>/tm-p2-00000001/net.json": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -219,7 +219,7 @@
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-p2-jn9ntoyl/net.json": {
+     "<TMP>/tm-p2-00000001/net.json": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -266,7 +266,7 @@
    "args": {
     "tab_id": 1,
     "request_id": "r1",
-    "out_path": "<TMP>/tm-p2-jn9ntoyl/no-such-dir/net.json",
+    "out_path": "<TMP>/tm-p2-00000001/no-such-dir/net.json",
     "profile": "work"
    },
    "profiles": [
@@ -284,7 +284,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-jn9ntoyl/no-such-dir/net.json": {
+    "<TMP>/tm-p2-00000001/no-such-dir/net.json": {
      "kind": "missing",
      "parent": "missing"
     }
@@ -292,12 +292,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: out_path must be an absolute path in an existing directory: <TMP>/tm-p2-jn9ntoyl/no-such-dir/net.json"
+     "Error: out_path must be an absolute path in an existing directory: <TMP>/tm-p2-00000001/no-such-dir/net.json"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-p2-jn9ntoyl/no-such-dir/net.json": {
+     "<TMP>/tm-p2-00000001/no-such-dir/net.json": {
       "kind": "missing",
       "parent": "missing"
      }

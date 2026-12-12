@@ -2,7 +2,7 @@
  "tool": "browser_get_tab_activity",
  "cases": [
   {
-   "name": "test_page_tools.py#66",
+   "name": "test_page_tools.py#65",
    "source": "test_page_tools.py",
    "tool": "browser_get_tab_activity",
    "args": {

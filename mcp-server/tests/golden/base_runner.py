@@ -4,8 +4,9 @@
 #   python3 tests/golden/base_runner.py cases.json results.json
 # Each case goes through server._on_call_tool (unknown tool, prepare, the schema check, dispatch, the exception boundary),
 # BASE's real ipc.send_extension_command (profile resolution, load wait, cap, recovery after a timeout) and a scripted
-# ipc.send_to_entry, on a FakeClock (ipc, capture and record read time through it). BASE reads TAB_MANAGER_DIR when
-# ipc is imported, so this module refuses to load without a scratch one.
+# ipc.send_to_entry (after BASE's own request-size check), on a FakeClock (ipc, capture and record read time through it),
+# with `gh` faked at analysis's subprocess (BASE's own PR-status code and cache run). BASE reads TAB_MANAGER_DIR when ipc
+# is imported, so this module refuses to load without a scratch one. Texts with a local time need TZ=UTC (set here).
 
 import asyncio
 import base64
@@ -13,7 +14,9 @@ import copy
 import io
 import json
 import os
+import subprocess
 import sys
+import threading
 import time
 import types
 from typing import Any
@@ -99,6 +102,28 @@ class ClockShim(types.SimpleNamespace):
         return getattr(time, name)
 
 
+class FakeGh:
+    """analysis.py's `subprocess`: `gh pr view <url> --json state -q .state` answers the case's state for the PR (none: unknown)."""
+
+    SubprocessError = subprocess.SubprocessError
+    TimeoutExpired = subprocess.TimeoutExpired
+
+    def __init__(self, states: dict[str, str]) -> None:
+        """The PR states the case scripted, by 'owner/repo/pull/N'."""
+        self.states = states
+        self.calls: list[list[str]] = []
+        # prefetch_pr_statuses asks from a thread pool
+        self.lock = threading.Lock()
+
+    def run(self, argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        """One gh call, noted; its stdout as gh prints it (the state upper-case, a newline)."""
+        with self.lock:
+            self.calls.append(list(argv))
+        slug = argv[3].removeprefix("https://github.com/") if argv[:3] == ["gh", "pr", "view"] and len(argv) > 3 else ""
+        state = self.states.get(slug, "")
+        return subprocess.CompletedProcess(argv, 0, stdout=f"{state.upper()}\n" if state else "", stderr="")
+
+
 class Scripted:
     """The extension's socket, scripted per action (FIFO, the last reply repeating); notes the port- and wire-level calls."""
 
@@ -122,13 +147,23 @@ class Scripted:
 
     def send_to_entry(self, entry: dict[str, Any], action: str, payload: dict[str, Any], timeout: float = ipc.DEFAULT_TIMEOUT_S,
                       transfer: float | None = None) -> Any:
-        """ipc.send_to_entry: the next reply; a timeout reply takes its whole wait on the clock."""
-        reply = self._next(action)
+        """ipc.send_to_entry: BASE's refusal of a request over 1 MiB, else the next reply (a timeout reply takes its whole wait)."""
+        refused = self._too_large(action, payload, timeout)
+        reply = refused if refused is not None else self._next(action)
         if reply == {"error": ipc.TIMEOUT_ERROR}:
             self.clock.advance(timeout)
         self.wire.append({"action": action, "payload": copy.deepcopy(payload), "wait_s": timeout, "transfer_s": transfer,
                           "reply": copy.deepcopy(reply)})
         return reply
+
+    @staticmethod
+    def _too_large(action: str, payload: dict[str, Any], timeout: float) -> Any:
+        """BASE's own size check (ipc._send_to_socket, before it connects): its refusal, or None to go on."""
+        try:
+            return ipc._send_to_socket(os.path.join(RUN_DIR, "no-host.sock"), action, payload, timeout)
+        except OSError:
+            # Under the cap, it tried to connect: nothing listens there, the script answers instead
+            return None
 
     def direct(self, entry: dict[str, Any], action: str, payload: dict[str, Any], timeout: float = ipc.DEFAULT_TIMEOUT_S) -> Any:
         """tools.profiles.send_to_entry (search_all_tabs asks each profile itself): a port-level call too."""
@@ -185,9 +220,8 @@ def run_case(case: dict[str, Any], tmp: str) -> dict[str, Any]:
     tools.record.time = shim  # type: ignore[assignment]
     _write_registry(case.get("profiles", []), dirs)
     golden.materialize(case.get("files", {}), dirs)
-    gh = case.get("gh", {})
-    analysis.check_pr_status = lambda url: gh.get(analysis._pr_slug(url) or "", "unknown")
-    analysis.prefetch_pr_statuses = lambda urls: None
+    gh = FakeGh(case.get("gh", {}))
+    analysis.subprocess = gh  # type: ignore[assignment]
     wire = Scripted(case, clock)
     ipc.send_to_entry = wire.send_to_entry
     ipc.send_extension_command = wire.send_extension_command
@@ -198,6 +232,7 @@ def run_case(case: dict[str, Any], tmp: str) -> dict[str, Any]:
     out = {
         "content": golden.content_json(result.content), "is_error": bool(result.is_error),
         "calls": [[c["action"], c["payload"], c["wait_s"]] for c in wire.port],
+        "profiles_called": [c["profile"] for c in wire.port], "gh_calls": sorted(gh.calls),
         "served": [{"action": c["action"], "reply": c["reply"]} for c in wire.port],
         "wire": wire.wire, "fallback_used": wire.fallback_used,
         "files": {p: golden.snapshot(p, dirs, hashed=True) for p in watched if p.startswith(tmp)},

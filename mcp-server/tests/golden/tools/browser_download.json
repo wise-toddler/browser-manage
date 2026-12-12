@@ -9,7 +9,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/abc.pdf",
-    "out_path": "<TMP>/tm-dl-m7kqhku1"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -26,7 +26,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-m7kqhku1": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -47,7 +47,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-m7kqhku1/stmt-2026-11.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"content-disposition\", \"mode\": \"page\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/stmt-2026-11.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"content-disposition\", \"mode\": \"page\"}"
     ],
     "is_error": false,
     "calls": [
@@ -62,7 +62,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-m7kqhku1": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "stmt-2026-11.pdf": {
@@ -84,7 +84,7 @@
     "tab_id": 812,
     "profile": "p",
     "selector": "a.download",
-    "out_path": "<TMP>/tm-dl-m7kqhku1/mine.bin",
+    "out_path": "<TMP>/tm-dl-00000001/mine.bin",
     "timeout_ms": 999999
    },
    "profiles": [
@@ -102,7 +102,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-m7kqhku1/mine.bin": {
+    "<TMP>/tm-dl-00000001/mine.bin": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -123,7 +123,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-m7kqhku1/mine.bin\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"out_path\", \"mode\": \"page\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/mine.bin\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"out_path\", \"mode\": \"page\"}"
     ],
     "is_error": false,
     "calls": [
@@ -138,7 +138,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-m7kqhku1/mine.bin": {
+     "<TMP>/tm-dl-00000001/mine.bin": {
       "kind": "file",
       "mode": "0o600",
       "size": 18,
@@ -155,7 +155,7 @@
     "tab_id": 812,
     "profile": "p",
     "ref": 12,
-    "out_path": "<TMP>/tm-dl-m7kqhku1"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -172,7 +172,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-m7kqhku1": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "mine.bin": {
@@ -206,7 +206,7 @@
    ],
    "expect": {
     "content": [
-     "Error: <TMP>/tm-dl-m7kqhku1/stmt-2026-11.pdf already exists; pass overwrite=true to replace it"
+     "Error: <TMP>/tm-dl-00000001/stmt-2026-11.pdf already exists; pass overwrite=true to replace it"
     ],
     "is_error": true,
     "calls": [
@@ -221,7 +221,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-m7kqhku1": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "mine.bin": {
@@ -249,7 +249,7 @@
     "tab_id": 812,
     "profile": "p",
     "ref": 12,
-    "out_path": "<TMP>/tm-dl-m7kqhku1",
+    "out_path": "<TMP>/tm-dl-00000001",
     "overwrite": true
    },
    "profiles": [
@@ -267,7 +267,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-m7kqhku1": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "mine.bin": {
@@ -301,7 +301,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-m7kqhku1/stmt-2026-11.pdf\", \"bytes\": 3, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"content-disposition\", \"mode\": \"page\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/stmt-2026-11.pdf\", \"bytes\": 3, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"content-disposition\", \"mode\": \"page\"}"
     ],
     "is_error": false,
     "calls": [
@@ -316,7 +316,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-m7kqhku1": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "mine.bin": {
@@ -344,7 +344,7 @@
     "tab_id": 812,
     "profile": "p",
     "text": "Download",
-    "out_path": "<TMP>/tm-dl-m7kqhku1/mine.bin"
+    "out_path": "<TMP>/tm-dl-00000001/mine.bin"
    },
    "profiles": [
     {
@@ -361,7 +361,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-m7kqhku1/mine.bin": {
+    "<TMP>/tm-dl-00000001/mine.bin": {
      "kind": "file",
      "mode": "0o600",
      "size": 18,
@@ -371,12 +371,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: <TMP>/tm-dl-m7kqhku1/mine.bin already exists; pass overwrite=true to replace it"
+     "Error: <TMP>/tm-dl-00000001/mine.bin already exists; pass overwrite=true to replace it"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-dl-m7kqhku1/mine.bin": {
+     "<TMP>/tm-dl-00000001/mine.bin": {
       "kind": "file",
       "mode": "0o600",
       "size": 18,
@@ -393,7 +393,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/a.pdf",
-    "out_path": "<TMP>/tm-dl-d1xt8swq/.secret"
+    "out_path": "<TMP>/tm-dl-00000001/.secret"
    },
    "profiles": [
     {
@@ -410,7 +410,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-d1xt8swq/.secret": {
+    "<TMP>/tm-dl-00000001/.secret": {
      "kind": "dir",
      "entries": {}
     }
@@ -418,12 +418,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: refusing to write <TMP>/tm-dl-d1xt8swq/.secret: it is hidden or inside a hidden folder (a path part starts with '.')"
+     "Error: refusing to write <TMP>/tm-dl-00000001/.secret: it is hidden or inside a hidden folder (a path part starts with '.')"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-dl-d1xt8swq/.secret": {
+     "<TMP>/tm-dl-00000001/.secret": {
       "kind": "dir",
       "entries": {}
      }
@@ -438,7 +438,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/a.pdf",
-    "out_path": "<TMP>/tm-dl-d1xt8swq/.secret/x.pdf"
+    "out_path": "<TMP>/tm-dl-00000001/.secret/x.pdf"
    },
    "profiles": [
     {
@@ -455,7 +455,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-d1xt8swq/.secret/x.pdf": {
+    "<TMP>/tm-dl-00000001/.secret/x.pdf": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -463,12 +463,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: refusing to write <TMP>/tm-dl-d1xt8swq/.secret/x.pdf: it is hidden or inside a hidden folder (a path part starts with '.')"
+     "Error: refusing to write <TMP>/tm-dl-00000001/.secret/x.pdf: it is hidden or inside a hidden folder (a path part starts with '.')"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-dl-d1xt8swq/.secret/x.pdf": {
+     "<TMP>/tm-dl-00000001/.secret/x.pdf": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -483,7 +483,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/a.pdf",
-    "out_path": "<TMP>/tm-dl-d1xt8swq/.x.pdf"
+    "out_path": "<TMP>/tm-dl-00000001/.x.pdf"
    },
    "profiles": [
     {
@@ -500,7 +500,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-d1xt8swq/.x.pdf": {
+    "<TMP>/tm-dl-00000001/.x.pdf": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -508,12 +508,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: refusing to write <TMP>/tm-dl-d1xt8swq/.x.pdf: it is hidden or inside a hidden folder (a path part starts with '.')"
+     "Error: refusing to write <TMP>/tm-dl-00000001/.x.pdf: it is hidden or inside a hidden folder (a path part starts with '.')"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-dl-d1xt8swq/.x.pdf": {
+     "<TMP>/tm-dl-00000001/.x.pdf": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -627,7 +627,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/a.pdf",
-    "out_path": "<TMP>/tm-dl-d1xt8swq/missing/x.pdf"
+    "out_path": "<TMP>/tm-dl-00000001/missing/x.pdf"
    },
    "profiles": [
     {
@@ -644,7 +644,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-d1xt8swq/missing/x.pdf": {
+    "<TMP>/tm-dl-00000001/missing/x.pdf": {
      "kind": "missing",
      "parent": "missing"
     }
@@ -652,12 +652,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: out_path must be an absolute path in an existing directory: <TMP>/tm-dl-d1xt8swq/missing/x.pdf"
+     "Error: out_path must be an absolute path in an existing directory: <TMP>/tm-dl-00000001/missing/x.pdf"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-dl-d1xt8swq/missing/x.pdf": {
+     "<TMP>/tm-dl-00000001/missing/x.pdf": {
       "kind": "missing",
       "parent": "missing"
      }
@@ -672,7 +672,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/abc.pdf",
-    "out_path": "<TMP>/tm-dl-d1xt8swq",
+    "out_path": "<TMP>/tm-dl-00000001",
     "overwrite": true
    },
    "profiles": [
@@ -690,7 +690,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-d1xt8swq": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "victim": {
@@ -718,7 +718,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-d1xt8swq/abc.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"url\", \"mode\": \"page\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/abc.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"url\", \"mode\": \"page\"}"
     ],
     "is_error": false,
     "calls": [
@@ -733,7 +733,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-d1xt8swq": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "abc.pdf": {
@@ -761,7 +761,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/x",
-    "out_path": "<TMP>/tm-dl-71szr82e"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -778,7 +778,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-71szr82e": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -799,7 +799,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-71szr82e/zshrc.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"content-disposition\", \"mode\": \"page\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/zshrc.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"content-disposition\", \"mode\": \"page\"}"
     ],
     "is_error": false,
     "calls": [
@@ -814,7 +814,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-71szr82e": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "zshrc.pdf": {
@@ -836,7 +836,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/abc.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -853,7 +853,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -874,7 +874,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-zwmh4cm5/login.html\", \"bytes\": 18, \"mime\": \"text/html; charset=utf-8\", \"status\": 200, \"url\": \"https://bank.test/login\", \"filename_from\": \"url\", \"mode\": \"page\", \"warning\": \"the server sent an HTML page; if you expected a file, the session may have expired\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/login.html\", \"bytes\": 18, \"mime\": \"text/html; charset=utf-8\", \"status\": 200, \"url\": \"https://bank.test/login\", \"filename_from\": \"url\", \"mode\": \"page\", \"warning\": \"the server sent an HTML page; if you expected a file, the session may have expired\"}"
     ],
     "is_error": false,
     "calls": [
@@ -889,7 +889,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -911,7 +911,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/abc.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -928,7 +928,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -970,7 +970,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -992,7 +992,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/abc.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1009,7 +1009,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1053,7 +1053,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1075,7 +1075,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://other.test/x.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1092,7 +1092,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1131,7 +1131,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1153,7 +1153,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/z.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1170,7 +1170,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1213,7 +1213,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1235,7 +1235,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/z.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1252,7 +1252,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1295,7 +1295,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1317,7 +1317,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/z.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1334,7 +1334,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1362,7 +1362,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-zwmh4cm5/abc.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"url\", \"mode\": \"page\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/abc.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"url\", \"mode\": \"page\"}"
     ],
     "is_error": false,
     "calls": [
@@ -1377,7 +1377,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "abc.pdf": {
@@ -1405,7 +1405,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/z.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1422,7 +1422,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1460,7 +1460,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1482,7 +1482,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/z.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1499,7 +1499,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1536,7 +1536,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1558,7 +1558,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/z.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1575,7 +1575,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1610,7 +1610,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1632,7 +1632,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/big.pdf",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1649,7 +1649,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1696,7 +1696,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1717,7 +1717,7 @@
    "args": {
     "tab_id": 812,
     "profile": "p",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1734,7 +1734,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1754,7 +1754,7 @@
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1777,7 +1777,7 @@
     "profile": "p",
     "url": "https://x.test/a",
     "selector": "a",
-    "out_path": "<TMP>/tm-dl-zwmh4cm5"
+    "out_path": "<TMP>/tm-dl-00000001"
    },
    "profiles": [
     {
@@ -1794,7 +1794,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-zwmh4cm5": {
+    "<TMP>/tm-dl-00000001": {
      "kind": "dir",
      "entries": {
       "login.html": {
@@ -1814,7 +1814,7 @@
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-dl-zwmh4cm5": {
+     "<TMP>/tm-dl-00000001": {
       "kind": "dir",
       "entries": {
        "login.html": {
@@ -1836,7 +1836,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/abc.pdf",
-    "out_path": "<TMP>/tm-dl-src70c28/q.pdf",
+    "out_path": "<TMP>/tm-dl-00000001/q.pdf",
     "overwrite": false
    },
    "profiles": [
@@ -1854,7 +1854,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-src70c28/q.pdf": {
+    "<TMP>/tm-dl-00000001/q.pdf": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -1875,7 +1875,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-src70c28/q.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"out_path\", \"mode\": \"page\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/q.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"out_path\", \"mode\": \"page\"}"
     ],
     "is_error": false,
     "calls": [
@@ -1890,7 +1890,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-src70c28/q.pdf": {
+     "<TMP>/tm-dl-00000001/q.pdf": {
       "kind": "file",
       "mode": "0o600",
       "size": 18,
@@ -1907,7 +1907,7 @@
     "tab_id": 812,
     "profile": "p",
     "url": "https://bank.test/doc/abc.pdf",
-    "out_path": "<TMP>/tm-dl-src70c28/q.pdf",
+    "out_path": "<TMP>/tm-dl-00000001/q.pdf",
     "overwrite": true
    },
    "profiles": [
@@ -1925,7 +1925,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-dl-src70c28/q.pdf": {
+    "<TMP>/tm-dl-00000001/q.pdf": {
      "kind": "file",
      "mode": "0o600",
      "size": 18,
@@ -1948,7 +1948,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-dl-src70c28/q.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"out_path\", \"mode\": \"page\"}"
+     "{\"path\": \"<TMP>/tm-dl-00000001/q.pdf\", \"bytes\": 18, \"mime\": \"application/pdf\", \"status\": 200, \"url\": \"https://bank.test/doc/abc.pdf\", \"filename_from\": \"out_path\", \"mode\": \"page\"}"
     ],
     "is_error": false,
     "calls": [
@@ -1963,7 +1963,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-dl-src70c28/q.pdf": {
+     "<TMP>/tm-dl-00000001/q.pdf": {
       "kind": "file",
       "mode": "0o600",
       "size": 18,
@@ -1980,7 +1980,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.txt",
-    "out_path": "<TMP>/tm-shapes-out-tzuq1uep"
+    "out_path": "<TMP>/tm-shapes-out-00000001"
    },
    "profiles": [
     {
@@ -1997,7 +1997,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-shapes-out-tzuq1uep": {
+    "<TMP>/tm-shapes-out-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2025,7 +2025,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-shapes-out-tzuq1uep": {
+     "<TMP>/tm-shapes-out-00000001": {
       "kind": "dir",
       "entries": {}
      }
@@ -2040,7 +2040,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.txt",
-    "out_path": "<TMP>/tm-shapes-out-tzuq1uep"
+    "out_path": "<TMP>/tm-shapes-out-00000001"
    },
    "profiles": [
     {
@@ -2057,7 +2057,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-shapes-out-tzuq1uep": {
+    "<TMP>/tm-shapes-out-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2085,7 +2085,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-shapes-out-tzuq1uep": {
+     "<TMP>/tm-shapes-out-00000001": {
       "kind": "dir",
       "entries": {}
      }
@@ -2100,7 +2100,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.txt",
-    "out_path": "<TMP>/tm-shapes-out-tzuq1uep"
+    "out_path": "<TMP>/tm-shapes-out-00000001"
    },
    "profiles": [
     {
@@ -2117,7 +2117,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-shapes-out-tzuq1uep": {
+    "<TMP>/tm-shapes-out-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2145,7 +2145,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-shapes-out-tzuq1uep": {
+     "<TMP>/tm-shapes-out-00000001": {
       "kind": "dir",
       "entries": {}
      }
@@ -2160,7 +2160,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.txt",
-    "out_path": "<TMP>/tm-shapes-out-tzuq1uep"
+    "out_path": "<TMP>/tm-shapes-out-00000001"
    },
    "profiles": [
     {
@@ -2177,7 +2177,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-shapes-out-tzuq1uep": {
+    "<TMP>/tm-shapes-out-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2209,7 +2209,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-shapes-out-tzuq1uep": {
+     "<TMP>/tm-shapes-out-00000001": {
       "kind": "dir",
       "entries": {}
      }
@@ -2224,7 +2224,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.txt",
-    "out_path": "<TMP>/tm-shapes-out-tzuq1uep"
+    "out_path": "<TMP>/tm-shapes-out-00000001"
    },
    "profiles": [
     {
@@ -2241,7 +2241,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-shapes-out-tzuq1uep": {
+    "<TMP>/tm-shapes-out-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2277,7 +2277,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-shapes-out-tzuq1uep": {
+     "<TMP>/tm-shapes-out-00000001": {
       "kind": "dir",
       "entries": {}
      }
@@ -2292,7 +2292,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.txt",
-    "out_path": "<TMP>/tm-shapes-out-tzuq1uep"
+    "out_path": "<TMP>/tm-shapes-out-00000001"
    },
    "profiles": [
     {
@@ -2309,7 +2309,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-shapes-out-tzuq1uep": {
+    "<TMP>/tm-shapes-out-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2339,7 +2339,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-shapes-out-tzuq1uep": {
+     "<TMP>/tm-shapes-out-00000001": {
       "kind": "dir",
       "entries": {}
      }
@@ -2354,7 +2354,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.txt",
-    "out_path": "<TMP>/tm-shapes-out-tzuq1uep"
+    "out_path": "<TMP>/tm-shapes-out-00000001"
    },
    "profiles": [
     {
@@ -2371,7 +2371,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-shapes-out-tzuq1uep": {
+    "<TMP>/tm-shapes-out-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2401,7 +2401,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-shapes-out-tzuq1uep": {
+     "<TMP>/tm-shapes-out-00000001": {
       "kind": "dir",
       "entries": {}
      }
@@ -2416,7 +2416,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.txt",
-    "out_path": "<TMP>/tm-shapes-out-tzuq1uep"
+    "out_path": "<TMP>/tm-shapes-out-00000001"
    },
    "profiles": [
     {
@@ -2433,7 +2433,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-shapes-out-tzuq1uep": {
+    "<TMP>/tm-shapes-out-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2478,7 +2478,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-shapes-out-tzuq1uep": {
+     "<TMP>/tm-shapes-out-00000001": {
       "kind": "dir",
       "entries": {}
      }
@@ -2493,7 +2493,7 @@
     "profile": "p",
     "tab_id": 1,
     "url": "https://example.com/a.pdf",
-    "out_path": "<TMP>/tm-typed-t3ns86d3"
+    "out_path": "<TMP>/tm-typed-00000001"
    },
    "profiles": [
     {
@@ -2510,7 +2510,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-typed-t3ns86d3": {
+    "<TMP>/tm-typed-00000001": {
      "kind": "dir",
      "entries": {}
     }
@@ -2532,7 +2532,7 @@
    ],
    "expect": {
     "content": [
-     "{\"path\": \"<TMP>/tm-typed-t3ns86d3/a.pdf\", \"bytes\": 8, \"mime\": \"\", \"status\": 200, \"url\": null, \"filename_from\": \"url\", \"mode\": null}"
+     "{\"path\": \"<TMP>/tm-typed-00000001/a.pdf\", \"bytes\": 8, \"mime\": \"\", \"status\": 200, \"url\": null, \"filename_from\": \"url\", \"mode\": null}"
     ],
     "is_error": false,
     "calls": [
@@ -2547,7 +2547,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-typed-t3ns86d3": {
+     "<TMP>/tm-typed-00000001": {
       "kind": "dir",
       "entries": {
        "a.pdf": {

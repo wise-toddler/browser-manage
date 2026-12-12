@@ -511,6 +511,12 @@
       },
       60
      ]
+    ],
+    "profiles_called": [
+     "edge-aaa",
+     "edge-other",
+     "edge-other",
+     "edge-aaa"
     ]
    }
   },

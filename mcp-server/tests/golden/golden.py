@@ -13,7 +13,12 @@
 #   gh                 {"owner/repo/pull/N": state}: what `gh pr view` answers (others: unknown)
 #   files              {path: snapshot} to create before the call (paths use the placeholders below)
 #   expect             {content: [text | {"image": mime, "sha256", "len"}], is_error, calls: [[action, payload, wait_s]],
-#                       files: {path: snapshot after the call, file bytes as their sha256}}
+#                       files: {path: snapshot after the call, file bytes as their sha256},
+#                       profiles_called: [profile per call] (only when a case calls several profiles: search_all_tabs),
+#                       gh_calls: [argv of each `gh` run, sorted] (when PR status was asked)}
+# A replay must run with TZ=UTC (console/network times and recording status print local times), and not as root: two
+# upload cases chmod a file to 0 and expect it unreadable. A request over 1 MiB is refused by BASE's own size check
+# before the scripted reply (its golden reply is that refusal).
 # A string of 64 KiB or more that repeats a short unit (size-limit cases) is stored as {"$repeat", "times", "tail"};
 # load_cases() expands it.
 # Paths are written with placeholders, replaced by the replaying run's own dirs: <RUN> (the run dir), <TMP> (a scratch dir

@@ -12,6 +12,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -152,6 +153,22 @@ def _paths(value: Any) -> list[str]:
     return []
 
 
+# A BASE test's own temp dir names (tempfile.mkdtemp: a prefix, then 8 random characters), first level under <TMP>
+_TEST_TMP = re.compile(r"(<~?TMP>/)((?:tmp|tm-[a-z0-9-]*)[a-z0-9_]{8})(?![a-z0-9_])")
+
+
+def _stable_tmp_names(case: dict[str, Any]) -> dict[str, Any]:
+    """The case with its tests' random temp dir names numbered in order of appearance, so a re-recording changes nothing."""
+    names: dict[str, str] = {}
+
+    def rename(m: re.Match[str]) -> str:
+        name = m[2]
+        names.setdefault(name, f"{name[:-8]}{len(names) + 1:08d}")
+        return m[1] + names[name]
+    out: dict[str, Any] = json.loads(_TEST_TMP.sub(rename, json.dumps(case)))
+    return out
+
+
 def _relocate(value: Any, old: str, new: str) -> Any:
     """Strings starting with old (a dir) moved under new."""
     if isinstance(value, str):
@@ -210,7 +227,7 @@ def cases_from(harvest: dict[str, Any], skipped: Counter[str]) -> list[dict[str,
         if files:
             case["files"] = files
         case["replies"] = [{"action": c["action"], "reply": golden.normalize(c.get("reply"), dirs)} for c in rec["port"]]
-        out.append(case)
+        out.append(_stable_tmp_names(case))
     return out
 
 
@@ -270,6 +287,11 @@ def golden_case(case: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     if "wire" in case:
         out["wire"] = result["wire"]
     expect = {"content": result["content"], "is_error": result["is_error"], "calls": result["calls"]}
+    if len(set(map(str, result["profiles_called"]))) > 1:
+        # Several profiles asked (search_all_tabs): which one each call went to
+        expect["profiles_called"] = result["profiles_called"]
+    if result["gh_calls"]:
+        expect["gh_calls"] = result["gh_calls"]
     if result["files"]:
         expect["files"] = result["files"]
     out["expect"] = expect
