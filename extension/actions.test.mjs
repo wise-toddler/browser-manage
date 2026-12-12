@@ -733,8 +733,31 @@ console.log('PASS expect: failure shape and key order, budget after the action, 
   assert.deepStrictEqual(r.expect, { met: false, last: null });
   assert.ok(took < 1000, `waited ${took}ms behind the dialog`);
   emit(id, 'Page.javascriptDialogClosed');
+  // Answering it (action=dialog) reports what the answer changed: against the page before the click that raised it, or,
+  // for a dialog no reported action raised, what the page shows after it. Never just unknown
+  const rowsPage = rows => ({ url: tab(id).url, title: tab(id).title, dialogs: [], notes: rows, target: null, focus: null, elements: 10 + rows.length, text: 100 });
+  let rows = ['Row A', 'Row B'];
+  id = newTab({ active: true, page: { pageState: () => rowsPage(rows) } });
+  tab(id).onCommand = (m, p) => {
+    if (m === 'Input.dispatchMouseEvent' && p.type === 'mousePressed') {
+      emit(id, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete Row B?' });
+      return hang();
+    }
+    if (m !== 'Page.handleJavaScriptDialog') return undefined;
+    if (p.accept) rows = ['Row A'];
+    emit(id, 'Page.javascriptDialogClosed');
+    return {};
+  };
+  r = await act(id, { action: 'click', selector: '#delete' });
+  assert.deepStrictEqual(r.changed, { js_dialog: { type: 'confirm', message: 'Delete Row B?' } }, show(r));
+  r = await act(id, { action: 'dialog', accept: true });
+  assert.deepStrictEqual([r.ok, r.accepted, r.changed], [true, true, { disappeared: ['Row B'], elements: -1 }], show(r));
+  rows = ['Row A', 'Row B'];
+  emit(id, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete Row B?' });
+  r = await act(id, { action: 'dialog', accept: true });
+  assert.deepStrictEqual([r.ok, r.changed], [true, { appeared: ['Row A'] }], show(r));
 }
-console.log('PASS dialogs: the race wins over a hung input, typing stops, expect behind a dialog');
+console.log('PASS dialogs: the race wins over a hung input, typing stops, expect behind a dialog, answering it reports its change');
 
 // --- A navigation the action started: not waited for behind a dialog; its warning joins the action's own ---
 {
