@@ -6,6 +6,7 @@
 import atexit
 import base64
 import io
+import math
 import os
 import shutil
 import struct
@@ -93,6 +94,11 @@ def _render(frame: dict[str, Any], width: int, height: int, index: int, total: i
 
 def export_gif(frames: list[dict[str, Any]], path: str, fps: float | None = None, overwrite: bool = False, own: bool = False) -> dict[str, Any]:
     """Write the frames as an animated GIF; returns path, frames, size and duration (or {error})."""
+    lo, hi = FPS_RANGE
+    # fps is clamped to FPS_RANGE below (the tool's schema refuses others first), but NaN (JSON allows it) passes the
+    # schema's minimum and maximum and no clamp makes it a number
+    if fps is not None and math.isnan(fps):
+        return {"error": f"Error: fps must be a number from {lo} to {hi}"}
     try:
         first = Image.open(frames[0]["file"])
         width = min(MAX_WIDTH, first.width)
@@ -102,7 +108,6 @@ def export_gif(frames: list[dict[str, Any]], path: str, fps: float | None = None
     except (OSError, ValueError) as e:
         # e.g. a restart of this recording deleted the frames meanwhile (PIL's errors for a bad image are ValueErrors too)
         return {"error": f"Error: couldn't read the recorded frames: {e}"}
-    lo, hi = FPS_RANGE
     per = round(1000 / min(max(fps, lo), hi)) if fps else FRAME_MS
     durations = [per] * (len(images) - 1) + [LAST_FRAME_MS]
     buf = io.BytesIO()

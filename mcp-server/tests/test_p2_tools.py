@@ -17,6 +17,7 @@ import time
 os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-tools-")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import jsonschema  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import ipc  # noqa: E402
@@ -178,6 +179,17 @@ def test_record():
         assert "error" not in r and Image.open(path).info["duration"] == ms, (fps, r)
     fps_prop = tools.REGISTRY["browser_record"].tool.input_schema["properties"]["fps"]
     assert (fps_prop["minimum"], fps_prop["maximum"]) == record.FPS_RANGE == (0.1, 50), fps_prop
+    # An MCP call checks the schema first (server.py): fps 0 (once "the default") and 60 are refused there, not clamped.
+    # NaN passes the schema's bounds, and export refuses it
+    for fps in (0, 60, float("nan")):
+        refused = False
+        try:
+            jsonschema.validate({"tab_id": 7, "action": "export", "fps": fps}, tools.REGISTRY["browser_record"].tool.input_schema)
+        except jsonschema.ValidationError:
+            refused = True
+        assert refused == (fps == fps), fps
+    out = texts(run("browser_record", {"tab_id": 7, "action": "export", "path": path, "overwrite": True, "fps": float("nan")}))[0]
+    assert out == "Error: fps must be a number from 0.1 to 50", out
     # A click point that isn't numbers draws no marker instead of raising (TypeError) out of export
     odd = [{**f, "at": {"x": "a", "y": None}} for f in rec["frames"]] + [{**rec["frames"][1], "at": "x"}]
     assert "error" not in record.export_gif(odd, path, overwrite=True)
