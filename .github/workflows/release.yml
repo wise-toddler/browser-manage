@@ -4,18 +4,21 @@ name: Release
 # the tagged commit, the extension zip (without its tests and page.js's sources) is unzipped and loaded in Chrome for
 # Testing with the real native host, and only then does the release go out: a draft gets the zip (notes from the
 # CHANGELOG.md section, or a draft written by hand before the tag push), the zip GitHub serves is compared with the
-# tested one, and the draft is published. Nothing is public before every check passed (docs/releasing.md)
+# tested one, and the draft is published. Nothing is public before every check passed (docs/releasing.md).
+# Two jobs: `checks` runs every check and third-party tool (npm, uvx, Chrome for Testing) with a read-only token and
+# hands the tested zip on as an artifact; `publish`, the only job that may write, runs after it and only gh
 on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write   # draft the release, upload the zip, publish
+permissions: {}
 
 jobs:
-  release:
+  checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      contents: read
     env:
       TAG: ${{ github.ref_name }}
       ZIP: browser-manage-extension-${{ github.ref_name }}.zip
@@ -65,16 +68,40 @@ jobs:
           rm -rf "$RUNNER_TEMP/unzipped" && mkdir "$RUNNER_TEMP/unzipped"
           unzip -q "$ZIP" -d "$RUNNER_TEMP/unzipped"
           EXT_DIR="$RUNNER_TEMP/unzipped/extension" scripts/test.sh smoke
+      - name: The release notes (this version's CHANGELOG.md section), used if publish drafts the release
+        run: awk -v v="${TAG#v}" 'index($0, "## " v " (") == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+      - name: Hand the tested zip and the notes to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            ${{ env.ZIP }}
+            notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write   # draft the release, upload the zip, publish
+      actions: read     # gh run download: this run's artifact
+    env:
+      TAG: ${{ github.ref_name }}
+      ZIP: browser-manage-extension-${{ github.ref_name }}.zip
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    # Only gh (preinstalled on the runner) runs here: no checkout, no npm, no third-party action holds the write token
+    steps:
+      - name: The zip the checks job tested, and its notes
+        run: gh run download "$GITHUB_RUN_ID" --name release --dir "$RUNNER_TEMP/release"
       - name: Draft the release with the zip, check the zip GitHub serves, publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+        working-directory: ${{ runner.temp }}/release
         run: |
           draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           if [[ $draft == none ]]; then
             # Notes: this version's CHANGELOG.md section (edit them on GitHub afterwards if they need more)
-            awk -v v="${TAG#v}" 'index($0, "## " v " (") == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "$ZIP"
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md "$ZIP"
           else
             # A draft written by hand before the tag push keeps its notes. One already published went out before its
             # checks (published by hand): it still gets the tested zip, and the run says so
