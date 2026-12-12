@@ -113,6 +113,44 @@ await check('[C3] "already attached" with commands refused is someone else\'s: i
   assert.strictEqual(await cdp.withDebugger(6, async () => 'free now'), 'free now', 'the refusal was remembered');
 });
 
+// Every command on one tab answered by answer(method) instead of the fake (a probe that fails or never answers);
+// returns the restore
+function commandsOn(tabId, answer) {
+  const real = fake.chrome.debugger.sendCommand;
+  fake.chrome.debugger.sendCommand = (target, method, params) => (target.tabId === tabId ? answer(method) : real(target, method, params));
+  return () => { fake.chrome.debugger.sendCommand = real; };
+}
+
+await check('[C3] "already attached" is not adopted when the probe fails any other way: the attach error, fn never runs', async () => {
+  fake.state.attached.add(40);
+  const restore = commandsOn(40, () => Promise.reject(new Error('Internal error')));
+  let ran = false, r;
+  try {
+    r = await within(cdp.withDebugger(40, async () => { ran = true; }), CDP_MS * 3);
+  } finally {
+    restore();
+  }
+  assert.ok(!r.hung, 'the call never ended');
+  assert.match(String(r.error?.message), /already attached/, `adopted: ${r.error ?? 'fn ran'}`);
+  assert.strictEqual(ran, false, 'fn ran on an attachment no command went through');
+});
+
+await check('[C3] ... nor when the probe never answers: the attach error, within the command bound', async () => {
+  fake.state.attached.add(41);
+  const restore = commandsOn(41, () => new Promise(() => {}));
+  const t0 = Date.now();
+  let ran = false, r;
+  try {
+    r = await within(cdp.withDebugger(41, async () => { ran = true; }), CDP_MS * 3);
+  } finally {
+    restore();
+  }
+  assert.ok(!r.hung, 'a probe that never answers hung the call');
+  assert.match(String(r.error?.message), /already attached/, `adopted: ${r.error ?? 'fn ran'}`);
+  assert.strictEqual(ran, false);
+  assert.ok(Date.now() - t0 <= CDP_MS + 500, `took ${Date.now() - t0}ms`);
+});
+
 await check('[C4] an idle session detaches after IDLE_DETACH_MS of no use, not before', async () => {
   clock.pause();
   try {
