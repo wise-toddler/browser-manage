@@ -142,7 +142,10 @@ def _number(value: Any, integer: bool) -> int | float | None:
         return None
     s = value.strip()
     if re.fullmatch(r"[+-]?\d+", s):
-        return int(s)
+        # Python refuses int() past 4300 digits: such a string stays one, for the schema check to name
+        with contextlib.suppress(ValueError):
+            return int(s)
+        return None
     if integer or not NUMBER_RE.fullmatch(s):
         return None
     f = float(s)
@@ -208,7 +211,10 @@ def _resolve_tab(key: str, value: Any, profile: Any, names: dict[str, int]) -> A
         return value
     s = value.strip()
     if re.fullmatch(r"[+-]?\d+", s):
-        return int(s)
+        try:
+            return int(s)
+        except ValueError:
+            return fail(f"Error: {key} has {len(s.lstrip('+-'))} digits: not a tab id")
     if not s:
         return fail(f"Error: {key} is empty (did a shell variable expand to nothing?)")
     name = s.casefold()

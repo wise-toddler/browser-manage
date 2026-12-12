@@ -53,11 +53,11 @@ async def _on_call_tool(ctx: Any, params: Any) -> CallToolResult:
     entry = REGISTRY.get(params.name)
     if not entry:
         return CallToolResult(content=[text(unknown_tool_error(params.name))], is_error=True)
-    # Unknown arguments are refused and shell-typed values coerced (5551234 for a string, "12" for an integer) before the schema check
-    arguments, err = prepare(params.name, params.arguments or {})
-    if err:
-        return CallToolResult(content=[text(err)], is_error=True)
     try:
+        # Unknown arguments are refused and shell-typed values coerced (5551234 for a string, "12" for an integer) before the schema check
+        arguments, err = prepare(params.name, params.arguments or {})
+        if err:
+            return CallToolResult(content=[text(err)], is_error=True)
         jsonschema.validate(instance=arguments, schema=entry.tool.input_schema)
         content = await call_tool(params.name, arguments)
         # A tool that failed (an extension error, a refused argument) is an error result, its flags in the content
