@@ -42,9 +42,17 @@ DIRS: list[str] = []
 atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in DIRS])
 
 
+# A private short dir for run dirs when TMPDIR is too long (removed at exit with the run dirs)
+SHORT_ROOT = tempfile.mkdtemp(prefix="bmw", dir="/tmp")
+DIRS.append(SHORT_ROOT)
+
+
 def run_dir(tag: str) -> str:
     """A fresh private run dir with a short name under TMPDIR (its sockets must fit AF_UNIX's 104 bytes)."""
+    # Sockets must fit AF_UNIX's 104 bytes: a long TMPDIR (a deep checkout's scratch dir) falls back to a short /tmp dir
     root = tempfile.gettempdir()
+    if len(os.path.join(root, f"{tag}999", "tab-manager-e-p.sock").encode()) >= 104:
+        root = SHORT_ROOT
     for i in range(1000):
         path = os.path.join(root, f"{tag}{i}")
         try:

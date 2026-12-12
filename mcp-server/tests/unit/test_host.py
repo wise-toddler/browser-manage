@@ -22,7 +22,8 @@ from typing import Any, Callable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NATIVE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "native-host")
-TMP = tempfile.mkdtemp(prefix="h")
+# Sockets live under TMP and must fit AF_UNIX's 104 bytes: a long TMPDIR falls back to a short dir in /tmp
+TMP = tempfile.mkdtemp(prefix="h", dir=None if len(tempfile.gettempdir()) <= 40 else "/tmp")
 os.environ["TAB_MANAGER_DIR"] = TMP
 sys.path.insert(0, NATIVE)
 
