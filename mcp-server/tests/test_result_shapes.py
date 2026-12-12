@@ -203,7 +203,37 @@ def check_tab_report():
           "no hidden tool needed")
 
 
+def check_untyped_answers():
+    """setViewport, reloadExtension and the group/close calls take any answer but an error (no type check), as in v3.3.0."""
+    listing = [{"id": 9, "url": "https://x.test/", "title": "X", "groupId": 7, "groupInfo": {"title": "G", "color": "blue"}},
+               {"id": 10, "url": "https://x.test/", "title": "X", "groupId": -1, "groupInfo": None}]
+    # tool, args, its getTabs answer, the call whose answer isn't type-checked, the success text (None: the answer as JSON)
+    sites = [("browser_set_viewport", {"tab_id": 1, "width": 390, "height": 844}, None, "setViewport", None),
+             ("browser_reload_extension", {}, None, "reloadExtension", None),
+             ("browser_create_group", {"name": "New", "tab_ids": [1, 2]}, listing, "createGroup", "Created group 'New' with 2 tabs"),
+             ("browser_create_group", {"name": "G", "tab_ids": [1, 2]}, listing, "addToGroup", "Added 2 tabs to existing group 'G'"),
+             ("browser_close_group", {"name": "G"}, listing, "closeTabs", "Closed 1 tabs in group 'G'"),
+             ("browser_close_duplicates", {}, listing, "closeTabs", "Closed 1 duplicate tabs"),
+             ("browser_close_by_ids", {"tab_ids": [1, 2]}, None, "closeTabs", "Closed 2 tabs")]
+    sent = []
+    for value in (None, True, 0, [1], "done", {"ok": True}, {"error": "boom", "retryable": True}):
+        for name, args, tabs, action, want in sites:
+            def send(a, payload, timeout=10, profile=None, tabs=tabs, value=value):
+                sent.append(a)
+                return tabs if a == "getTabs" else value
+            tools.tabs.send_extension_command = tools.capture.send_extension_command = tools.profiles.send_extension_command = send
+            out = asyncio.run(dispatch(name, {"profile": "p", **args}))
+            if isinstance(value, dict) and "error" in value:
+                assert sent[-1] == action and isinstance(out, Failed) and [c.text for c in out] == ["Error: boom", '{"retryable": true}'], (name, action, out)
+            else:
+                assert sent[-1] == action and not isinstance(out, Failed) and [c.text for c in out] == [want or json.dumps(value)], (name, action, value, out)
+    tools.tabs.send_extension_command = tools.capture.send_extension_command = tools.profiles.send_extension_command = fake_send
+    print(f"PASS {len(sites)} calls without a type check (setViewport, reloadExtension, createGroup, addToGroup, closeTabs x3) take null, "
+          "true, 0, a list, a string or a dict as success; an error stays an error")
+
+
 if __name__ == "__main__":
     main()
     check_tab_tools()
     check_tab_report()
+    check_untyped_answers()
