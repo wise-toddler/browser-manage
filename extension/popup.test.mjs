@@ -120,6 +120,9 @@ assert.deepStrictEqual(computeDisposable(fourTabs, oneClass, Array.from({ length
 const d = computeDisposable([{ id: 11 }, { id: 12 }, { id: 13 }, { id: 14 }], ageTracking, [...closedLog, ...keptLog]);
 assert.deepStrictEqual(d.map(x => x.id), [11, 13], JSON.stringify(d));
 assert.ok(d[0].dispose_probability > d[1].dispose_probability && d[1].dispose_probability > 0.6);
+// 30 decisions with few of one outcome are enough (the old rule wanted 10 closed and 5 kept, and showed nothing here)
+assert.deepStrictEqual(computeDisposable([{ id: 11 }, { id: 12 }, { id: 13 }], ageTracking, [...closedLog, ...closedLog.slice(0, 7), ...keptLog.slice(0, 3)])
+  .map(x => x.id), [11, 13]);
 console.log('PASS computeDisposable: cold start (30 decisions, both outcomes), nearest centroid over 0.6, sorted');
 
 // Close duplicates button: closes through the worker (drag retry, logged as the extension's close) and drops the rows
