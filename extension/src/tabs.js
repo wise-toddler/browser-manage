@@ -1,6 +1,6 @@
 // --- Tab listing, open/close/group, memory ---
 import { withDebugger, HAS_DEBUGGER, noDebuggerResult, isDebuggerUnavailable, unavailableReason } from './cdp.js';
-import { editTabs, isBrowserPage, waitForComplete, clampNumber } from './util.js';
+import { editTabs, isBrowserPage, waitForComplete, clampNumber, serialQueue } from './util.js';
 import { markExtensionClosing, unmarkExtensionClosing } from './tracking.js';
 import { hogReason } from './shared.js';
 
@@ -42,19 +42,17 @@ export async function getTabs() {
 // way a click on the tab would, one tab at a time, and wait for the page (one at a time also means the Nth such tab
 // waits for the ones before it: deliberate, it's what avoids the stall). Every in-page action does this (dispatch), so
 // a discarded tab behaves the same for all of them, and the result's `loaded` says it was reloaded
-let loadQueue = Promise.resolve();
+const loadQueue = serialQueue();
 const LOAD_WAIT_MS = 20000;
 export async function ensureLoaded(tabId) {
   // A missing tab isn't this function's error to report: the action itself fails on it with a clear message
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || (!tab.discarded && tab.status !== 'unloaded')) return null;
-  const run = loadQueue.then(async () => {
+  const loaded = await loadQueue(async () => {
     const t = await chrome.tabs.get(tabId);
     if (t.discarded || t.status === 'unloaded') await chrome.tabs.reload(tabId);
     return waitForComplete(tabId, LOAD_WAIT_MS);
   });
-  loadQueue = run.catch(() => {});
-  const loaded = await run;
   if (tab.discarded) {
     const what = 'the tab was discarded (the browser unloaded it to save memory)';
     return loaded ? `${what}, so it was reloaded first` : `${what}; it was reloaded but was still loading after ${LOAD_WAIT_MS / 1000}s`;

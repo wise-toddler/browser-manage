@@ -3,7 +3,7 @@
 // and add domains; the list is only editable from the popup, so the MCP side cannot widen it again.
 import { withDebugger, inPage, evalValue, sendDebuggerCommand, isDebuggerUnavailable, getDialog } from './cdp.js';
 import { pageEval } from './page.js';
-import { withTimeout, isTimeout, TimeoutError, sleep, clampNumber } from './util.js';
+import { withTimeout, isTimeout, TimeoutError, sleep, clampNumber, serialQueue } from './util.js';
 import { SCRIPT_ALLOWLIST_DEFAULT } from './shared.js';
 
 const SCRIPT_TIMEOUT_MS = 20000;
@@ -46,14 +46,13 @@ export function hostAllowed(host, list) {
 
 // Serialized (concurrent runs' read-modify-writes would drop entries) and never rejects: by the time it runs the
 // script has run, and a storage failure must not turn that result into an error
-let logChain = Promise.resolve();
+const logQueue = serialQueue();
 function logScript(entry) {
-  logChain = logChain.then(async () => {
+  return logQueue(async () => {
     const { scriptLog = [] } = await chrome.storage.local.get('scriptLog');
     scriptLog.push({ ts: Date.now(), ...entry, code: entry.code.slice(0, 2000) });
     await chrome.storage.local.set({ scriptLog: scriptLog.slice(-100) });
   }).catch(e => console.error('script log failed', e));
-  return logChain;
 }
 
 export async function getScriptInfo() {

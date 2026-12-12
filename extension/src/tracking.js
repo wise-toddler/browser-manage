@@ -1,7 +1,7 @@
 // --- Tab time tracking, decision log, domain stats, periodic checkpoint ---
 // tabs.js imports this module (its closes are logged as the extension's), so this one doesn't import tabs.js: the
 // listing callers pass in the tabs (getTabs) themselves
-import { getDomainFromUrl } from './util.js';
+import { getDomainFromUrl, serialQueue } from './util.js';
 import { tabFeatures } from './shared.js';
 
 // All mutable module state lives here; storage writes go only through the Persistence section below
@@ -12,7 +12,7 @@ const state = {
   persistTimer: null,
   pendingOps: [], // (decisionLog, domainStats) => void
   flushTimer: null,
-  flushChain: Promise.resolve(),
+  flushQueue: serialQueue(),
   // Stored entries as loaded at worker start: a close that woke the worker still finds its tab's entry
   storedAtStart: {},
   initialized: false, // listeners wait for initTracking only until it is done, then run synchronously
@@ -90,7 +90,7 @@ function enqueue(op) {
 function flushDecisions() {
   clearTimeout(state.flushTimer);
   state.flushTimer = null;
-  state.flushChain = state.flushChain.then(async () => {
+  return state.flushQueue(async () => {
     if (!state.pendingOps.length) return;
     const ops = state.pendingOps.splice(0);
     try {
@@ -106,7 +106,6 @@ function flushDecisions() {
       throw e;
     }
   }).catch(e => console.error('decision flush failed', e));
-  return state.flushChain;
 }
 
 chrome.tabs.onCreated.addListener(async (tab) => {

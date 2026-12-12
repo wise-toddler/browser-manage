@@ -5,7 +5,7 @@
 // the browser clears when it restarts (a worker restart keeps it), so an id from before a restart, which may now be
 // another tab, is never trusted; the tab is found again by the handle's last URL, then its match. Resolving a name
 // for another tool never opens a tab; browser_tab opens one, always in the background
-import { clampNumber, stillLoading } from './util.js';
+import { clampNumber, stillLoading, serialQueue } from './util.js';
 import { openTabs, joinGroupByTitle } from './tabs.js';
 import { waitLoaded } from './observe.js';
 
@@ -54,23 +54,23 @@ async function bootId() {
 let bound = new Set();
 const boundIn = (all, boot) => new Set(Object.values(all).filter(h => h.tabId != null && h.boot === boot).map(h => h.tabId));
 
-// Read-modify-writes one at a time: concurrent binds and the tab events would drop each other's changes
-let chain = Promise.resolve();
+// Read-modify-writes one at a time: concurrent binds and the tab events would drop each other's changes. A read waits
+// in the same queue, so it sees every write queued before it
+const queue = serialQueue();
 function update(fn) {
-  const run = chain.then(async () => {
+  return queue(async () => {
     const { [KEY]: all = {} } = await chrome.storage.local.get(KEY);
     const out = await fn(all);
     await chrome.storage.local.set({ [KEY]: all });
     bound = boundIn(all, await bootId());
     return out;
   });
-  chain = run.catch(() => {});
-  return run;
 }
-async function readAll() {
-  await chain;
-  const { [KEY]: all = {} } = await chrome.storage.local.get(KEY);
-  return all;
+function readAll() {
+  return queue(async () => {
+    const { [KEY]: all = {} } = await chrome.storage.local.get(KEY);
+    return all;
+  });
 }
 
 // Point name at tab (fields: url, match, group, color), dropping the least recently updated past MAX_HANDLES

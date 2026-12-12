@@ -51,6 +51,14 @@ export function serialByKey() {
   };
 }
 
+// One such queue for everything (serialByKey with a single key): queue(fn) runs fn once every call queued before it
+// has settled, and returns fn's promise; a call that fails doesn't stop the ones after it. For read-modify-writes of
+// one storage key and other one-at-a-time work
+export function serialQueue() {
+  const serial = serialByKey();
+  return fn => serial(0, fn);
+}
+
 // Poll until the tab's page has loaded: true, or false when ms ran out or the tab is gone (the caller's next
 // chrome.tabs call reports a closed tab)
 export async function waitForComplete(tabId, ms) {
