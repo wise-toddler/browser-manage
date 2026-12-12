@@ -38,11 +38,14 @@ REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 TIMEOUT_ERROR = "timeout waiting for extension"
 # A registry entry as host.py writes it: {browser, profile, name, sock, pid, last_seen}
 ProfileEntry = dict[str, Any]
-# Actions that only read, so sending one again after a lost answer can't act twice (readConsole may start capture,
-# which is idempotent; readConsole with clear=true is not retried, see _after_timeout). test_extension_drift checks
-# every name is an action in extension/src/main.js, and that each new action gets classified here or there
-READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStaleTabs", "readPage", "findInPage", "getPageText",
-                     "screenshot", "readConsole", "getScriptInfo", "resolveTab"}
+# Every extension action with its traits (inPage, readOnly, keys): extension/contract.json, the one place they are written
+# (the extension reads them through its generated src/contract.js). The server runs from the repo checkout, next to it
+CONTRACT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "extension", "contract.json")
+with open(CONTRACT_FILE, encoding="utf-8") as _contract:
+    ACTION_CONTRACT: dict[str, dict[str, Any]] = json.load(_contract)["actions"]
+# Actions that only read (readOnly), so sending one again after a lost answer can't act twice (readConsole may start
+# capture, which is idempotent; readConsole with clear=true is not retried, see _after_timeout)
+READ_ONLY_ACTIONS = frozenset(a for a, t in ACTION_CONTRACT.items() if t["readOnly"])
 PING_TIMEOUT_S = 3
 RECOVER_WAIT_S = 30
 # After a lost answer (_after_timeout): a ping (PING_TIMEOUT_S), then up to RECOVER_WAIT_S for a silent extension to answer
@@ -70,11 +73,10 @@ TRANSFER_S = 30
 # The longest IPC wait any call gets; host.py keeps a request's bookkeeping longer than this (PENDING_TTL_S). The longest
 # call: this plus AFTER_TIMEOUT_S on a hung extension, or plus REPLY_TRANSFER_S while a big answer is still arriving
 MAX_TIMEOUT_S = 150
-# Extension actions that run inside the tab's page (main.js ACTIONS entries whose inPage trait isn't false; test_extension_drift
-# checks): each first waits for a never-loaded tab to load. A trait that depends on the payload (debugCapture: only
-# mode=start; waitFor: not url_contains alone) is listed too: the load wait is then an upper bound, never too short
-IN_PAGE_ACTIONS = {"screenshot", "action", "runScript", "readPage", "findInPage", "getPageText", "waitFor",
-                   "uploadFiles", "debugCapture", "readConsole", "readNetwork", "setViewport", "download"}
+# Extension actions that run inside the tab's page (inPage isn't false): each first waits for a never-loaded tab to load.
+# One whose inPage depends on the payload ("payload": debugCapture only for mode=start, waitFor not for url_contains
+# alone) counts too: the load wait is then an upper bound, never too short
+IN_PAGE_ACTIONS = frozenset(a for a, t in ACTION_CONTRACT.items() if t["inPage"] is not False)
 # A registry entry whose host saw no pong for this long is gone (hosts ping every 30s)
 STALE_ENTRY_S = 300
 # The browser closes the native port on a host-to-extension message over 1MB (host.py refuses those too)

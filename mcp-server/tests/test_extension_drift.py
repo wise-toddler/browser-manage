@@ -46,16 +46,10 @@ def js_num(name: str, pattern: str) -> int:
     return int(m.group(1))
 
 
-def js_in_page() -> set[str]:
-    """The main.js ACTIONS entries whose inPage trait isn't false (true, or a function of the payload)."""
-    return set(re.findall(r"^  (\w+): \{\s*inPage: (?!false)", js("main.js"), re.M))
-
-
 def check_timeouts() -> None:
     assert js_const("tabs.js", "LOAD_WAIT_MS") == ipc.LOAD_WAIT_S * 1000
     assert js_const("util.js", "CDP_TIMEOUT_MS") == ipc.CDP_S * 1000
     assert js_const("capture.js", "OFFSCREEN_SHOT_TIMEOUT_MS") == ipc.OFFSCREEN_SHOT_S * 1000
-    assert js_in_page() == ipc.IN_PAGE_ACTIONS, js_in_page() ^ ipc.IN_PAGE_ACTIONS
     assert host.PENDING_TTL_S > ipc.MAX_TIMEOUT_S, (host.PENDING_TTL_S, ipc.MAX_TIMEOUT_S)
     # send_extension_command adds the load wait to in-page actions, and no call waits past MAX_TIMEOUT_S
     waits = []
@@ -68,7 +62,7 @@ def check_timeouts() -> None:
     assert waits == [ipc.DEFAULT_TIMEOUT_S + ipc.LOAD_WAIT_S, ipc.DEFAULT_TIMEOUT_S, ipc.MAX_TIMEOUT_S], waits
     # readPage's worst case in the extension: the load wait, then one in-page script
     assert waits[0] > ipc.LOAD_WAIT_S + ipc.CDP_S
-    print("PASS timeout budget: load/CDP/offscreen waits and IN_PAGE match the extension; in-page calls get the load wait; host TTL > max wait")
+    print("PASS timeout budget: load/CDP/offscreen waits match the extension; in-page calls get the load wait; host TTL > max wait")
 
 
 def check_defaults() -> None:
@@ -188,26 +182,22 @@ def check_duplicate_rule() -> None:
     print(f"PASS duplicate rule: shared.js duplicateKey is the identity, and the server's rule agrees on {len(SAME_PAGE)} URL pairs")
 
 
-# Extension actions ipc never resends after a lost answer: they act (resending could act twice), or, like waitFor and the
-# learning reads, nobody has needed a retry; every other action is in ipc.READ_ONLY_ACTIONS
-NOT_RETRIED = {"ping", "closeTabs", "action", "runScript", "openTabs", "createGroup", "addToGroup",
-          "getDecisionLog", "getDomainStats", "getTabTracking", "recordCleanupResult", "reloadExtension", "waitFor",
-          "uploadFiles", "debugCapture", "readNetwork", "setViewport", "setProfileName", "tabHandle", "download"}
-
-
-def check_action_names() -> None:
-    # The keys of main.js's ACTIONS registry (its top-level `  name:` lines)
-    block = re.search(r"^export const ACTIONS = \{\n(.*?)^\};", js("main.js"), re.S | re.M)
-    assert block, "ACTIONS not found in main.js"
-    actions = set(re.findall(r"^  (\w+):", block.group(1), re.M))
-    assert len(actions) > 25, actions
-    assert ipc.READ_ONLY_ACTIONS <= actions, f"not extension actions: {ipc.READ_ONLY_ACTIONS - actions}"
-    assert ipc.IN_PAGE_ACTIONS <= actions, f"not extension actions: {ipc.IN_PAGE_ACTIONS - actions}"
-    assert not ipc.READ_ONLY_ACTIONS & NOT_RETRIED, ipc.READ_ONLY_ACTIONS & NOT_RETRIED
-    unclassified = actions - ipc.READ_ONLY_ACTIONS - NOT_RETRIED
-    assert not unclassified, f"new extension actions {unclassified}: add each to ipc.READ_ONLY_ACTIONS (safe to resend) or to NOT_RETRIED here"
-    assert not NOT_RETRIED - actions, f"gone from main.js: {NOT_RETRIED - actions}"
-    print(f"PASS action names: READ_ONLY_ACTIONS and IN_PAGE_ACTIONS are main.js actions, and all {len(actions)} actions are classified")
+def check_action_contract() -> None:
+    """ipc's action sets come from extension/contract.json, the file the extension's generated contract.js renders."""
+    actions = ipc.ACTION_CONTRACT
+    assert len(actions) > 25 and "ping" in actions, sorted(actions)
+    for name, t in actions.items():
+        # registry.test checks main.js handles exactly these, with these traits; gen-contract.mjs checks the same shape
+        assert sorted(t) == ["inPage", "keys", "readOnly"], (name, t)
+        assert t["inPage"] in (True, False, "payload") and isinstance(t["readOnly"], bool), (name, t)
+        assert isinstance(t["keys"], list) and all(isinstance(k, str) for k in t["keys"]) and len(set(t["keys"])) == len(t["keys"]), (name, t)
+    assert ipc.READ_ONLY_ACTIONS == {a for a, t in actions.items() if t["readOnly"]}
+    assert ipc.IN_PAGE_ACTIONS == {a for a, t in actions.items() if t["inPage"] is not False}
+    # Anchors: what a wrong load of the file (or a flipped trait) would break first
+    assert {"getTabs", "readPage", "screenshot"} <= ipc.READ_ONLY_ACTIONS and not {"action", "runScript", "closeTabs"} & ipc.READ_ONLY_ACTIONS
+    assert {"action", "runScript", "screenshot", "waitFor"} <= ipc.IN_PAGE_ACTIONS and not {"getTabs", "openTabs"} & ipc.IN_PAGE_ACTIONS
+    print(f"PASS action contract: {len(actions)} actions in extension/contract.json with inPage/readOnly/keys; "
+          f"{len(ipc.READ_ONLY_ACTIONS)} read-only, {len(ipc.IN_PAGE_ACTIONS)} in-page")
 
 
 def check_runtime_dir() -> None:
@@ -239,7 +229,7 @@ def check_runtime_dir() -> None:
 
 if __name__ == "__main__":
     check_runtime_dir()
-    check_action_names()
+    check_action_contract()
     check_timeouts()
     check_defaults()
     check_clamps()
