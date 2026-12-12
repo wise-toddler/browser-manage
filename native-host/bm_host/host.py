@@ -32,7 +32,7 @@ REQUEST_TOO_LARGE = ("request too large: native messaging carries at most 1MB pe
 
 
 class Host:
-    """One host process: the extension's frames, the socket clients, the requests between them and the registry entry."""
+    """One host process: the extension's frames, the socket clients, the requests between them, the registry entry."""
 
     def __init__(self, run_dir: str, link: ExtensionLink, log: Log, sel: selectors.BaseSelector | None = None,
                  now: Callable[[], float] = time.time) -> None:
@@ -168,7 +168,7 @@ class Host:
                 for message in self.link.messages():
                     try:
                         self.handle(message)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - logged with its traceback
                         # One message this code didn't expect must not end the host for every client
                         self.log.line(f"Error handling an extension message:\n{traceback.format_exc()}")
             elif key.data == LISTENER:
@@ -185,7 +185,8 @@ class Host:
             # An earlier event in this batch may have dropped this client
             if events & selectors.EVENT_READ and conn in self.clients:
                 self.clients.readable(conn)
-        except Exception:
+        except Exception:  # noqa: BLE001 - logged with its traceback
+            # One client this code didn't expect must not end the host for the others
             self.log.line(f"Dropped a client after an unexpected error:\n{traceback.format_exc()}")
             self.clients.drop(conn)
 
@@ -207,7 +208,7 @@ class Host:
 
 
 def main() -> None:
-    """Start the host for the browser that launched it: private run dir, log, then the event loop until the port closes."""
+    """Run the host for the browser that started it: private run dir, log, then the event loop until the port closes."""
     # Files the host creates (log, registry, lock) are this user's only: they hold tab URLs and page data
     os.umask(0o077)
     run_dir = runtime.runtime_dir()

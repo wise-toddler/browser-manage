@@ -16,7 +16,8 @@ C = TypeVar("C")
 class Pending(Generic[C]):
     """Our request id -> (client, the client's own id, sent at); entries older than the TTL are forgotten."""
 
-    def __init__(self, ttl_s: float = PENDING_TTL_S, now: Callable[[], float] = time.time, pid: int | None = None) -> None:
+    def __init__(self, ttl_s: float = PENDING_TTL_S, now: Callable[[], float] = time.time,
+                 pid: int | None = None) -> None:
         """Ids are 's<pid>-<n>'; ttl_s is longer than any client waits (H9: PENDING_TTL_S > MAX_TIMEOUT_S)."""
         self.ttl_s = ttl_s
         self._now = now

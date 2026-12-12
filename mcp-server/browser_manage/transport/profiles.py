@@ -1,4 +1,4 @@
-"""The profiles registry as the server reads it: well-formed, owner-checked entries; which are live; which one a call names."""
+"""The registry as the server reads it: well-formed, owner-checked entries; which are live; which one a call names."""
 
 import json
 import os
@@ -71,7 +71,7 @@ def named_by(profile: str, entries: list[ProfileEntry]) -> list[ProfileEntry]:
 
 
 def match(profile: str, active: list[ProfileEntry]) -> list[ProfileEntry]:
-    """The entries of `active` that `profile` names: popup name (e.g. 'work'), else the exact key, else every key holding it."""
+    """The entries of `active` `profile` names: popup name ('work'), else the exact key, else every key holding it."""
     needle = profile.strip().lower()
     if not needle:
         return []

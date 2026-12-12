@@ -1,15 +1,15 @@
 """ExtensionClient: the real ExtensionPort, one action to one profile's extension over its native host's socket."""
 
-# BASE's ipc.send_extension_command, send_to_entry and _after_timeout, with the clock, the run dir and the socket factory
-# injected; every text and flag is BASE's. WS5's app.py builds one and hands it to the tools as ToolContext.ext
+# BASE's ipc.send_extension_command, send_to_entry and _after_timeout, with the clock, the run dir and the socket
+# factory injected; every text and flag is BASE's. WS5's app.py builds one and hands it to the tools as ToolContext.ext
 import os
 import uuid
 from typing import Any
 
 from browser_manage.core.reply import ProfileInfo, Reply, from_wire
 from browser_manage.shared import runtime, wire
-from browser_manage.shared.contract import (ACTIONS, AFTER_TIMEOUT_S, MAX_TO_EXTENSION_BYTES, PING_TIMEOUT_S, RECOVER_WAIT_S,
-                                            RESEND_MAX_S)
+from browser_manage.shared.contract import (ACTIONS, AFTER_TIMEOUT_S, MAX_TO_EXTENSION_BYTES, PING_TIMEOUT_S,
+                                            RECOVER_WAIT_S, RESEND_MAX_S)
 
 from . import profiles
 from .budget import budget_s
@@ -28,7 +28,7 @@ TIMED_OUT: Any = object()
 
 
 def safe_to_resend(action: str, payload: dict[str, Any]) -> bool:
-    """Whether sending action again can't act twice: contract `resend` safe, or safeUnless a key the payload leaves unset."""
+    """Whether sending action again can't act twice: its contract `resend` is safe, or safeUnless a key left unset."""
     rule = ACTIONS.get(action, {}).get("resend")
     if isinstance(rule, dict) and "safeUnless" in rule:
         # readConsole clear=true: a lost one may have emptied the buffer
@@ -43,7 +43,7 @@ def host_down(entry: ProfileEntry) -> dict[str, Any]:
 
 
 def host_gone(what: str, action: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Error for a host that went away mid-call (it restarts on an extension reload): a read may be retried, an action may have run."""
+    """A host gone mid-call (it restarts on an extension reload): a read may be retried; an action may have run."""
     safe = safe_to_resend(action, payload)
     advice = "retry in a few seconds" if safe else "check the page before retrying: the action may have run"
     return {"error": f"{what} (it restarts on an extension reload); {advice}", "retryable": safe}
@@ -73,7 +73,7 @@ class ExtensionClient:
         self.server_version = server_version
 
     def call(self, action: str, payload: dict[str, Any], *, profile: str | None, extra_s: float = 0) -> Reply:
-        """Send one action to the profile's extension: Ok(value), or ExtFailure for its errors and the transport's (TR4)."""
+        """Send one action to the profile's extension: Ok(value), or ExtFailure for its errors and the transport's."""
         return from_wire(self.send(action, payload, profile=profile, extra_s=extra_s))
 
     def profiles(self) -> list[ProfileInfo]:
@@ -81,7 +81,7 @@ class ExtensionClient:
         return profiles.active_profiles(profiles.read_registry(self.registry_path), self.clock, self.alive)
 
     def send(self, action: str, payload: dict[str, Any], *, profile: str | None, extra_s: float = 0) -> Any:
-        """call()'s raw answer: the extension's value, or an {error, ...} dict as BASE's send_extension_command gave it."""
+        """call()'s raw answer: the extension's value, or an {error, ...} dict as BASE's send_extension_command gave."""
         # The registry is read once per call; only the entries `profile` could name are pinged (profiles.resolve)
         entry = profiles.resolve(profile, profiles.read_registry(self.registry_path), self.clock, self.alive)
         if isinstance(entry, str):
@@ -94,7 +94,7 @@ class ExtensionClient:
 
     def send_to(self, entry: ProfileEntry, action: str, payload: dict[str, Any], wait: float,
                 transfer: float | None = None) -> Any:
-        """One request to an entry's host (transfer: sock.request's); TIMED_OUT, or failures as {error} dicts, never raised."""
+        """One request to an entry's host (transfer: as sock.request): its result, TIMED_OUT or an {error}; no raise."""
         sock = entry.get("sock")
         # No sock: an entry left by a host from before sockets (it still has the old cmd_file/result_file fields)
         if not sock:
@@ -111,15 +111,15 @@ class ExtensionClient:
         # One request per connection, so the reply needs no matching against this id
         line = wire.request_line(uuid.uuid4().hex, action, payload)
         if len(line) > MAX_REQUEST_BYTES:
-            return {"error": f"request too large ({len(line) >> 10} KB): native messaging carries at most 1MB per message "
-                             "to the extension (send less code or smaller files)", "retryable": False}
-        return self._exchange(entry, sock, line, action, payload, wait, transfer)
+            return {"error": f"request too large ({len(line) >> 10} KB): native messaging carries at most 1MB per "
+                             "message to the extension (send less code or smaller files)", "retryable": False}
+        return self._exchange(entry, line, action, payload, wait, transfer)
 
-    def _exchange(self, entry: ProfileEntry, sock: str, line: bytes, action: str, payload: dict[str, Any], wait: float,
+    def _exchange(self, entry: ProfileEntry, line: bytes, action: str, payload: dict[str, Any], wait: float,
                   transfer: float | None) -> Any:
-        """send_to's socket round trip, its OS errors as BASE's failures."""
+        """send_to's socket round trip to the entry's socket, its OS errors as BASE's failures."""
         try:
-            return decode_reply(request(sock, line, wait, self.clock, self.connect, transfer))
+            return decode_reply(request(str(entry.get("sock")), line, wait, self.clock, self.connect, transfer))
         except (FileNotFoundError, ConnectionRefusedError):
             # The host died or is restarting: no one listens on its socket
             return host_down(entry)
@@ -139,7 +139,7 @@ class ExtensionClient:
         return bool(self.send_to(entry, "ping", {}, PING_TIMEOUT_S) == "pong")
 
     def after_timeout(self, entry: ProfileEntry, action: str, payload: dict[str, Any], wait: float) -> Any:
-        """A call got no answer: say whether the extension itself is alive, and resend a quick read once it is back (TR5)."""
+        """A call got no answer: say whether the extension itself is alive, and resend a quick read once it is back."""
         # Ping, recovery and resend all fit in AFTER_TIMEOUT_S, so a call on a hung extension takes at most its own wait
         # plus that
         end = self.clock.monotonic() + AFTER_TIMEOUT_S
@@ -147,8 +147,8 @@ class ExtensionClient:
         if self.alive(entry):
             # The worker answers, so this command is stuck on its tab (busy page, frozen tab), not the extension
             advice = "retrying is safe" if safe else "check the page before retrying: the action may still have run"
-            return {"error": f"{action} got no answer within {wait:.0f}s, but the extension is alive (it answered a ping): "
-                             f"the tab is busy or the command is stuck on it; {advice}", "extension_alive": True,
+            return {"error": f"{action} got no answer within {wait:.0f}s, but the extension is alive (it answered a "
+                             f"ping): the tab is busy or the command is stuck on it; {advice}", "extension_alive": True,
                     "retryable": safe}
         age = self.clock.time() - entry.get("last_seen", 0)
         waited = self.clock.monotonic()
@@ -166,11 +166,11 @@ class ExtensionClient:
             f"still silent after {RECOVER_WAIT_S}s"
         advice = ("retry now" if back else "it usually recovers within a minute; retry in ~30s") if safe else \
             "the command may still run once it recovers (it stays queued), so check the page before retrying"
-        return {"error": f"extension unresponsive (last pong {age:.0f}s ago, host pid {entry.get('pid')}): {state}; {advice}",
-                "extension_alive": back, "retryable": safe}
+        return {"error": f"extension unresponsive (last pong {age:.0f}s ago, host pid {entry.get('pid')}): {state}; "
+                         f"{advice}", "extension_alive": back, "retryable": safe}
 
     def _recover(self, entry: ProfileEntry, since: float) -> bool:
-        """Ping every RECOVER_POLL_S until the extension answers or RECOVER_WAIT_S passed since `since`; whether it did."""
+        """Ping every RECOVER_POLL_S until the extension answers or RECOVER_WAIT_S passed since `since`; if it did."""
         while self.clock.monotonic() - since < RECOVER_WAIT_S:
             if self.alive(entry):
                 return True
@@ -183,4 +183,5 @@ class ExtensionClient:
         if (self.server_version is None or version is None or version == self.server_version
                 or not isinstance(result, dict) or not str(result.get("error", "")).startswith("Unknown action")):
             return result
-        return {**result, "error": f"{result['error']}; the extension runs {version}: reload it (browser_reload_extension)"}
+        hint = f"the extension runs {version}: reload it (browser_reload_extension)"
+        return {**result, "error": f"{result['error']}; {hint}"}

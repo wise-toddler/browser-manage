@@ -26,8 +26,9 @@ CLIENT = "client"
 class ClientHub:
     """Socket clients: requests come in as lines (one JSON object each), replies go out as fast as each client reads."""
 
-    def __init__(self, sel: selectors.BaseSelector, log: Log, on_request: Callable[[socket.socket, dict[str, Any]], None],
-                 on_drop: Callable[[socket.socket], None], pause: Callable[[float], None] = time.sleep) -> None:
+    def __init__(self, sel: selectors.BaseSelector, log: Log,
+                 on_request: Callable[[socket.socket, dict[str, Any]], None], on_drop: Callable[[socket.socket], None],
+                 pause: Callable[[float], None] = time.sleep) -> None:
         """Register clients on sel; on_request gets each request object, on_drop each client that went away."""
         self.sel, self.log = sel, log
         self.on_request, self.on_drop = on_request, on_drop
@@ -100,7 +101,7 @@ class ClientHub:
             self.request(conn, line)
 
     def request(self, conn: socket.socket, line: bytes) -> None:
-        """One request line: an object goes on to on_request; anything else is answered with an error, the client stays (H7)."""
+        """One request line: an object goes on to on_request; anything else gets an error, and the client stays (H7)."""
         try:
             req = wire.loads(line)
         except ValueError:

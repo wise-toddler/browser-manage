@@ -1,6 +1,6 @@
 """One request over a host's Unix socket: connect, send a line, read the reply line, within one deadline."""
 
-# Only transport/ opens sockets (spec §1.5); the time comes from an injected Clock, so tests drive deadlines on a FakeClock
+# Only transport/ opens sockets (spec §1.5); time comes from an injected Clock, so tests drive deadlines on a FakeClock
 import socket
 from collections.abc import Callable
 from typing import Protocol
@@ -15,7 +15,7 @@ MIN_TIMEOUT_S = 0.001
 
 
 class Clock(Protocol):
-    """Monotonic and wall-clock seconds and a sleep (core/clock.py's Clock, which the server injects; tests a FakeClock)."""
+    """Monotonic and wall-clock seconds and a sleep (core/clock.py's Clock, which the server injects; tests a fake)."""
 
     def monotonic(self) -> float:
         """Monotonic seconds."""
@@ -50,7 +50,7 @@ class Conn(Protocol):
         ...
 
 
-# connect(path, timeout) -> a connected Conn; OSError (FileNotFoundError, ConnectionRefusedError, TimeoutError...) if not
+# connect(path, timeout) -> a connected Conn; OSError (FileNotFoundError, ConnectionRefusedError, TimeoutError) if not
 Connect = Callable[[str, float], Conn]
 
 

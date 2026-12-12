@@ -24,7 +24,7 @@ def _seconds(x: str | float) -> float:
 
 
 def term_ms(term: str | dict[str, Any], payload: dict[str, Any]) -> float:
-    """One plusMs term in ms: a key's value; {key, limit} clamped as the extension clamps it; {key, upTo} within 0..limit."""
+    """One plusMs term in ms: a key's value; {key, limit} clamped as the extension does; {key, upTo} within 0..limit."""
     if isinstance(term, str):
         v: Any = payload.get(term)
         return float(v) if _finite(v) else 0.0
@@ -58,12 +58,12 @@ def own_s(budget: dict[str, Any], payload: dict[str, Any]) -> float:
 
 
 def budget_s(action: str, payload: dict[str, Any], extra_s: float = 0) -> float:
-    """The effective IPC wait of a call: its budget, extra_s, LOAD_WAIT_S unless inPage is false, at most MAX_TIMEOUT_S."""
+    """A call's effective IPC wait: its budget, extra_s, LOAD_WAIT_S unless inPage is false, at most MAX_TIMEOUT_S."""
     spec = ACTIONS.get(action)
     if spec is None:
         # An action the contract doesn't know (only tests send one: the extension refuses it) gets BASE's default wait
         return min(_seconds("DEFAULT_S") + extra_s, _seconds("MAX_TIMEOUT_S"))
-    # An in-page action may first wait for a never-loaded tab to load; one whose inPage depends on the payload counts too
-    # (an upper bound, never too short)
+    # An in-page action may first wait for a never-loaded tab to load; one whose inPage depends on the payload counts
+    # too (an upper bound, never too short)
     load = 0 if spec["inPage"] is False else _seconds("LOAD_WAIT_S")
     return min(own_s(spec["budget"], payload) + extra_s + load, _seconds("MAX_TIMEOUT_S"))

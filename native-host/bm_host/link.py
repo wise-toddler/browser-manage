@@ -17,7 +17,7 @@ READ_BYTES = 1 << 20
 
 
 class ExtensionLink:
-    """Frames from the extension (reassembled from reads of any size) and frames to it (refused past the browser's cap)."""
+    """Frames from the extension (reassembled from reads of any size) and to it (refused past the browser's cap)."""
 
     def __init__(self, infd: int, out: BinaryIO, log: Log, limit_in: int = MAX_FROM_EXTENSION_BYTES,
                  limit_out: int = MAX_TO_EXTENSION_BYTES) -> None:

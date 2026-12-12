@@ -1,4 +1,4 @@
-"""The run dir's layout, shared by the server and the native host: where it is, its files, socket names, registry entries."""
+"""The run dir's layout, shared by the server and the native host: its place, files, socket names, registry entries."""
 
 # Python 3.9-safe and stdlib only: scripts/gen/contract.mjs copies this file to native-host/bm_shared/, which the host
 # imports under the macOS system Python. Imports stay relative so the copy works as bm_shared.runtime
@@ -47,7 +47,7 @@ def runtime_dir() -> str:
 
 
 def private_dir(path: str) -> str:
-    """`path`, created 0700 if missing; PermissionError unless it is a real directory owned by this user (then made 0700)."""
+    """`path`, created 0700 if missing; PermissionError unless it is a real dir owned by this user (then made 0700)."""
     os.makedirs(path, mode=0o700, exist_ok=True)
     st = os.lstat(path)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
@@ -68,7 +68,7 @@ def log_path(run_dir: str) -> str:
 
 
 def profile_name(name: object) -> str | None:
-    """A profile name as the popup and the registry keep it (contract rules.profileName), or None when nothing is left."""
+    """A profile name as the popup and the registry keep it (contract rules.profileName), or None if nothing is left."""
     clean = _NAME_DROP.sub("", str(name or "").strip().lower())[:_NAME_MAX]
     return clean or None
 
@@ -79,7 +79,7 @@ def safe_profile(profile: object) -> str:
 
 
 def entry_key(browser: str, profile: str) -> str:
-    """The registry key of a profile, e.g. 'edge-54f24d93' (browser and profile as safe_profile/profile_name left them)."""
+    """The registry key of a profile, e.g. 'edge-54f24d93' (both as profile_name/safe_profile left them)."""
     return f"{browser}-{profile}"
 
 
@@ -89,7 +89,7 @@ def socket_name(browser: str, profile: str) -> str:
 
 
 def socket_path(run_dir: str, name: str, fallback_root: str = SOCK_FALLBACK_ROOT) -> str:
-    """Where a socket goes: the run dir, or <fallback_root>/tab-manager-<uid> when that path would pass SOCK_PATH_MAX bytes."""
+    """Where a socket goes: the run dir, or <fallback_root>/tab-manager-<uid> once that path is SOCK_PATH_MAX bytes."""
     path = os.path.join(run_dir, name)
     if len(path.encode()) < SOCK_PATH_MAX:
         return path
@@ -98,9 +98,9 @@ def socket_path(run_dir: str, name: str, fallback_root: str = SOCK_FALLBACK_ROOT
 
 
 def decode_entry(value: object) -> dict[str, Any] | None:
-    """A registry entry when it is well-formed (a dict, last_seen a number, every known field of its type), else None."""
-    # A hand-edited or corrupt entry (last_seen not a number, a sock that isn't a path: os.stat(5) reads fd 5) is skipped
-    # like a stale one
+    """A registry entry if it is well-formed (a dict, last_seen a number, every known field of its type), else None."""
+    # A hand-edited or corrupt entry (last_seen not a number, a sock that isn't a path: os.stat(5) reads fd 5) is
+    # skipped like a stale one
     if not isinstance(value, dict) or not isinstance(value.get("last_seen"), (int, float)):
         return None
     if not all(isinstance(value[k], t) for k, t in ENTRY_TYPES.items() if k in value):

@@ -1,4 +1,4 @@
-"""The wire's two framings, shared by the server and the native host: native-messaging frames and socket request lines."""
+"""The wire's two framings, shared by the server and the native host: native-messaging frames and socket lines."""
 
 # Python 3.9-safe and stdlib only: copied to native-host/bm_shared/ like runtime.py. The framing is BASE's, unchanged
 # (decision D2): socket `{id, action, payload}\n` -> `{id, result}\n`, one request per connection; native messages
@@ -63,8 +63,8 @@ class FrameReader:
 
     def __init__(self, limit: int = MAX_FROM_EXTENSION_BYTES) -> None:
         """Start empty; a frame longer than limit is refused."""
-        # Bytes read but not yet a complete frame: a big message (a screenshot) arrives across many reads, and dropping a
-        # partial one would desync the whole stream
+        # Bytes read but not yet a complete frame: a big message (a screenshot) arrives across many reads, and dropping
+        # a partial one would desync the whole stream
         self._buf = bytearray()
         self.limit = limit
 
@@ -105,7 +105,7 @@ class LineReader:
         self.limit = limit
 
     def feed(self, chunk: bytes) -> list[bytes]:
-        """The lines chunk completes (without their newlines); LineTooLong when the unterminated rest passes the limit."""
+        """The lines chunk completes (without newlines); LineTooLong when the unterminated rest passes the limit."""
         start = len(self._buf)
         self._buf.extend(chunk)
         lines = []

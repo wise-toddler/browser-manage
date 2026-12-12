@@ -8,8 +8,8 @@ import os
 import time
 from collections.abc import Callable
 
-# A log past this size is moved to <log>.1, replacing the older one (it gets a line per extension message, and a host can
-# run for weeks)
+# A log past this size is moved to <log>.1, replacing the older one (it gets a line per extension message, and a host
+# can run for weeks)
 LOG_MAX_BYTES = 5 << 20
 # What a logged id or action may show: they come from clients and the extension, and a log line never carries their data
 SHOWN_MAX_CHARS = 80
@@ -27,7 +27,7 @@ def shown_name(value: object) -> str:
 
 
 class Log:
-    """Append-only lines in one file that every profile's host shares; a log that can't be written never stops a host."""
+    """Lines appended to one file every profile's host shares; a log that can't be written never stops a host."""
 
     def __init__(self, path: str, max_bytes: int = LOG_MAX_BYTES, stamp: Callable[[], str] | None = None) -> None:
         """Log to path; stamp gives each line's time (default: the local HH:MM:SS)."""

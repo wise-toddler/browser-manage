@@ -14,7 +14,7 @@ from bm_shared import runtime
 
 
 class RegistryFile:
-    """The registry file: {key: entry}, one entry per connected profile (runtime.decode_entry says which are well-formed)."""
+    """The registry file: {key: entry}, one per connected profile (runtime.decode_entry says which are well-formed)."""
 
     def __init__(self, path: str) -> None:
         """The registry at path; its lock is path + '.lock' beside it."""
