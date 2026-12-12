@@ -14,6 +14,7 @@ RUFF_VERSION=0.17.7
 MYPY_VERSION=2.4.1
 TYPES_JSONSCHEMA_VERSION=4.26.0.20261006
 C8_VERSION=12.0.0
+SHELLCHECK_PY_VERSION=0.11.0.1
 run() { echo "== $*"; "$@"; }
 # run_in DIR CMD...: run CMD in DIR (a subshell, so the caller's directory stays)
 run_in() { (cd "$1" && shift && run "$@"); }
@@ -75,8 +76,8 @@ if want lint; then
     check run npm ci --prefix scripts/lint --no-audit --no-fund
   check run scripts/lint/node_modules/.bin/eslint --config scripts/lint/eslint.config.mjs --max-warnings 0 \
     --suppressions-location scripts/lint/eslint-suppressions.json --pass-on-unpruned-suppressions extension scripts/lint
-  if command -v shellcheck >/dev/null; then check run shellcheck native-host/install.sh scripts/test.sh
-  else echo "== shellcheck not installed: skipped (CI runs it)"; fi
+  # Pinned through PyPI's shellcheck-py, so it runs locally too (not only on CI's preinstalled one)
+  check run uvx --from "shellcheck-py==$SHELLCHECK_PY_VERSION" shellcheck native-host/install.sh scripts/test.sh
 fi
 if want js; then
   node_coverage js
