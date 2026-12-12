@@ -12,6 +12,7 @@ os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-bm-")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import bm  # noqa: E402
+import ipc  # noqa: E402
 import tools.learning  # noqa: E402
 import tools.tabs  # noqa: E402
 from analysis import COLD_START_DECISIONS, NUMERIC_FEATURES  # noqa: E402
@@ -38,8 +39,14 @@ def fake_send(action, payload, timeout=10, profile=None):
             "getTabTracking": {"data": {}}, "recordCleanupResult": {"recorded": len(payload.get("kept", []))}}[action]
 
 
-tools.learning.send_extension_command = fake_send
-tools.tabs.send_extension_command = fake_send
+def use(send):
+    """Answer every extension call with `send`: ipc's own (looked up at call time) and the names the tool modules imported."""
+    ipc.send_extension_command = send
+    tools.learning.send_extension_command = send  # type: ignore[attr-defined]
+    tools.tabs.send_extension_command = send  # type: ignore[attr-defined]
+
+
+use(fake_send)
 
 
 def bm_run(*argv):
@@ -86,11 +93,11 @@ def main():
     print("PASS predictions, seed-kept (browser pages skipped)")
 
     # A tool error ends the command with the tool's message, not a traceback
-    tools.learning.send_extension_command = lambda *a, **kw: {"error": "extension unreachable"}
+    use(lambda *a, **kw: {"error": "extension unreachable"})
     try:
         out, code = bm_run("status")
     finally:
-        tools.learning.send_extension_command = fake_send
+        use(fake_send)
     assert isinstance(code, str) and code.startswith("browser_get_decision_log: ") and "extension unreachable" in code, (code, out)
     print("PASS a failed tool call exits with its message")
 
