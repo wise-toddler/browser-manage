@@ -11,6 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { BASE_MAIN, compare, loadGoldens } from './test/harness/golden.mjs';
 
 const RUNNER = fileURLToPath(new URL('./test/harness/golden.mjs', import.meta.url));
+// The goldens pin virtual-clock times, and the clock moves 1 ms per event-loop turn: Node 22 takes different turns than the
+// 24/26 the goldens were recorded on, so an older Node skips the replay (CI's node-unit job on Node 24 runs it)
+const GOLDEN_MIN_NODE = 24;
+if (Number(process.versions.node.split('.')[0]) < GOLDEN_MIN_NODE) {
+  console.log(`golden replay skipped on Node ${process.versions.node} (needs ${GOLDEN_MIN_NODE}+: virtual-clock times differ)`);
+  process.exit(0);
+}
 // Children at once: enough to finish well inside the js target's 60 s, few enough to stay light on a shared machine
 const PARALLEL = Math.max(1, Math.min(4, availableParallelism() - 1));
 // A case's child never needs more than a few seconds (virtual clock); a stuck one fails the test instead of hanging it

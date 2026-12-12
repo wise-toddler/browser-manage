@@ -426,6 +426,12 @@ def record(work: str) -> int:
 def verify(work: str) -> int:
     """Replay the checked-in goldens on BASE; 1 when any differs."""
     cases = golden.load_cases()
+    # A case that writes its scratch dir as ~/... replays only where the work dir is under HOME (CI's TMPDIR isn't)
+    if not golden.home_form(os.path.realpath(work), os.path.realpath(os.path.expanduser("~"))):
+        skipped = [c["name"] for c in cases if golden.needs_home_tmp(c)]
+        cases = [c for c in cases if not golden.needs_home_tmp(c)]
+        if skipped:
+            print(f"skipped (work dir not under HOME): {', '.join(skipped)}")
     results = replay(work, cases)
     bad = 0
     for case, result in zip(cases, results, strict=True):
