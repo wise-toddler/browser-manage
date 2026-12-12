@@ -155,9 +155,9 @@ def check_clamps() -> None:
     assert m, "read.js page text timeout clamp not found"
     assert clamped(tools.page, "browser_get_page_text", {"tab_id": 1}) == [js_const("read.js", "PAGE_TEXT_TIMEOUT_MS"), int(m[1]), int(m[2])]
     # Defaults and ranges only the extension applies, as the tool's argument descriptions state them
-    paint = re.search(r"Math\.min\(Math\.max\(Number\(p\.ms\) \|\| \d+, (\d+)\), (\d+)\)", js("actions.js"))
-    assert paint, "actions.js paint ms clamp not found"
-    want = f"paint {paint[1]}-{paint[2]}; visible up to {js_const('visible.js', 'MAX_MS')}, 0 = off"
+    assert "clampNumber(Number(p.ms) || PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS, PAINT_MS)" in js("actions.js"), "actions.js paint ms clamp not found"
+    paint = [js_num("actions.js", rf"\bPAINT_{k}_MS = (\d+)") for k in ("MIN", "MAX")]
+    want = f"paint {paint[0]}-{paint[1]}; visible up to {js_const('visible.js', 'MAX_MS')}, 0 = off"
     assert description("browser_action", "ms") == want, (description("browser_action", "ms"), want)
     settle = js_num("actions.js", r"sleep\(p\.wait \?\? (\d+)\)")
     want = f"Settle ms after the action ({settle})"
