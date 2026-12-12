@@ -85,6 +85,11 @@ REPLY_IDLE_S = 5
 REPLY_TRANSFER_S = 30
 
 
+# The types get_active_profiles holds an entry's fields to (last_seen it needs); NoneType: JSON null
+ENTRY_TYPES: dict[str, type | tuple[type, ...]] = {"browser": str, "profile": str, "name": (str, type(None)), "sock": (str, type(None)),
+                                                  "pid": int, "last_seen": (int, float)}
+
+
 def get_active_profiles() -> list[ProfileEntry]:
     """Registry entries of the browser profiles whose host answered recently."""
     try:
@@ -98,9 +103,10 @@ def get_active_profiles() -> list[ProfileEntry]:
     if not isinstance(registry, dict):
         return []
     now = time.time()
-    # A hand-edited or corrupt entry (last_seen not a number) is skipped like a stale one
+    # A hand-edited or corrupt entry (last_seen not a number, a sock that isn't a path: os.stat(5) reads fd 5) is skipped
+    # like a stale one
     return [v for v in registry.values() if isinstance(v, dict) and isinstance(v.get('last_seen'), (int, float))
-            and now - v['last_seen'] < STALE_ENTRY_S]
+            and all(isinstance(v[k], t) for k, t in ENTRY_TYPES.items() if k in v) and now - v['last_seen'] < STALE_ENTRY_S]
 
 
 def profile_key(p: ProfileEntry) -> str:

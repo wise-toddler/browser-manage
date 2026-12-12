@@ -511,8 +511,12 @@ with tempfile.TemporaryDirectory(dir="/tmp") as d:
     registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
     with open(ipc.REGISTRY_FILE, "w") as f:
         json.dump({"edge-a": {"browser": "edge", "profile": "a", "last_seen": "yesterday"},
-                   "edge-b": {"browser": "edge", "profile": "b", "last_seen": time.time()}}, f)
-    assert [ipc.profile_key(p) for p in ipc.get_active_profiles()] == ["edge-b"]
+                   "edge-b": {"browser": "edge", "profile": "b", "last_seen": time.time()},
+                   # A field of another type (sock 5 would stat and connect to fd 5; name a list) skips the entry too
+                   "edge-c": {"browser": "edge", "profile": "c", "sock": 5, "last_seen": time.time()},
+                   "edge-d": {"browser": "edge", "profile": "d", "name": ["w"], "last_seen": time.time()},
+                   "edge-e": {"browser": "edge", "profile": "e", "name": None, "sock": None, "pid": 7, "last_seen": 1e10}}, f)
+    assert [ipc.profile_key(p) for p in ipc.get_active_profiles()] == ["edge-b", "edge-e"]
     # Another user's registry, or socket, is never trusted
     getuid = os.getuid
     os.getuid = lambda: getuid() + 1
@@ -525,7 +529,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as d:
     finally:
         os.getuid = getuid
     ipc.REGISTRY_FILE = registry_file
-print("PASS registry entry with a non-numeric last_seen is skipped; another user's registry or socket is refused")
+print("PASS registry entry with a non-numeric last_seen or a wrong-typed field is skipped; another user's registry or socket is refused")
 
 # Tool calls run off the event loop: two slow calls overlap, and the loop keeps ticking while they block on IPC
 import tools.tabs as tabs  # noqa: E402
