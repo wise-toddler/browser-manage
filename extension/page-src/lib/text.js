@@ -1,6 +1,6 @@
 // The one text matcher: click text= (markByText), wait_for / expect_text (waitProbe) and find's text fallback all
 // compare page text through textMatch, so a text one of them sees on the page the others see too
-import { clean, clickTarget } from './dom.js';
+import { clean, clickTarget, isRendered } from './dom.js';
 import { SKIP_TAGS, roleOf } from './snapshot.js';
 
 // Text as click text= compares it: whitespace runs collapsed, case ignored (wait_for text and expect_text: waitProbe)
@@ -38,8 +38,7 @@ export const textFallback = (q, tokens) => {
 };
 
 // Whether a text click may pick e: rendered, and not inside [hidden] or aria-hidden
-export const clickShown = e => !e.closest('[hidden],[aria-hidden=true]')
-  && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }));
+export const clickShown = e => !e.closest('[hidden],[aria-hidden=true]') && isRendered(e);
 
 // The text an element's label attributes give it: aria-label, title, an input's value
 export const labelText = e => normText([e.getAttribute('aria-label'), e.getAttribute('title'),

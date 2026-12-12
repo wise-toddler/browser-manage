@@ -298,6 +298,8 @@ export function markByText(text, mark) {
     + '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
   // Whitespace runs collapsed to one space, trimmed
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  // Whether e is rendered (checkVisibility, where the browser has it): display, visibility and content-visibility
+  const isRendered = e => !e.checkVisibility || e.checkVisibility({ visibilityProperty: true });
   // The outermost element from e up (e included, below <body>, at most maxUp of them) with a pointer cursor: the
   // div/span "button" a handler sits on; null when none has one
   const pointerAncestor = (e, maxUp) => {
@@ -322,8 +324,7 @@ export function markByText(text, mark) {
     return h.includes(n) ? 'partial' : null;
   };
   // Whether a text click may pick e: rendered, and not inside [hidden] or aria-hidden
-  const clickShown = e => !e.closest('[hidden],[aria-hidden=true]')
-    && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }));
+  const clickShown = e => !e.closest('[hidden],[aria-hidden=true]') && isRendered(e);
   // The text an element's label attributes give it: aria-label, title, an input's value
   const labelText = e => normText([e.getAttribute('aria-label'), e.getAttribute('title'),
     e.tagName === 'INPUT' ? e.value : ''].filter(Boolean).join(' '));
