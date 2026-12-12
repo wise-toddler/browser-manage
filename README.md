@@ -226,7 +226,7 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | Popup helpers and rendering (escaping) | `extension/popup.test.mjs` |
 | Named tab handles: open, find, restart, replaced and closed tabs | `extension/handles.test.mjs` |
 | Change reports (snapshot diffs) | `extension/observe.test.mjs` |
-| Shared lists and classifier maths, in-page copies, key tables | `shared.test.mjs`, `page_copies.test.mjs`, `keys.test.mjs` |
+| Shared lists and classifier maths, in-page functions generated from page-src (gen-page.mjs, pageCall), key tables | `shared.test.mjs`, `page_gen.test.mjs`, `keys.test.mjs` |
 | Debugger sessions and pins, console/network capture, script allowlist | `cdp.test.mjs`, `debug.test.mjs`, `host_allowed.test.js` |
 | run_script's allowlist gate at the run and frozen-tab wake; download's one budget for find + fetch; wait_for, expect_* and upload on a page that takes no scripts | `script.test.mjs`, `download.test.mjs`, `read.test.mjs` |
 | Page reading, actions, uploads, dialogs, screenshots in real headless Chrome | `extension/page.test.mjs`, `extension/capture.test.mjs` |
