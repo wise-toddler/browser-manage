@@ -49,16 +49,18 @@ def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | 
     return None, r.get("warning")
 
 
-def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> dict | None:
-    """A Sheets dialog that came up (closed or accepted here), as {text, warning, accepted}, else None."""
-    r = send_extension_command("runScript", {"tabId": tab_id, "code": DIALOG_JS % ("true" if accept_warning else "false")}, timeout=ACTION_TIMEOUT_S, profile=profile)
-    return r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else None
+def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> tuple[dict | None, str | None]:
+    """(A Sheets dialog that came up, closed or accepted here, as {text, warning, accepted}, else None; the check's 'Error: ...' or None)."""
+    d, err = _js(tab_id, profile, DIALOG_JS % ("true" if accept_warning else "false"))
+    return (d if isinstance(d, dict) else None), err
 
 
-def _js(tab_id: int, profile: str | None, code: str) -> Any:
-    """Run a small read-only snippet in the tab; its result, else None."""
+def _js(tab_id: int, profile: str | None, code: str) -> tuple[Any, str | None]:
+    """Run a small snippet in the tab: (its result, None), or (None, its 'Error: ...' text: allowlist, debugger, a throw)."""
     r = send_extension_command("runScript", {"tabId": tab_id, "code": code}, timeout=ACTION_TIMEOUT_S, profile=profile)
-    return r.get("result") if isinstance(r, dict) else None
+    if (err := ext_error(r, dict)):
+        return None, err
+    return r.get("result"), None
 
 
 def _norm(ref: object) -> str:
@@ -68,22 +70,32 @@ def _norm(ref: object) -> str:
 
 def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: bool) -> dict | None:
     """Select ref via the name box, verified before and after Enter, then type value; why it stopped (dict), else None."""
-    def name_box() -> str:
-        return _norm(_js(tab_id, profile, "return document.querySelector('#t-name-box').value"))
+    def name_box() -> tuple[str, str | None]:
+        value, err = _js(tab_id, profile, "return document.querySelector('#t-name-box').value")
+        return _norm(value), err
     # Cancel any cell edit left open (it would carry its text into the next cell)
     if (err := _act(tab_id, profile, action="key", key="Escape")[0]):
         return {"failed": f"Escape (to close any open edit) failed: {err}; nothing typed"}
     if (err := _act(tab_id, profile, action="type", selector="#t-name-box", clear=True, text=ref)[0]):
         return {"failed": f"typing {ref} into the name box failed: {err}; nothing typed"}
-    if name_box() != _norm(ref):
-        # The keys went somewhere else (an open cell editor took them): cancel that edit, write nothing
+    box, err = name_box()
+    if err or box != _norm(ref):
+        # The keys went somewhere else (an open cell editor took them), or where they went can't be read: cancel that edit, write nothing
         _act(tab_id, profile, action="key", key="Escape")
+        if err:
+            return {"failed": f"reading the name box failed: {err}; nothing typed"}
         return {"aborted": f"the name box didn't take {ref} (keys went elsewhere); nothing typed"}
     if (err := _act(tab_id, profile, action="key", key="Enter")[0]):
         return {"failed": f"Enter in the name box failed: {err}; nothing typed"}
-    if (d := _dialog(tab_id, profile, False)):
+    d, err = _dialog(tab_id, profile, False)
+    if err:
+        return {"failed": f"checking for a Sheets dialog failed: {err}; nothing typed"}
+    if d:
         return {"dialog": d}
-    if (now := name_box()) != _norm(ref):
+    now, err = name_box()
+    if err:
+        return {"failed": f"reading the name box failed: {err}; nothing typed"}
+    if now != _norm(ref):
         # Sheets picked another cell (a filter hides the row, or a merge): typing now would write the wrong cell
         if not CELL_RE.match(now):
             # The name box names a range instead of showing an address: a named range covers this cell
@@ -94,7 +106,10 @@ def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: 
     if err:
         _act(tab_id, profile, action="key", key="Escape")
         return {"failed": f"opening the cell editor failed: {err}; edit cancelled, cell unchanged"}
-    held = _js(tab_id, profile, PASTE_JS % json.dumps(value))
+    held, err = _js(tab_id, profile, PASTE_JS % json.dumps(value))
+    if err:
+        _act(tab_id, profile, action="key", key="Escape")
+        return {"failed": f"pasting the value failed: {err}; edit cancelled, cell unchanged"}
     if not isinstance(held, str) or held.rstrip("\n") != value:
         # The editor doesn't hold exactly the value: cancel the edit so the cell keeps what it had
         _act(tab_id, profile, action="key", key="Escape")
@@ -102,7 +117,11 @@ def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: 
     if (err := _act(tab_id, profile, action="key", key="Enter")[0]):
         # The read-back tells whether the value landed anyway; the cell may still be in edit mode
         return {"failed": f"Enter to commit the cell failed: {err}"}
-    if (d := _dialog(tab_id, profile, accept)):
+    d, err = _dialog(tab_id, profile, accept)
+    if err:
+        # The read-back tells whether the value landed anyway
+        return {"failed": f"checking for a Sheets dialog after Enter failed: {err}"}
+    if d:
         return None if d.get("accepted") else {"dialog": d}
     return {"note": note} if note else None
 
@@ -167,8 +186,12 @@ async def browser_sheets_write(args: dict) -> list:
         return fail(f"Error: tab {tab_id} isn't a Google Sheet ({url[:80]})")
     gid = (GID_RE.search(url) or [None, None])[1]
 
-    # A basic filter hides rows; the name box can't select a hidden cell (it jumps to the next visible one)
-    filter_on = _js(tab_id, profile, "const t = document.querySelector('#t-autofilter-toggle'); return !!t && t.getAttribute('aria-pressed') === 'true'") is True
+    # A basic filter hides rows; the name box can't select a hidden cell (it jumps to the next visible one). The first
+    # snippet: one the page refuses (script allowlist, no debugger) stops here, before anything is typed
+    filter_on, err = _js(tab_id, profile, "const t = document.querySelector('#t-autofilter-toggle'); return !!t && t.getAttribute('aria-pressed') === 'true'")
+    if err:
+        return fail(f"{err} (checking the sheet before writing; nothing written)")
+    filter_on = filter_on is True
     pending, got, stops = list(cells), {}, {}
     accept = bool(args.get("accept_protection_warning"))
     for _ in range(2):
