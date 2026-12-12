@@ -1268,7 +1268,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797094025946.691,
+        "timestamp": 1797097495407.938,
         "features": {
          "ageMinutes": 1.0,
          "idleMinutes": 1.0,
@@ -1292,7 +1292,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797093965946.691,
+        "timestamp": 1797097435407.938,
         "features": {
          "ageMinutes": 2.0,
          "idleMinutes": 2.0,
@@ -1316,7 +1316,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797093905946.691,
+        "timestamp": 1797097375407.938,
         "features": {
          "ageMinutes": 3.0,
          "idleMinutes": 3.0,
@@ -1340,7 +1340,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797093845946.691,
+        "timestamp": 1797097315407.938,
         "features": {
          "ageMinutes": 4.0,
          "idleMinutes": 4.0,
@@ -1364,7 +1364,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797093785946.691,
+        "timestamp": 1797097255407.938,
         "features": {
          "ageMinutes": 5.0,
          "idleMinutes": 5.0,
@@ -1388,7 +1388,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797093725946.691,
+        "timestamp": 1797097195407.938,
         "features": {
          "ageMinutes": 6.0,
          "idleMinutes": 6.0,
@@ -1412,7 +1412,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797093665946.691,
+        "timestamp": 1797097135407.938,
         "features": {
          "ageMinutes": 7.0,
          "idleMinutes": 7.0,
@@ -1436,7 +1436,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797093605946.691,
+        "timestamp": 1797097075407.938,
         "features": {
          "ageMinutes": 1.0,
          "idleMinutes": 1.0,
@@ -1460,7 +1460,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797093545946.691,
+        "timestamp": 1797097015407.938,
         "features": {
          "ageMinutes": 2.0,
          "idleMinutes": 2.0,
@@ -1484,7 +1484,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797093485946.691,
+        "timestamp": 1797096955407.938,
         "features": {
          "ageMinutes": 3.0,
          "idleMinutes": 3.0,
@@ -1508,7 +1508,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797093425946.691,
+        "timestamp": 1797096895407.938,
         "features": {
          "ageMinutes": 4.0,
          "idleMinutes": 4.0,
@@ -1532,7 +1532,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797093365946.691,
+        "timestamp": 1797096835407.938,
         "features": {
          "ageMinutes": 5.0,
          "idleMinutes": 5.0,
@@ -1556,7 +1556,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797093305946.691,
+        "timestamp": 1797096775407.938,
         "features": {
          "ageMinutes": 6.0,
          "idleMinutes": 6.0,
@@ -1580,7 +1580,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797093245946.691,
+        "timestamp": 1797096715407.938,
         "features": {
          "ageMinutes": 7.0,
          "idleMinutes": 7.0,
@@ -1604,7 +1604,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797093185946.691,
+        "timestamp": 1797096655407.938,
         "features": {
          "ageMinutes": 1.0,
          "idleMinutes": 1.0,
@@ -1628,7 +1628,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797093125946.691,
+        "timestamp": 1797096595407.938,
         "features": {
          "ageMinutes": 2.0,
          "idleMinutes": 2.0,
@@ -1652,7 +1652,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797093065946.691,
+        "timestamp": 1797096535407.938,
         "features": {
          "ageMinutes": 3.0,
          "idleMinutes": 3.0,
@@ -1676,7 +1676,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797093005946.691,
+        "timestamp": 1797096475407.938,
         "features": {
          "ageMinutes": 4.0,
          "idleMinutes": 4.0,
@@ -1700,7 +1700,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797092945946.691,
+        "timestamp": 1797096415407.938,
         "features": {
          "ageMinutes": 5.0,
          "idleMinutes": 5.0,
@@ -1724,7 +1724,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797092885946.691,
+        "timestamp": 1797096355407.938,
         "features": {
          "ageMinutes": 6.0,
          "idleMinutes": 6.0,
@@ -1748,7 +1748,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797092825946.691,
+        "timestamp": 1797096295407.938,
         "features": {
          "ageMinutes": 7.0,
          "idleMinutes": 7.0,
@@ -1772,7 +1772,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797092765946.691,
+        "timestamp": 1797096235407.938,
         "features": {
          "ageMinutes": 1.0,
          "idleMinutes": 1.0,
@@ -1796,7 +1796,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797092705946.691,
+        "timestamp": 1797096175407.938,
         "features": {
          "ageMinutes": 2.0,
          "idleMinutes": 2.0,
@@ -1820,7 +1820,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797092645946.691,
+        "timestamp": 1797096115407.938,
         "features": {
          "ageMinutes": 3.0,
          "idleMinutes": 3.0,
@@ -1844,7 +1844,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797092585946.691,
+        "timestamp": 1797096055407.938,
         "features": {
          "ageMinutes": 4.0,
          "idleMinutes": 4.0,
@@ -1868,7 +1868,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797092525946.691,
+        "timestamp": 1797095995407.938,
         "features": {
          "ageMinutes": 5.0,
          "idleMinutes": 5.0,
@@ -1892,7 +1892,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797092465946.691,
+        "timestamp": 1797095935407.938,
         "features": {
          "ageMinutes": 6.0,
          "idleMinutes": 6.0,
@@ -1916,7 +1916,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797092405946.691,
+        "timestamp": 1797095875407.938,
         "features": {
          "ageMinutes": 7.0,
          "idleMinutes": 7.0,
@@ -1940,7 +1940,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797092345946.691,
+        "timestamp": 1797095815407.938,
         "features": {
          "ageMinutes": 1.0,
          "idleMinutes": 1.0,
@@ -1964,7 +1964,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797092285946.691,
+        "timestamp": 1797095755407.938,
         "features": {
          "ageMinutes": 2.0,
          "idleMinutes": 2.0,
@@ -1988,7 +1988,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797092225946.691,
+        "timestamp": 1797095695407.938,
         "features": {
          "ageMinutes": 3.0,
          "idleMinutes": 3.0,
@@ -2012,7 +2012,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797092165946.691,
+        "timestamp": 1797095635407.938,
         "features": {
          "ageMinutes": 4.0,
          "idleMinutes": 4.0,
@@ -2036,7 +2036,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797092105946.691,
+        "timestamp": 1797095575407.938,
         "features": {
          "ageMinutes": 5.0,
          "idleMinutes": 5.0,
@@ -2060,7 +2060,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797092045946.691,
+        "timestamp": 1797095515407.938,
         "features": {
          "ageMinutes": 6.0,
          "idleMinutes": 6.0,
@@ -2084,7 +2084,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797091985946.691,
+        "timestamp": 1797095455407.938,
         "features": {
          "ageMinutes": 7.0,
          "idleMinutes": 7.0,
@@ -2108,7 +2108,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797091925946.691,
+        "timestamp": 1797095395407.938,
         "features": {
          "ageMinutes": 1.0,
          "idleMinutes": 1.0,
@@ -2132,7 +2132,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797091865946.691,
+        "timestamp": 1797095335407.938,
         "features": {
          "ageMinutes": 2.0,
          "idleMinutes": 2.0,
@@ -2156,7 +2156,7 @@
         "outcome": "closed",
         "source": "manual",
         "domain": "github.com",
-        "timestamp": 1797091805946.691,
+        "timestamp": 1797095275407.938,
         "features": {
          "ageMinutes": 3.0,
          "idleMinutes": 3.0,
@@ -2180,7 +2180,7 @@
         "outcome": "kept",
         "source": "cleanup",
         "domain": "docs.example.com",
-        "timestamp": 1797091745946.691,
+        "timestamp": 1797095215407.938,
         "features": {
          "ageMinutes": 4.0,
          "idleMinutes": 4.0,
@@ -2204,7 +2204,7 @@
         "outcome": "closed",
         "source": "extension",
         "domain": "github.com",
-        "timestamp": 1797091685946.691,
+        "timestamp": 1797095155407.938,
         "features": {
          "ageMinutes": 5.0,
          "idleMinutes": 5.0,

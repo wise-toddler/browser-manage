@@ -43,7 +43,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpenxeacz4/nope"
+     "<TMP>/tmp70_3zrf9/nope"
     ],
     "ref": 1,
     "profile": "work"
@@ -63,7 +63,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpenxeacz4/nope": {
+    "<TMP>/tmp70_3zrf9/nope": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -71,12 +71,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: not a file: <TMP>/tmpenxeacz4/nope"
+     "Error: not a file: <TMP>/tmp70_3zrf9/nope"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tmpenxeacz4/nope": {
+     "<TMP>/tmp70_3zrf9/nope": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -90,7 +90,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpenxeacz4/s.txt"
+     "<TMP>/tmp70_3zrf9/s.txt"
     ],
     "profile": "work"
    },
@@ -109,7 +109,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpenxeacz4/s.txt": {
+    "<TMP>/tmp70_3zrf9/s.txt": {
      "kind": "file",
      "mode": "0o644",
      "size": 2,
@@ -124,7 +124,7 @@
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tmpenxeacz4/s.txt": {
+     "<TMP>/tmp70_3zrf9/s.txt": {
       "kind": "file",
       "mode": "0o644",
       "size": 2,
@@ -172,7 +172,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpenxeacz4/s.txt"
+     "<TMP>/tmp70_3zrf9/s.txt"
     ],
     "ref": 7,
     "profile": "work"
@@ -192,7 +192,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpenxeacz4/s.txt": {
+    "<TMP>/tmp70_3zrf9/s.txt": {
      "kind": "file",
      "mode": "0o644",
      "size": 2,
@@ -220,7 +220,7 @@
       {
        "tabId": 5,
        "paths": [
-        "<TMP>/tmpenxeacz4/s.txt"
+        "<TMP>/tmp70_3zrf9/s.txt"
        ],
        "ref": 7,
        "selector": null,
@@ -240,7 +240,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tmpenxeacz4/s.txt": {
+     "<TMP>/tmp70_3zrf9/s.txt": {
       "kind": "file",
       "mode": "0o644",
       "size": 2,
@@ -256,7 +256,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpenxeacz4/s.txt"
+     "<TMP>/tmp70_3zrf9/s.txt"
     ],
     "ref": 7,
     "expect_text": "uploaded",
@@ -279,7 +279,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpenxeacz4/s.txt": {
+    "<TMP>/tmp70_3zrf9/s.txt": {
      "kind": "file",
      "mode": "0o644",
      "size": 2,
@@ -307,7 +307,7 @@
       {
        "tabId": 5,
        "paths": [
-        "<TMP>/tmpenxeacz4/s.txt"
+        "<TMP>/tmp70_3zrf9/s.txt"
        ],
        "ref": 7,
        "selector": null,
@@ -328,7 +328,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tmpenxeacz4/s.txt": {
+     "<TMP>/tmp70_3zrf9/s.txt": {
       "kind": "file",
       "mode": "0o644",
       "size": 2,
@@ -344,8 +344,8 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpenxeacz4/s.txt",
-     "<TMP>/tmpenxeacz4/b.bin"
+     "<TMP>/tmp70_3zrf9/s.txt",
+     "<TMP>/tmp70_3zrf9/b.bin"
     ],
     "selector": "#f",
     "profile": "work"
@@ -365,13 +365,13 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpenxeacz4/s.txt": {
+    "<TMP>/tmp70_3zrf9/s.txt": {
      "kind": "file",
      "mode": "0o644",
      "size": 2,
      "b64": "aGk="
     },
-    "<TMP>/tmpenxeacz4/b.bin": {
+    "<TMP>/tmp70_3zrf9/b.bin": {
      "kind": "file",
      "mode": "0o644",
      "size": 716801,
@@ -403,8 +403,8 @@
       {
        "tabId": 5,
        "paths": [
-        "<TMP>/tmpenxeacz4/s.txt",
-        "<TMP>/tmpenxeacz4/b.bin"
+        "<TMP>/tmp70_3zrf9/s.txt",
+        "<TMP>/tmp70_3zrf9/b.bin"
        ],
        "ref": null,
        "selector": "#f",
@@ -417,13 +417,13 @@
      ]
     ],
     "files": {
-     "<TMP>/tmpenxeacz4/b.bin": {
+     "<TMP>/tmp70_3zrf9/b.bin": {
       "kind": "file",
       "mode": "0o644",
       "size": 716801,
       "sha256": "97add94fab6937ec05ac777c5194cde3a54d21c5105c85bffb50ce35c523cc77"
      },
-     "<TMP>/tmpenxeacz4/s.txt": {
+     "<TMP>/tmp70_3zrf9/s.txt": {
       "kind": "file",
       "mode": "0o644",
       "size": 2,
@@ -439,7 +439,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "~/code/sandbox/scratch/browser-manage/quality/tmp-rw4/ws0/rec2/h-test_page_tools.py/tmp/tmpenxeacz4/s.txt"
+     "<~TMP>/tmp70_3zrf9/s.txt"
     ],
     "ref": 1,
     "profile": "work"
@@ -459,22 +459,55 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpenxeacz4/s.txt": {
+    "<TMP>/tmp70_3zrf9/s.txt": {
      "kind": "file",
      "mode": "0o644",
      "size": 2,
      "b64": "aGk="
     }
    },
-   "replies": [],
+   "replies": [
+    {
+     "action": "uploadFiles",
+     "reply": {
+      "ok": true,
+      "uploaded": 1,
+      "mode": "debugger"
+     }
+    }
+   ],
    "expect": {
     "content": [
-     "Error: not a file: ~/code/sandbox/scratch/browser-manage/quality/tmp-rw4/ws0/rec2/h-test_page_tools.py/tmp/tmpenxeacz4/s.txt"
+     "{\"ok\": true, \"uploaded\": 1, \"mode\": \"debugger\"}"
     ],
-    "is_error": true,
-    "calls": [],
+    "is_error": false,
+    "calls": [
+     [
+      "uploadFiles",
+      {
+       "tabId": 5,
+       "paths": [
+        "<TMP>/tmp70_3zrf9/s.txt"
+       ],
+       "ref": 1,
+       "selector": null,
+       "timeoutMs": 15000,
+       "paint": true,
+       "report": true,
+       "expectGone": false,
+       "files": [
+        {
+         "name": "s.txt",
+         "type": "text/plain",
+         "b64": "aGk="
+        }
+       ]
+      },
+      65.0
+     ]
+    ],
     "files": {
-     "<TMP>/tmpenxeacz4/s.txt": {
+     "<TMP>/tmp70_3zrf9/s.txt": {
       "kind": "file",
       "mode": "0o644",
       "size": 2,
@@ -490,7 +523,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpenxeacz4/s.txt"
+     "<TMP>/tmp70_3zrf9/s.txt"
     ],
     "ref": 1,
     "profile": "work"
@@ -510,7 +543,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpenxeacz4/s.txt": {
+    "<TMP>/tmp70_3zrf9/s.txt": {
      "kind": "file",
      "mode": "0o0",
      "size": 2,
@@ -520,12 +553,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: can't read <TMP>/tmpenxeacz4/s.txt: Permission denied"
+     "Error: can't read <TMP>/tmp70_3zrf9/s.txt: Permission denied"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tmpenxeacz4/s.txt": {
+     "<TMP>/tmp70_3zrf9/s.txt": {
       "kind": "file",
       "mode": "0o0",
       "size": 2,
@@ -541,7 +574,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpenxeacz4/b.bin"
+     "<TMP>/tmp70_3zrf9/b.bin"
     ],
     "ref": 1,
     "profile": "work"
@@ -561,7 +594,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpenxeacz4/b.bin": {
+    "<TMP>/tmp70_3zrf9/b.bin": {
      "kind": "file",
      "mode": "0o0",
      "size": 716800,
@@ -571,12 +604,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: can't read <TMP>/tmpenxeacz4/b.bin: Permission denied"
+     "Error: can't read <TMP>/tmp70_3zrf9/b.bin: Permission denied"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tmpenxeacz4/b.bin": {
+     "<TMP>/tmp70_3zrf9/b.bin": {
       "kind": "file",
       "mode": "0o0",
       "size": 716800,
@@ -592,7 +625,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpr2uwdmj5/.secret/id_rsa"
+     "<TMP>/tmp_et115vt/.secret/id_rsa"
     ],
     "ref": 1,
     "profile": "work"
@@ -612,7 +645,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpr2uwdmj5/.secret/id_rsa": {
+    "<TMP>/tmp_et115vt/.secret/id_rsa": {
      "kind": "file",
      "mode": "0o644",
      "size": 3,
@@ -622,12 +655,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: refusing to read <TMP>/tmpr2uwdmj5/.secret/id_rsa: it is hidden or inside a hidden folder (a path part starts with '.')"
+     "Error: refusing to read <TMP>/tmp_et115vt/.secret/id_rsa: it is hidden or inside a hidden folder (a path part starts with '.')"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tmpr2uwdmj5/.secret/id_rsa": {
+     "<TMP>/tmp_et115vt/.secret/id_rsa": {
       "kind": "file",
       "mode": "0o644",
       "size": 3,
@@ -643,7 +676,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpr2uwdmj5/.zshrc"
+     "<TMP>/tmp_et115vt/.zshrc"
     ],
     "ref": 1,
     "profile": "work"
@@ -663,7 +696,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpr2uwdmj5/.zshrc": {
+    "<TMP>/tmp_et115vt/.zshrc": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -671,12 +704,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: refusing to read <TMP>/tmpr2uwdmj5/.zshrc: it is hidden or inside a hidden folder (a path part starts with '.')"
+     "Error: refusing to read <TMP>/tmp_et115vt/.zshrc: it is hidden or inside a hidden folder (a path part starts with '.')"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tmpr2uwdmj5/.zshrc": {
+     "<TMP>/tmp_et115vt/.zshrc": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -690,7 +723,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpr2uwdmj5/innocent.txt"
+     "<TMP>/tmp_et115vt/innocent.txt"
     ],
     "ref": 1,
     "profile": "work"
@@ -710,22 +743,22 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpr2uwdmj5/innocent.txt": {
+    "<TMP>/tmp_et115vt/innocent.txt": {
      "kind": "symlink",
-     "target": "<TMP>/tmpr2uwdmj5/.secret/id_rsa"
+     "target": "<TMP>/tmp_et115vt/.secret/id_rsa"
     }
    },
    "replies": [],
    "expect": {
     "content": [
-     "Error: refusing to read <TMP>/tmpr2uwdmj5/innocent.txt: it is hidden or inside a hidden folder (a path part starts with '.')"
+     "Error: refusing to read <TMP>/tmp_et115vt/innocent.txt: it is hidden or inside a hidden folder (a path part starts with '.')"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tmpr2uwdmj5/innocent.txt": {
+     "<TMP>/tmp_et115vt/innocent.txt": {
       "kind": "symlink",
-      "target": "<TMP>/tmpr2uwdmj5/.secret/id_rsa"
+      "target": "<TMP>/tmp_et115vt/.secret/id_rsa"
      }
     }
    }
@@ -772,7 +805,7 @@
    "args": {
     "tab_id": 5,
     "paths": [
-     "<TMP>/tmpr2uwdmj5/sub/../.x"
+     "<TMP>/tmp_et115vt/sub/../.x"
     ],
     "ref": 1,
     "profile": "work"
@@ -792,7 +825,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tmpr2uwdmj5/sub/../.x": {
+    "<TMP>/tmp_et115vt/sub/../.x": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -800,12 +833,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: refusing to read <TMP>/tmpr2uwdmj5/sub/../.x: it is hidden or inside a hidden folder (a path part starts with '.')"
+     "Error: refusing to read <TMP>/tmp_et115vt/sub/../.x: it is hidden or inside a hidden folder (a path part starts with '.')"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tmpr2uwdmj5/sub/../.x": {
+     "<TMP>/tmp_et115vt/sub/../.x": {
       "kind": "missing",
       "parent": "dir"
      }

@@ -197,7 +197,7 @@ def cases_from(harvest: dict[str, Any], skipped: Counter[str]) -> list[dict[str,
         # Checkout files the call reads (an upload of a test file) become copies under <TMP>/root: the checkout changes
         args = _relocate(rec["args"], golden.ROOT, f"{tmp}/root")
         files = _relocate(rec["files"], golden.ROOT, f"{tmp}/root")
-        dirs = {"<RUN>": run, "<TMP>": tmp, "<ROOT>": golden.ROOT, "<HOME>": harvest["home"]}
+        dirs = golden.dirs_map(run, tmp, golden.ROOT, harvest["home"])
         args = golden.normalize(args, dirs)
         if isinstance(args, dict) and rec["tool"] not in PROFILE_FILTER_TOOLS and "profile" not in args:
             # Most BASE tests leave profile out (their fake transport ignores it); the real one needs it

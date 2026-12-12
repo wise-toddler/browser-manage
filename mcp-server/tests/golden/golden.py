@@ -17,7 +17,9 @@
 # A string of 64 KiB or more that repeats a short unit (size-limit cases) is stored as {"$repeat", "times", "tail"};
 # load_cases() expands it.
 # Paths are written with placeholders, replaced by the replaying run's own dirs: <RUN> (the run dir), <TMP> (a scratch dir
-# for the case's files), <ROOT> (the repo checkout), <HOME>. Random parts of the server's own file names are normalized.
+# for the case's files), <~TMP> (that same dir written ~/..., which tools expand), <ROOT> (the repo checkout), <HOME>.
+# Random parts of the server's own file names are normalized. A case using <~TMP> needs a <TMP> under HOME: a replay
+# whose scratch dir is elsewhere skips it (needs_home_tmp()).
 
 import base64
 import hashlib
@@ -31,7 +33,7 @@ from typing import Any
 GOLDEN_DIR = os.path.dirname(os.path.abspath(__file__))
 TOOLS_DIR = os.path.join(GOLDEN_DIR, "tools")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(GOLDEN_DIR)))
-PLACEHOLDERS = ("<RUN>", "<TMP>", "<ROOT>", "<HOME>")
+PLACEHOLDERS = ("<RUN>", "<TMP>", "<~TMP>", "<ROOT>", "<HOME>")
 TIMEOUT_ERROR = "timeout waiting for extension"
 # Files bigger than this aren't snapshotted with their bytes (only their size)
 SNAPSHOT_MAX_BYTES = 1 << 20
@@ -97,15 +99,29 @@ def load_cases(tool: str | None = None) -> list[dict[str, Any]]:
     return cases
 
 
+def home_form(path: str, home: str) -> str:
+    """path written ~/... when it is inside home, else '' (it has no such form)."""
+    rel = os.path.relpath(path, home)
+    return "" if rel == os.curdir or rel.startswith(os.pardir) else f"~/{rel}"
+
+
 def dirs_map(run: str, tmp: str, root: str = ROOT, home: str | None = None) -> dict[str, str]:
-    """placeholder -> real dir for one replaying run."""
-    return {"<RUN>": run, "<TMP>": tmp, "<ROOT>": root, "<HOME>": home or os.path.expanduser("~")}
+    """placeholder -> real dir for one replaying run ('' for <~TMP> when tmp is not under home)."""
+    home = home or os.path.expanduser("~")
+    return {"<RUN>": run, "<TMP>": tmp, "<~TMP>": home_form(tmp, home), "<ROOT>": root, "<HOME>": home}
+
+
+def needs_home_tmp(case: dict[str, Any]) -> bool:
+    """Whether the case writes its scratch dir as ~/... (a replay can run it only with a <TMP> under HOME)."""
+    return "<~TMP>" in json.dumps(case)
 
 
 def substitute(value: Any, dirs: dict[str, str]) -> Any:
     """value with every placeholder replaced by its real dir (strings anywhere inside lists and dicts, keys too)."""
     if isinstance(value, str):
         for ph, real in dirs.items():
+            if ph in value and not real:
+                raise ValueError(f"{ph} has no real form here (see needs_home_tmp)")
             value = value.replace(ph, real)
         return value
     if isinstance(value, list):

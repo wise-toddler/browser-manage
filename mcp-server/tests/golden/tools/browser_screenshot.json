@@ -375,7 +375,7 @@
    "tool": "browser_screenshot",
    "args": {
     "tab_id": 3,
-    "path": "<TMP>/tm-p2-0h7p_s2c/s.jpg",
+    "path": "<TMP>/tm-p2-1cq1enpl/s.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -393,7 +393,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-0h7p_s2c/s.jpg": {
+    "<TMP>/tm-p2-1cq1enpl/s.jpg": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -416,7 +416,7 @@
       "sha256": "17520b95f74cfe9a07a67d5a2629db31a646500ab8b4bd388adc13bdcf348f88",
       "len": 34440
      },
-     "Saved <TMP>/tm-p2-0h7p_s2c/s.jpg (25 KB, viewport)"
+     "Saved <TMP>/tm-p2-1cq1enpl/s.jpg (25 KB, viewport)"
     ],
     "is_error": false,
     "calls": [
@@ -431,7 +431,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-p2-0h7p_s2c/s.jpg": {
+     "<TMP>/tm-p2-1cq1enpl/s.jpg": {
       "kind": "file",
       "mode": "0o600",
       "size": 25829,
@@ -446,7 +446,7 @@
    "tool": "browser_screenshot",
    "args": {
     "tab_id": 3,
-    "path": "<TMP>/tm-p2-0h7p_s2c/s.jpg",
+    "path": "<TMP>/tm-p2-1cq1enpl/s.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -464,7 +464,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-0h7p_s2c/s.jpg": {
+    "<TMP>/tm-p2-1cq1enpl/s.jpg": {
      "kind": "file",
      "mode": "0o600",
      "size": 25829,
@@ -474,12 +474,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: <TMP>/tm-p2-0h7p_s2c/s.jpg already exists; pass overwrite=true to replace it"
+     "Error: <TMP>/tm-p2-1cq1enpl/s.jpg already exists; pass overwrite=true to replace it"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-p2-0h7p_s2c/s.jpg": {
+     "<TMP>/tm-p2-1cq1enpl/s.jpg": {
       "kind": "file",
       "mode": "0o600",
       "size": 25829,
@@ -494,7 +494,7 @@
    "tool": "browser_screenshot",
    "args": {
     "tab_id": 3,
-    "path": "<TMP>/tm-p2-0h7p_s2c/s.jpg",
+    "path": "<TMP>/tm-p2-1cq1enpl/s.jpg",
     "overwrite": true,
     "profile": "work"
    },
@@ -513,7 +513,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-0h7p_s2c/s.jpg": {
+    "<TMP>/tm-p2-1cq1enpl/s.jpg": {
      "kind": "file",
      "mode": "0o600",
      "size": 25829,
@@ -538,7 +538,7 @@
       "sha256": "130635296a5d1e91d4ae62bf77ef3e852f3098c17f8eb06c4f2609be53abe34d",
       "len": 34436
      },
-     "Saved <TMP>/tm-p2-0h7p_s2c/s.jpg (25 KB, viewport)"
+     "Saved <TMP>/tm-p2-1cq1enpl/s.jpg (25 KB, viewport)"
     ],
     "is_error": false,
     "calls": [
@@ -553,7 +553,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-p2-0h7p_s2c/s.jpg": {
+     "<TMP>/tm-p2-1cq1enpl/s.jpg": {
       "kind": "file",
       "mode": "0o600",
       "size": 25827,
@@ -568,7 +568,7 @@
    "tool": "browser_screenshot",
    "args": {
     "tab_id": 3,
-    "path": "<TMP>/tm-p2-0h7p_s2c/.hidden/s.jpg",
+    "path": "<TMP>/tm-p2-1cq1enpl/.hidden/s.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -586,7 +586,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-0h7p_s2c/.hidden/s.jpg": {
+    "<TMP>/tm-p2-1cq1enpl/.hidden/s.jpg": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -594,12 +594,12 @@
    "replies": [],
    "expect": {
     "content": [
-     "Error: refusing to write <TMP>/tm-p2-0h7p_s2c/.hidden/s.jpg: it is hidden or inside a hidden folder (a path part starts with '.')"
+     "Error: refusing to write <TMP>/tm-p2-1cq1enpl/.hidden/s.jpg: it is hidden or inside a hidden folder (a path part starts with '.')"
     ],
     "is_error": true,
     "calls": [],
     "files": {
-     "<TMP>/tm-p2-0h7p_s2c/.hidden/s.jpg": {
+     "<TMP>/tm-p2-1cq1enpl/.hidden/s.jpg": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -775,7 +775,7 @@
     "tab_id": 1,
     "full_page": true,
     "tile": true,
-    "path": "<TMP>/tm-p2-_u4m0uae/page.jpg",
+    "path": "<TMP>/tm-p2-y4s2bvr2/page.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -793,7 +793,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-_u4m0uae/page.jpg": {
+    "<TMP>/tm-p2-y4s2bvr2/page.jpg": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -859,7 +859,7 @@
       "sha256": "4bbae177af3e7282c593f5a146ab3442c8c9f7e5b3037a33b62fbbbb68971d1c",
       "len": 34440
      },
-     "Full page 3500px in 3 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-_u4m0uae/page_1.jpg (25 KB)\ntile 2: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/page_2.jpg (25 KB)\ntile 3: y 2000-3000 → <TMP>/tm-p2-_u4m0uae/page_3.jpg (25 KB)\ntile 4 failed at y=3000: No tab with id: 1"
+     "Full page 3500px in 3 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-y4s2bvr2/page_1.jpg (25 KB)\ntile 2: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/page_2.jpg (25 KB)\ntile 3: y 2000-3000 → <TMP>/tm-p2-y4s2bvr2/page_3.jpg (25 KB)\ntile 4 failed at y=3000: No tab with id: 1"
     ],
     "is_error": false,
     "calls": [
@@ -904,7 +904,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-p2-_u4m0uae/page.jpg": {
+     "<TMP>/tm-p2-y4s2bvr2/page.jpg": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -919,7 +919,7 @@
     "tab_id": 1,
     "full_page": true,
     "tile": true,
-    "path": "<TMP>/tm-p2-_u4m0uae/even.jpg",
+    "path": "<TMP>/tm-p2-y4s2bvr2/even.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -937,7 +937,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-_u4m0uae/even.jpg": {
+    "<TMP>/tm-p2-y4s2bvr2/even.jpg": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -980,7 +980,7 @@
       "sha256": "4bbae177af3e7282c593f5a146ab3442c8c9f7e5b3037a33b62fbbbb68971d1c",
       "len": 34440
      },
-     "Full page 2000px in 2 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-_u4m0uae/even_1.jpg (25 KB)\ntile 2: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/even_2.jpg (25 KB)"
+     "Full page 2000px in 2 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-y4s2bvr2/even_1.jpg (25 KB)\ntile 2: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/even_2.jpg (25 KB)"
     ],
     "is_error": false,
     "calls": [
@@ -1005,7 +1005,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-p2-_u4m0uae/even.jpg": {
+     "<TMP>/tm-p2-y4s2bvr2/even.jpg": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -1020,7 +1020,7 @@
     "tab_id": 1,
     "full_page": true,
     "tile": true,
-    "path": "<TMP>/tm-p2-_u4m0uae/feed.jpg",
+    "path": "<TMP>/tm-p2-y4s2bvr2/feed.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -1038,7 +1038,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-_u4m0uae/feed.jpg": {
+    "<TMP>/tm-p2-y4s2bvr2/feed.jpg": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -1217,7 +1217,7 @@
       "sha256": "4bbae177af3e7282c593f5a146ab3442c8c9f7e5b3037a33b62fbbbb68971d1c",
       "len": 34440
      },
-     "Full page 50000px in 10 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-_u4m0uae/feed_1.jpg (25 KB)\ntile 2: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/feed_2.jpg (25 KB)\ntile 3: y 2000-3000 → <TMP>/tm-p2-_u4m0uae/feed_3.jpg (25 KB)\ntile 4: y 3000-4000 → <TMP>/tm-p2-_u4m0uae/feed_4.jpg (25 KB)\ntile 5: y 4000-5000 → <TMP>/tm-p2-_u4m0uae/feed_5.jpg (25 KB)\ntile 6: y 5000-6000 → <TMP>/tm-p2-_u4m0uae/feed_6.jpg (25 KB)\ntile 7: y 6000-7000 → <TMP>/tm-p2-_u4m0uae/feed_7.jpg (25 KB)\ntile 8: y 7000-8000 → <TMP>/tm-p2-_u4m0uae/feed_8.jpg (25 KB)\ntile 9: y 8000-9000 → <TMP>/tm-p2-_u4m0uae/feed_9.jpg (25 KB)\ntile 10: y 9000-10000 → <TMP>/tm-p2-_u4m0uae/feed_10.jpg (25 KB)\nstopped at 10 tiles (10000 of 50000px); use clip/selector for the rest"
+     "Full page 50000px in 10 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-y4s2bvr2/feed_1.jpg (25 KB)\ntile 2: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/feed_2.jpg (25 KB)\ntile 3: y 2000-3000 → <TMP>/tm-p2-y4s2bvr2/feed_3.jpg (25 KB)\ntile 4: y 3000-4000 → <TMP>/tm-p2-y4s2bvr2/feed_4.jpg (25 KB)\ntile 5: y 4000-5000 → <TMP>/tm-p2-y4s2bvr2/feed_5.jpg (25 KB)\ntile 6: y 5000-6000 → <TMP>/tm-p2-y4s2bvr2/feed_6.jpg (25 KB)\ntile 7: y 6000-7000 → <TMP>/tm-p2-y4s2bvr2/feed_7.jpg (25 KB)\ntile 8: y 7000-8000 → <TMP>/tm-p2-y4s2bvr2/feed_8.jpg (25 KB)\ntile 9: y 8000-9000 → <TMP>/tm-p2-y4s2bvr2/feed_9.jpg (25 KB)\ntile 10: y 9000-10000 → <TMP>/tm-p2-y4s2bvr2/feed_10.jpg (25 KB)\nstopped at 10 tiles (10000 of 50000px); use clip/selector for the rest"
     ],
     "is_error": false,
     "calls": [
@@ -1322,7 +1322,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-p2-_u4m0uae/feed.jpg": {
+     "<TMP>/tm-p2-y4s2bvr2/feed.jpg": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -1337,7 +1337,7 @@
     "tab_id": 1,
     "full_page": true,
     "tile": true,
-    "path": "<TMP>/tm-p2-_u4m0uae/odd.jpg",
+    "path": "<TMP>/tm-p2-y4s2bvr2/odd.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -1355,7 +1355,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-_u4m0uae/odd.jpg": {
+    "<TMP>/tm-p2-y4s2bvr2/odd.jpg": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -1388,7 +1388,7 @@
       "sha256": "4bbae177af3e7282c593f5a146ab3442c8c9f7e5b3037a33b62fbbbb68971d1c",
       "len": 34440
      },
-     "Full page 50000px in 1 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-_u4m0uae/odd_1.jpg (25 KB)\ntile 2 failed at y=1000: the answer lacks pageHeight/tileY/tileHeight"
+     "Full page 50000px in 1 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-y4s2bvr2/odd_1.jpg (25 KB)\ntile 2 failed at y=1000: the answer lacks pageHeight/tileY/tileHeight"
     ],
     "is_error": false,
     "calls": [
@@ -1413,7 +1413,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-p2-_u4m0uae/odd.jpg": {
+     "<TMP>/tm-p2-y4s2bvr2/odd.jpg": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -1428,7 +1428,7 @@
     "tab_id": 1,
     "full_page": true,
     "tile": true,
-    "path": "<TMP>/tm-p2-_u4m0uae/bad.jpg",
+    "path": "<TMP>/tm-p2-y4s2bvr2/bad.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -1446,7 +1446,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-_u4m0uae/bad.jpg": {
+    "<TMP>/tm-p2-y4s2bvr2/bad.jpg": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -1478,7 +1478,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-p2-_u4m0uae/bad.jpg": {
+     "<TMP>/tm-p2-y4s2bvr2/bad.jpg": {
       "kind": "missing",
       "parent": "dir"
      }
@@ -1493,7 +1493,7 @@
     "tab_id": 1,
     "full_page": true,
     "tile": true,
-    "path": "<TMP>/tm-p2-_u4m0uae/taken.jpg",
+    "path": "<TMP>/tm-p2-y4s2bvr2/taken.jpg",
     "profile": "work"
    },
    "profiles": [
@@ -1511,7 +1511,7 @@
     "monotonic": 1000.0
    },
    "files": {
-    "<TMP>/tm-p2-_u4m0uae/taken.jpg": {
+    "<TMP>/tm-p2-y4s2bvr2/taken.jpg": {
      "kind": "missing",
      "parent": "dir"
     }
@@ -1690,7 +1690,7 @@
       "sha256": "4bbae177af3e7282c593f5a146ab3442c8c9f7e5b3037a33b62fbbbb68971d1c",
       "len": 34440
      },
-     "Full page 3000px in 10 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-_u4m0uae/taken_1.jpg (25 KB)\ntile 2: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_2.jpg (25 KB)\ntile 3: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_3.jpg (25 KB)\ntile 4: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_4.jpg (25 KB)\ntile 5: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_5.jpg (25 KB)\ntile 6: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_6.jpg (25 KB)\ntile 7: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_7.jpg (25 KB)\ntile 8: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_8.jpg (25 KB)\ntile 9: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_9.jpg (25 KB)\ntile 10: y 1000-2000 → <TMP>/tm-p2-_u4m0uae/taken_10.jpg (25 KB)\nstopped at 10 tiles (2000 of 3000px); use clip/selector for the rest"
+     "Full page 3000px in 10 tile(s):\ntile 1: y 0-1000 → <TMP>/tm-p2-y4s2bvr2/taken_1.jpg (25 KB)\ntile 2: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_2.jpg (25 KB)\ntile 3: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_3.jpg (25 KB)\ntile 4: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_4.jpg (25 KB)\ntile 5: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_5.jpg (25 KB)\ntile 6: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_6.jpg (25 KB)\ntile 7: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_7.jpg (25 KB)\ntile 8: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_8.jpg (25 KB)\ntile 9: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_9.jpg (25 KB)\ntile 10: y 1000-2000 → <TMP>/tm-p2-y4s2bvr2/taken_10.jpg (25 KB)\nstopped at 10 tiles (2000 of 3000px); use clip/selector for the rest"
     ],
     "is_error": false,
     "calls": [
@@ -1795,7 +1795,7 @@
      ]
     ],
     "files": {
-     "<TMP>/tm-p2-_u4m0uae/taken.jpg": {
+     "<TMP>/tm-p2-y4s2bvr2/taken.jpg": {
       "kind": "missing",
       "parent": "dir"
      }
