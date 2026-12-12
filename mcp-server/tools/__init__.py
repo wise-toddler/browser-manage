@@ -327,7 +327,7 @@ def ext_result(result: Any) -> list:
 
 
 def unwrap(value: Any, kind: type) -> Any:
-    """Extension learning endpoints answer {data: ...}; return the inner value, or an empty `kind` on error."""
+    """Extension learning endpoints answer {data: ...}; return the inner value, or an empty `kind` (check ext_error first)."""
     if isinstance(value, dict) and 'data' in value:
         value = value['data']
     if not isinstance(value, kind) or (isinstance(value, dict) and 'error' in value):

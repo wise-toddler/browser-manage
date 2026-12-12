@@ -6,17 +6,22 @@ from typing import Any
 from analysis import (COLD_START_DECISIONS, DISPOSE_THRESHOLD, HIGH_CONFIDENCE_DECISIONS, categorize_tabs,
                       extract_features_server_side, predict_dispose_probability)
 from ipc import send_extension_command
-from tools import tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
+from tools import Failed, tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
 
 
-def learning_data(profile: str | None) -> tuple[list[dict], dict, dict]:
-    """Decision log, domain stats and tab tracking for a profile, unwrapped from the extension's {data: ...}."""
-    decisions = unwrap(send_extension_command("getDecisionLog", {}, profile=profile), list)
-    return (
-        [d for d in decisions if isinstance(d, dict)],
-        unwrap(send_extension_command("getDomainStats", {}, profile=profile), dict),
-        unwrap(send_extension_command("getTabTracking", {}, profile=profile), dict),
-    )
+def learning_data(profile: str | None) -> tuple[list[dict], dict, dict] | Failed:
+    """Decision log, domain stats and tab tracking for a profile, unwrapped from the extension's {data: ...}; Failed if a read failed."""
+    out = []
+    for read, kind in ((lambda: send_extension_command("getDecisionLog", {}, profile=profile), list),
+                       (lambda: send_extension_command("getDomainStats", {}, profile=profile), dict),
+                       (lambda: send_extension_command("getTabTracking", {}, profile=profile), dict)):
+        r = read()
+        # A failed read is an error, never empty data: that would pass for a cold start
+        if (err := ext_error(r)):
+            return fail(err, r)
+        out.append(unwrap(r, kind))
+    decisions, domain_stats, tab_tracking = out
+    return [d for d in decisions if isinstance(d, dict)], domain_stats, tab_tracking
 
 
 def predict_tabs(tabs: list[dict], decision_log: list[dict], domain_stats: dict, tab_tracking: dict) -> Iterator[tuple[dict, dict, dict]]:
@@ -38,11 +43,15 @@ async def smart_cleanup(args: dict) -> list:
     if (err := ext_error(tabs, list)):
         return fail(err, tabs)
     tabs = tab_list(tabs)
-    decision_log, domain_stats, tab_tracking = learning_data(profile)
+    learned = learning_data(profile)
     cats = categorize_tabs(tabs, check_prs=args.get("check_prs", True))
     # Build summary with IDs for easy closing
     safe_to_close = []
     report: dict[str, Any] = {"total": len(tabs)}
+    # The categories don't need the learning data; without it the report only lacks predictions, and says so
+    if isinstance(learned, Failed):
+        report["warnings"] = [f"no predictions: {learned[0].text}"]
+    decision_log, domain_stats, tab_tracking = ([], {}, {}) if isinstance(learned, Failed) else learned
     for cat in ['merged_prs', 'closed_prs', 'signin_pages', 'new_tabs', 'search_results', 'one_time', 'duplicates']:
         items = cats[cat]
         if items:
@@ -100,11 +109,14 @@ async def get_predictions(args: dict) -> list:
     if (err := ext_error(tabs, list)):
         return fail(err, tabs)
     tabs = tab_list(tabs)
+    learned = learning_data(profile)
+    if isinstance(learned, Failed):
+        return learned
     predictions = [
         {'id': t['id'], 'title': t.get('title', '')[:60], 'domain': f.get('domain', ''),
          'dispose_probability': p.get('probability'), 'confidence': p.get('confidence'),
          'total_decisions': p.get('total_decisions'), 'top_features': p.get('top_features')}
-        for t, f, p in predict_tabs(tabs, *learning_data(profile))
+        for t, f, p in predict_tabs(tabs, *learned)
     ]
     predictions.sort(key=lambda x: x.get('dispose_probability') or 0, reverse=True)
     return as_json(predictions)

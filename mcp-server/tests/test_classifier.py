@@ -14,7 +14,7 @@ sys.path.insert(0, SERVER_DIR)
 import analysis  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.learning as learning  # noqa: E402
-from tools import dispatch  # noqa: E402
+from tools import Failed, dispatch  # noqa: E402
 
 NOW_MS = 600000
 
@@ -115,6 +115,16 @@ def main():
     preds = json.loads(asyncio.run(dispatch("browser_get_predictions", {"profile": "p"}))[0].text)
     assert all(p["dispose_probability"] is None and p["confidence"] == "cold_start" for p in preds), preds
     print("PASS browser_get_predictions sorted by probability; smart_cleanup lists only > 0.6; cold start passes through")
+
+    # A learning read that fails is never a quiet cold start: predictions fail with its error, cleanup says it has none
+    answers["getDomainStats"] = {"error": "getDomainStats got no answer within 10s", "retryable": True}
+    out = asyncio.run(dispatch("browser_get_predictions", {"profile": "p"}))
+    assert isinstance(out, Failed) and out[0].text == "Error: getDomainStats got no answer within 10s", out
+    assert json.loads(out[1].text) == {"retryable": True}, out
+    report = json.loads(asyncio.run(dispatch("browser_smart_cleanup", {"profile": "p", "check_prs": False}))[0].text)
+    assert report["warnings"] == ["no predictions: Error: getDomainStats got no answer within 10s"] and "predicted_disposable" not in report, report
+    assert report["total"] == 2 and "safe_to_close_ids" in report, report
+    print("PASS a failed learning read fails predictions and leaves cleanup without them, with a warning")
 
 
 if __name__ == "__main__":
