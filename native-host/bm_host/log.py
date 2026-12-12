@@ -7,6 +7,7 @@ import contextlib
 import os
 import time
 from collections.abc import Callable
+from typing import cast
 
 # A log past this size is moved to <log>.1, replacing the older one (it gets a line per extension message, and a host
 # can run for weeks)
@@ -22,8 +23,10 @@ def shown(value: object) -> str:
 
 
 def shown_name(value: object) -> str:
-    """An action name as a log line shows it: a short string as is, anything else as shown() gives it."""
-    return value if isinstance(value, str) and len(value) <= SHOWN_MAX_CHARS else shown(value)
+    """An action name as a log line shows it: a short printable string as is, anything else as shown() gives it."""
+    # Printable only: a newline or another control character in a name could forge a log line of its own
+    ok = isinstance(value, str) and len(value) <= SHOWN_MAX_CHARS and value.isprintable()
+    return cast(str, value) if ok else shown(value)
 
 
 class Log:

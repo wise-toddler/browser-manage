@@ -19,7 +19,7 @@ from bm_shared.contract import HEARTBEAT_S, MAX_TO_EXTENSION_BYTES
 from .clients import ClientHub
 from .link import ExtensionLink
 from .listener import Listener
-from .log import Log, shown, shown_name
+from .log import Log, shown
 from .pending import Pending
 from .registry import RegistryFile
 
@@ -146,7 +146,8 @@ class Host:
             return
         # Sending it would make the browser close the port: refuse this one request, keep the port for the rest (H4)
         self.pending.pop(rid)
-        self.log.line(f"Refused a {shown_name(req.get('action'))} request over {MAX_TO_EXTENSION_BYTES} bytes")
+        # repr, as BASE logged it: a client's action is any string, a newline in it included
+        self.log.line(f"Refused a {shown(req.get('action'))} request over {MAX_TO_EXTENSION_BYTES} bytes")
         self.clients.reply(conn, req.get("id"), {"error": REQUEST_TOO_LARGE, "retryable": False})
 
     def _client_gone(self, conn: socket.socket) -> None:
