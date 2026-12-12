@@ -310,8 +310,9 @@ def test_shot_tiles():
         plan.update(height=50_000)
         sent.clear()
         out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "feed.jpg")})
-        assert len(images(out)) == capture.MAX_TILES and len(sent) == capture.MAX_TILES, (len(images(out)), sent)
-        assert texts(out)[0].endswith(f"stopped at {capture.MAX_TILES} tiles ({capture.MAX_TILES * 1000} of 50000px); use clip/selector for the rest"), texts(out)
+        # 10 tiles, written out: a changed cap (each tile is an extension call and an image in the reply) changes this test too
+        assert len(images(out)) == 10 and len(sent) == 10, (len(images(out)), sent)
+        assert texts(out)[0].endswith("stopped at 10 tiles (10000 of 50000px); use clip/selector for the rest"), texts(out)
         # A later tile answer without the numbers to step by ends the loop; a first one without them fails the call
         plan[1000] = {"data": shot, "format": "jpeg"}
         out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "odd.jpg")})
@@ -402,6 +403,11 @@ def test_debug_output():
     out = run("browser_read_network", {"tab_id": 1, "out_path": p})
     assert isinstance(out, tools.Failed) and texts(out)[0].startswith("Error: out_path needs request_id"), texts(out)
     assert len(CALLS) == n and not os.path.exists(p), CALLS[n:]
+    # A path the policy refuses is refused before the extension is asked for the (up to 60 MB) body
+    for bad in ("net.json", os.path.join(os.path.dirname(p), "no-such-dir", "net.json")):
+        out = run("browser_read_network", {"tab_id": 1, "request_id": "r1", "out_path": bad})
+        assert isinstance(out, tools.Failed) and texts(out)[0].startswith("Error: out_path must be an absolute path"), (bad, texts(out))
+    assert len(CALLS) == n, CALLS[n:]
     assert texts(run("browser_debug", {"tab_id": 13, "action": "start"}))[0].startswith("Error: Console/network capture needs the debugger")
     assert json.loads(texts(run("browser_debug", {"tab_id": 1, "action": "start", "reload": True}))[0]) == {"capturing": True, "started": True}
     sent = [c for c in CALLS if c[0] == "debugCapture"][-1][1]

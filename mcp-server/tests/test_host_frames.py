@@ -1,12 +1,14 @@
 """Host frame reassembly from split stdin chunks, in-process. Run: cd mcp-server && uv run python3 tests/test_host_frames.py"""
 
 import errno
+import io
 import json
 import os
 import socket
 import struct
 import sys
 import tempfile
+import types
 
 # Must be set before host import: it reads it once, so the log lands here and never in the live run dir
 os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-frames-")
@@ -46,6 +48,20 @@ def main():
     except SystemExit as e:
         assert e.code == 1, e.code
     print("PASS a frame length past 64MB (corrupt stream) exits instead of stalling every reply")
+
+    # The browser closes the port on a message to the extension over 1 MiB: exactly 1 MiB is sent, one byte more refused
+    stdout = sys.stdout
+    try:
+        for extra, sent in ((0, True), (1, False)):
+            out = io.BytesIO()
+            sys.stdout = types.SimpleNamespace(buffer=out)
+            msg = {"id": "s1-1", "action": "echo", "payload": ""}
+            msg["payload"] = "x" * (host.MAX_TO_EXTENSION_BYTES - len(json.dumps(msg).encode()) + extra)
+            assert host.send_message(msg) is sent, extra
+            assert out.getvalue() == (frame(msg) if sent else b""), (extra, len(out.getvalue()))
+    finally:
+        sys.stdout = stdout
+    print("PASS a message of exactly 1 MiB goes to the extension; one byte more is refused")
 
     class Refusing:
         """A listener whose accept fails like a process out of file descriptors."""
