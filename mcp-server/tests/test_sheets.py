@@ -51,7 +51,8 @@ class FakeSheet:
         self.calls.append((action, payload, profile))
         if action == "getTabs":
             return [{"id": 4, "url": "https://example.com/"}, {"id": TAB, "url": URL},
-                    {"id": 6, "url": "https://evil.test/r?to=docs.google.com/spreadsheets/d/SHEET_1/edit"}]
+                    {"id": 6, "url": "https://evil.test/r?to=docs.google.com/spreadsheets/d/SHEET_1/edit"},
+                    {"id": 7, "url": "https://docs.google.com.evil.test/spreadsheets/d/SHEET_1/edit"}]
         assert payload.get("tabId") == TAB and profile == "work", (action, payload, profile)
         if action == "action":
             return self.act(payload)
@@ -277,9 +278,12 @@ s.calls.clear()
 ipc.send_extension_command = s.send
 out = asyncio.run(dispatch("browser_sheets_write", {"tab_id": 4, "profile": "work", "cells": {"B2": "x"}}))
 assert out[0].text.startswith("Error: tab 4 isn't a Google Sheet") and [c[0] for c in s.calls] == ["getTabs"], out[0].text
-# The host is compared, not searched for: docs.google.com in another site's query is no Sheet
+# The host is compared, not searched for: docs.google.com in another site's query, or a lookalike host that starts with
+# it, is no Sheet
 out = asyncio.run(dispatch("browser_sheets_write", {"tab_id": 6, "profile": "work", "cells": {"B2": "x"}}))
 assert out[0].text.startswith("Error: tab 6 isn't a Google Sheet") and [c[0] for c in s.calls] == ["getTabs", "getTabs"], out[0].text
+out = asyncio.run(dispatch("browser_sheets_write", {"tab_id": 7, "profile": "work", "cells": {"B2": "x"}}))
+assert out[0].text.startswith("Error: tab 7 isn't a Google Sheet") and [c[0] for c in s.calls] == ["getTabs"] * 3, out[0].text
 s = FakeSheet(read_error=True)
 assert write(s, {"B2": "x"})[0] == "Error: read failed"
 s = FakeSheet()
