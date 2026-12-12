@@ -16,7 +16,7 @@ SCRIPT_TIMEOUT_MAX_MS = 60000
 
 
 @tool("browser_run_script", "Run JavaScript in a tab's page: raw=true prints only the value "
-      "(a string verbatim, so JSON.stringify(rows) arrives unescaped); out_path=/abs/file writes the whole result (up to 64 MB; "
+      "(a string verbatim, so JSON.stringify(rows) arrives unescaped); out_path=/abs/file writes the whole result (up to 60 MB; "
       "out_encoding=base64 writes a base64 string as bytes). Don't sleep in page JS: use browser_wait_for. The last expression "
       "is the result; top-level await/return work; frozen tabs are woken. Results over 20,000 chars are cut. "
       "info=true: allowlist + last 20 runs.", schema({

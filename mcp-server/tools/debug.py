@@ -121,7 +121,7 @@ async def browser_read_network(args: Args) -> Content:
             return fail(f"Error: response body is not valid base64: {e}")
         if (err := write_out(out_path, data, overwrite)):
             return fail(err)
-        return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 64 MB)" if r.get("truncated") else ""))]
+        return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 60 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):
         head = f"{r.get('status')} {r.get('mime')} {r.get('url')} ({r.get('length')} chars{', truncated to 20000' if r.get('truncated') else ''}{', base64' if r.get('base64') else ''})"
         return [text(head + "\n\n" + str(r.get("body") or ""))]

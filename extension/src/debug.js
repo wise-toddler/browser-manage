@@ -6,7 +6,7 @@ import { sleep, serialByKey, waitForComplete, stillLoading, clampNumber } from '
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
 // full=true (read_network out_path): the body goes to a file, so only the worker's memory limits it
-const BODY_FULL_CAP = 64 * 1024 * 1024;
+const BODY_FULL_CAP = 60 * 1024 * 1024; // room under the 64 MiB native message for escaping
 const LOAD_WAIT_MS = 10000;
 const DURATION_MAX_MS = 60000;
 // tabId -> capture. A stopped capture keeps its buffers (active=false) so it can still be read after the

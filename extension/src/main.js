@@ -32,6 +32,22 @@ let reconnectDelay = RECONNECT_MIN_MS;
 // mcp-server/tests/test_contract.py checks each key Python sends against them (and against the p.<key> reads of the
 // other handlers), so a misspelt key fails a test instead of being dropped silently. Literal strings only (it parses
 // them)
+// One message to the native host carries at most 64 MiB (Chrome's limit; host.py refuses bigger frames too). A bigger
+// reply was dropped and the caller waited out its whole timeout as if the tab hung: answer with what went wrong instead
+export const NATIVE_REPLY_MAX = 64 * 1024 * 1024 - 64 * 1024;
+export function sizedReply(id, result, max = NATIVE_REPLY_MAX) {
+  let size;
+  try {
+    size = new Blob([JSON.stringify({ id, result })]).size;
+  } catch {
+    size = Infinity; // too big (or too odd) to encode at all
+  }
+  if (size <= max) return { id, result };
+  const what = size === Infinity ? 'too big to encode' : `${Math.round(size / 1048576)} MB`;
+  const error = `the answer is ${what}, over the 64 MB one native message can carry: narrow it (a smaller selection or filter) or split it`;
+  return { id, result: { error } };
+}
+
 export const ACTIONS = {
   // native + popup
   ping: { inPage: false, run: () => 'pong' },
@@ -244,7 +260,7 @@ function connectNative() {
     console.log('Received from native:', action);
     const result = await dispatch(action, payload || {}, { source: 'native' });
     // Back to the host that asked; it may have gone meanwhile
-    try { p.postMessage({ id, result }); } catch (e) { console.warn(`reply to ${action} dropped:`, e?.message); }
+    try { p.postMessage(sizedReply(id, result)); } catch (e) { console.warn(`reply to ${action} dropped:`, e?.message); }
   });
 
   p.onDisconnect.addListener(() => {

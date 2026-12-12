@@ -12,7 +12,7 @@ const SCRIPT_TIMEOUT_MAX_MS = 60000;
 const SCRIPT_RESULT_CAP = 20000;
 // With full=true (run_script out_path) the result goes to a file instead of the chat: native messaging takes up to 4 GB
 // towards the host; this cap only guards the worker's memory
-const SCRIPT_FULL_CAP = 64 * 1024 * 1024;
+const SCRIPT_FULL_CAP = 60 * 1024 * 1024; // room under the 64 MiB native message for escaping
 const WAKE_PROBES = 4;
 const PROBE_MS = 1000;
 // After a script timeout: how long a trivial evaluate may take before the page counts as busy, and the stop's own budget
