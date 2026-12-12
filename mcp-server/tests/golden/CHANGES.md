@@ -9,4 +9,4 @@ if accepted (it is not: `reload` without a debugger stays `unsupported`).
 
 | Case | Old | New | Why | Approved |
 |---|---|---|---|---|
-| (none yet) | | | | |
+| `extension/test/golden/setProfileName.json` "from native (BASE accepted it)" | `{"ok": true, "name": "work"}` (BASE runs it for any caller) | a refusal: setProfileName is a popup-only action (`source: popup` in contract/actions.json); the text is WS2's to write | Spec §2.1 PF: naming the profile is the human's call in the popup, never an agent's | Deliberate per the spec; owner sign-off pending |

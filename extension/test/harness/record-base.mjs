@@ -416,7 +416,21 @@ const EXTRA = [
     ['named', { name: '  Work Profile!! ' }, world(), { ctx: popup }],
     ['cleared', { name: '' }, world(), { ctx: popup }],
     ['long', { name: 'abcdefghijklmnopqrstuvwxyz0123' }, world(), { ctx: popup }],
+    ['storage write fails', { name: 'work' }, world({ errors: { 'storage.local.set': 'QUOTA_BYTES quota exceeded' } }), { ctx: popup }],
+    // BASE ran it from native too; the rewrite refuses it there (spec §2.1 PF): tests/golden/CHANGES.md lists this case
+    ['from native (BASE accepted it)', { name: 'work' }],
   ]),
+  // The popup's other actions (source both), and a chrome API rejection reaching dispatch's catch for every action
+  // that has one (ping, getTabTracking and reloadExtension make no call that can fail there)
+  ...each('closeTabs', 'closeTabs', [['from the popup', { tabIds: [5] }, world(), { ctx: popup }]]),
+  ...each('getTabsWithMemory', 'getTabsWithMemory', [['from the popup', {}, world(), { ctx: popup }]]),
+  ...each('getTabs', 'getTabs', [['window listing fails', {}, world({ errors: { 'windows.getAll': 'Browser is shutting down' } })]]),
+  ...each('getScriptInfo', 'getScriptInfo', [['storage read fails', {}, world({ errors: { 'storage.local.get': 'storage unavailable' } })]]),
+  ...each('getTabActivity', 'getTabActivity', [['window listing fails', {}, world({ errors: { 'windows.getAll': 'Browser is shutting down' } })]]),
+  ...each('getStaleTabs', 'getStaleTabs', [['window listing fails', {}, world({ errors: { 'windows.getAll': 'Browser is shutting down' } })]]),
+  ...each('getDecisionLog', 'getDecisionLog', [['storage read fails', {}, world({ errors: { 'storage.local.get': 'storage unavailable' } })]]),
+  ...each('getDomainStats', 'getDomainStats', [['storage read fails', {}, world({ errors: { 'storage.local.get': 'storage unavailable' } })]]),
+  ...each('recordCleanupResult', 'recordCleanupResult', [['kept not a list', { kept: { tabId: 5 } }]]),
 ];
 
 function scenarios() {
