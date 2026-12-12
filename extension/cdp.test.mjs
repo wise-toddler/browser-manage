@@ -208,6 +208,13 @@ evalHooks.set(24, ({ expression }) => expression === 'boom()' && Promise.resolve
   exceptionDetails: { text: 'Uncaught', exception: { description: 'ReferenceError: boom is not defined\n    at <anonymous>:1:1' } } }));
 await assert.rejects(withDebugger(24, cmd => evalValue(cmd, 'boom()')), e => e.message === 'page script failed: ReferenceError: boom is not defined');
 assert.strictEqual(await withDebugger(24, cmd => evalValue(cmd, 'fine')), 'on');
+// upload: a target lookup that threw in the page answers with the page's error and releases the thrown object (it
+// would stay in the page's object table until the session ends)
+const { uploadFiles } = await import('./src/read.js');
+evalHooks.set(25, () => Promise.resolve({ result: { type: 'object', subtype: 'error', objectId: 'thrown-1' },
+  exceptionDetails: { text: 'Uncaught', exception: { type: 'object', subtype: 'error', objectId: 'thrown-1', description: 'TypeError: nope\n    at x' } } }));
+assert.deepStrictEqual(await uploadFiles(25, { selector: '#f', paths: ['/x/a.txt'] }), { error: 'page script failed: TypeError: nope' });
+assert.ok(sent.some(([t, m, p]) => t === 25 && m === 'Runtime.releaseObject' && p.objectId === 'thrown-1'), 'the thrown object was not released');
 
 // Oversized sizes never reach the browser (a 40000px viewport plus a screenshot crashed Edge): set_viewport, a
 // screenshot clip and input numbers are refused before any CDP call, a crop or viewport too big for one image is

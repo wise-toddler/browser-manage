@@ -135,6 +135,10 @@ export async function uploadFiles(tabId, p = {}) {
       // A page error has no node to set files on: its own message, not CDP's "Object id doesn't reference a Node"
       if (r.exceptionDetails) {
         const x = r.exceptionDetails;
+        // The thrown object stays in the page's object table until released, like the input below
+        for (const objectId of new Set([r.result?.objectId, x.exception?.objectId])) {
+          if (objectId) cmd('Runtime.releaseObject', { objectId }).catch(() => {});
+        }
         return { error: `page script failed: ${(x.exception?.description || x.text || 'unknown error').split('\n')[0]}` };
       }
       if (r.result.type === 'string') return { error: r.result.value };
