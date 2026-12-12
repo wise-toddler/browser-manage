@@ -29,7 +29,7 @@ const BASIC_TYPES = ['int', 'num', 'str', 'bool', 'obj', 'any', 'null'];
 const SLACK_S = 2;
 const RULE_KEYS = [
   'browserPage', 'newTabUrls', 'hogPatterns', 'featureKeys', 'coldStart', 'disposeThreshold', 'highConfidenceDecisions',
-  'staleHours', 'handleName', 'profileName', 'scriptAllowlistDefault', 'failureFields',
+  'staleHours', 'handleName', 'profileName', 'scriptAllowlistDefault', 'failureFields', 'wireProtocol',
 ];
 
 // ---------- loading ----------
@@ -393,6 +393,7 @@ function checkRules(r, bad) {
   }
   if (!(finite(r.disposeThreshold) && r.disposeThreshold > 0 && r.disposeThreshold < 1)) bad(where, 'disposeThreshold must be in 0..1');
   for (const k of ['highConfidenceDecisions', 'staleHours']) if (!(finite(r[k]) && r[k] > 0)) bad(where, `${k} must be a number > 0`);
+  if (!(Number.isInteger(r.wireProtocol) && r.wireProtocol > 0)) bad(where, 'wireProtocol must be an integer > 0');
   if (!isPlainObject(r.handleName) || typeof r.handleName.pattern !== 'string') bad(where, 'handleName must be {"pattern": regex}');
   else regex('handleName.pattern', r.handleName.pattern);
   if (!isPlainObject(r.profileName) || typeof r.profileName.drop !== 'string' || !Number.isInteger(r.profileName.maxLength)) {
@@ -523,6 +524,8 @@ export function renderJs(c) {
     `export const SUB_ACTION_NAMES = deepFreeze(${JSON.stringify(Object.keys(p.subActions))});`,
     `export const LIMITS = deepFreeze(${jsLiteral(p.limits)});`,
     `export const RULES = deepFreeze(${jsLiteral(p.rules)});`,
+    '// The native-messaging protocol version identify carries (spec §1.1, D2): RULES.wireProtocol',
+    `export const WIRE_PROTOCOL = ${JSON.stringify(p.rules.wireProtocol)};`,
     '',
     '// Each limit as a constant (NAME_MIN / NAME_MAX: its range)',
   ];
@@ -643,6 +646,8 @@ export function renderPy(c) {
     `SUB_ACTIONS: Final[dict[str, dict[str, Any]]] = ${pyLiteral(p.subActions)}`,
     `LIMITS: Final[dict[str, dict[str, float]]] = ${pyLiteral(p.limits)}`,
     `RULES: Final[dict[str, Any]] = ${pyLiteral(p.rules)}`,
+    '# The native-messaging protocol version identify carries (spec §1.1, D2): RULES["wireProtocol"]',
+    `WIRE_PROTOCOL: Final = ${JSON.stringify(p.rules.wireProtocol)}`,
     '# Each action\'s payload as a JSON Schema (additionalProperties false): what FakeExtension checks every payload against',
     `PAYLOAD_SCHEMAS: Final[dict[str, dict[str, Any]]] = ${pyLiteral(schemas)}`,
     '',

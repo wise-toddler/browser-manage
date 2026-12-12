@@ -952,6 +952,7 @@ export const RULES = deepFreeze({
     "doc": "the popup's profile name: trimmed, lower-cased, these characters dropped, cut",
   },
   "scriptAllowlistDefault": ["*"],
+  "wireProtocol": 1,
   "failureFields": [
     "retryable",
     "extension_alive",
@@ -983,6 +984,8 @@ export const RULES = deepFreeze({
     "hog_count",
   ],
 });
+// The native-messaging protocol version identify carries (spec §1.1, D2): RULES.wireProtocol
+export const WIRE_PROTOCOL = 1;
 
 // Each limit as a constant (NAME_MIN / NAME_MAX: its range)
 // one CDP command, debugger attach or page script (BASE util.js CDP_TIMEOUT_MS)

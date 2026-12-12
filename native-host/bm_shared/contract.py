@@ -958,6 +958,7 @@ RULES: Final[dict[str, Any]] = {
         "doc": "the popup's profile name: trimmed, lower-cased, these characters dropped, cut",
     },
     "scriptAllowlistDefault": ["*"],
+    "wireProtocol": 1,
     "failureFields": [
         "retryable",
         "extension_alive",
@@ -989,6 +990,8 @@ RULES: Final[dict[str, Any]] = {
         "hog_count",
     ],
 }
+# The native-messaging protocol version identify carries (spec §1.1, D2): RULES["wireProtocol"]
+WIRE_PROTOCOL: Final = 1
 # Each action's payload as a JSON Schema (additionalProperties false): what FakeExtension checks every payload against
 PAYLOAD_SCHEMAS: Final[dict[str, dict[str, Any]]] = {
     "ping": {"type": "object", "properties": {}, "additionalProperties": False},

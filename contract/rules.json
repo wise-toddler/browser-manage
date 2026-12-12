@@ -23,6 +23,7 @@
   "handleName": {"pattern": "^[a-z][a-z0-9_.-]{0,39}$", "doc": "a letter first, so a shell CLI can't turn the name into a tab id"},
   "profileName": {"drop": "[^a-z0-9_-]", "maxLength": 24, "doc": "the popup's profile name: trimmed, lower-cased, these characters dropped, cut"},
   "scriptAllowlistDefault": ["*"],
+  "wireProtocol": 1,
   "failureFields": [
     "retryable", "extension_alive", "gone", "unsupported", "browserPage", "frozen", "loaded", "changed", "expect", "url",
     "title", "opened_tab_ids", "errors", "allowlist", "mode", "status", "mime", "bodyStart", "last", "elapsedMs", "painted",
