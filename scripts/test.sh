@@ -86,14 +86,15 @@ fi
 py_tmp=""
 py_scratch() {
   [[ -n $py_tmp ]] && return
-  py_tmp=$(mktemp -d)
+  # Under TMPDIR when set (macOS mktemp ignores it without a template)
+  py_tmp=$(mktemp -d "${TMPDIR:-/tmp}/bm-test.XXXXXX")
   trap 'rm -rf "$py_tmp"' EXIT
   export TMPDIR="$py_tmp"
 }
 if want py; then
   py_scratch
   # TAB_MANAGER_DIR keeps the tests away from the live hosts' sockets and registry
-  export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d)}"
+  export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d "$TMPDIR/tm.XXXXXX")}"
   # COVERAGE=1: run them under coverage.py (mcp-server/.coveragerc; uv fetches it for this run, not a project dependency)
   py=(uv run --locked python3)
   cov=(uv run --locked --with "coverage>=7.10" python3 -m coverage)
@@ -124,7 +125,7 @@ if want py39; then
   if [[ -n $py39 ]]; then
     "$py39" -c 'import sys; assert sys.version_info[:2] == (3, 9), sys.version' || fail "PY39=$py39 is not Python 3.9"
     py_scratch
-    export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d)}"
+    export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d "$TMPDIR/tm.XXXXXX")}"
     check run bounded 60 "$py39" -B mcp-server/tests/test_host_frames.py
     export BM_HOST_PYTHON="$py39"
     check run_in mcp-server bounded 300 uv run --locked python3 tests/test_host_ipc.py
