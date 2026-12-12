@@ -96,15 +96,23 @@ const decode = (names, raw, fallback, validate) => Object.fromEntries(names.map(
 }));
 
 /**
- * Write the values of names that values has, in one storage write (names' order), then cache them: only once storage
- * took them, so a failed write leaves the cached values as they were.
+ * The values of names that values has, as a copy of their own (in names' order): what is written and cached is never
+ * an object a caller still holds, so changing it later can't change the cache.
+ * @param {string[]} names
+ * @param {Record<string, unknown>} values
+ */
+const own = (names, values) =>
+  Object.fromEntries(names.filter(n => Object.hasOwn(values, n)).map(n => [n, structuredClone(values[n])]));
+
+/**
+ * Write items (own()'s copy) in one storage write, then cache them: only once storage took them, so a failed write
+ * leaves the cached values as they were.
  * @param {Area} area
  * @param {string[]} names
  * @param {Slot[]} held
- * @param {Record<string, unknown>} values
+ * @param {Record<string, unknown>} items
  */
-async function write(area, names, held, values) {
-  const items = Object.fromEntries(names.filter(n => Object.hasOwn(values, n)).map(n => [n, values[n]]));
+async function write(area, names, held, items) {
   await chrome.storage[area].set(items);
   for (const [i, n] of names.entries()) {
     if (Object.hasOwn(items, n)) Object.assign(held[i], { loaded: true, value: items[n] });
@@ -125,22 +133,26 @@ export function keys(names, { area = 'local', fallback = {}, validate = {} } = {
     get: () => queued(held, read),
     /**
      * Read, change, write, in the keys' queue: fn gets a copy of the values and changes it in place (returning
-     * nothing) or returns new ones; resolves what was written. Rejects (nothing cached changes) when fn or the write
-     * fails. fn must not use a handle on these same keys (it would wait for itself).
+     * nothing) or returns new ones; resolves what was written (not the cached object). Rejects (nothing cached
+     * changes) when fn or the write fails. fn must not use a handle on these same keys (it would wait for itself).
      * @param {(values: Record<string, any>) => unknown} fn
      */
     update: fn => queued(held, async () => {
       const draft = await read();
       const returned = await fn(draft);
       const next = /** @type {Record<string, unknown>} */ (returned === undefined ? draft : returned);
-      await write(area, names, held, next);
+      await write(area, names, held, own(names, next));
       return next;
     }),
     /**
-     * Write these values (keys of names only), in the queue.
+     * Write these values (keys of names only), in the queue; copied now, so changing them after the call changes
+     * nothing.
      * @param {Record<string, unknown>} values
      */
-    set: values => queued(held, () => write(area, names, held, values)),
+    set: values => {
+      const items = own(names, values);
+      return queued(held, () => write(area, names, held, items));
+    },
   };
 }
 
