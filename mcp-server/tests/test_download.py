@@ -160,6 +160,18 @@ def check_answers():
     answer.update(ok(b64="@@not base64@@"))
     out = run({"url": "https://bank.test/doc/z.pdf", "out_path": d})
     assert isinstance(out, Failed) and "isn't valid base64" in out[0].text and not os.path.exists(os.path.join(d, "z.pdf")), out
+    for b64, data in (("data:", None), ("data:application/pdf;base64," + base64.b64encode(PDF).decode(), PDF)):
+        answer.clear()
+        answer.update(ok(b64=b64))
+        out = run({"url": "https://bank.test/doc/z.pdf", "out_path": d})
+        if data is None:
+            # A data: URL with no comma: the same refusal, not an IndexError
+            assert isinstance(out, Failed) and "isn't valid base64: a data: URL without a comma" in out[0].text, out
+            assert not os.path.exists(os.path.join(d, "z.pdf")), os.listdir(d)
+        else:
+            path = json.loads(out[0].text)["path"]
+            assert read(path) == data, out
+            os.remove(path)
     answer.clear()
     answer.update({"status": 200, "mime": "application/pdf"})
     assert run({"url": "https://bank.test/doc/z.pdf", "out_path": d})[0].text.startswith("Error: the extension sent no file data")

@@ -256,6 +256,11 @@ with tempfile.TemporaryDirectory() as d:
         assert r["path"] == out and r["bytes"] == len(want) and read(out) == want, (key, r)
         assert sent[-1][1]["full"] is True and sent[-1][2] > 40, sent[-1]
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": "relative.txt"}).startswith("Error: out_path must be an absolute path")
+    # A page's "data:" string with no comma is refused with the base64 error, nothing written (it raised IndexError)
+    script.send_extension_command = lambda a, p, timeout=10, profile=None: {"result": "data:abc", "type": "string"}
+    out = os.path.join(d, "nocomma")
+    assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": out, "out_encoding": "base64"}) == \
+        "Error: result is not valid base64: a data: URL without a comma" and not os.path.exists(out)
 print("PASS run_script out_path")
 
 # write_out (run_script/read_network/screenshot/record): new files 0600; never through a symlink, into a FIFO or a hard-linked file

@@ -3,6 +3,7 @@
 # Every field is what the extension sends (extension/src), but values that come from pages are still checked where the
 # code relies on them; a result is typed as one of these only after ext_error() found it a dict without {error}
 
+import base64
 from typing import Any, TypedDict, cast
 
 
@@ -76,6 +77,15 @@ class ScriptRun(TypedDict, total=False):
     woke: str
     unserializable: bool
     mode: str
+
+
+def b64_bytes(value: str) -> bytes:
+    """Base64 text, or the part of a data: URL after its comma, as bytes; ValueError (binascii.Error) when it is neither."""
+    if value.startswith("data:"):
+        _, comma, value = value.partition(",")
+        if not comma:
+            raise ValueError("a data: URL without a comma")
+    return base64.b64decode(value, validate=True)
 
 
 def as_list(value: Any) -> list[Any]:

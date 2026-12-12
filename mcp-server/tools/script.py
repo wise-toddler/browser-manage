@@ -1,6 +1,5 @@
 """Run JavaScript in a tab's page context, and inspect the script allowlist/log."""
 
-import base64
 import binascii
 import json
 from typing import cast
@@ -10,7 +9,7 @@ from tools.files import out_path_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, Failed, as_json, ext_call, ext_result, fail, text
 from tools.schemas import TAB_ID, schema
-from tools.shapes import ScriptRun
+from tools.shapes import ScriptRun, b64_bytes
 
 # Default and range of a script's run time; the extension clamps the same way (script.js)
 SCRIPT_TIMEOUT_MS = 20000
@@ -93,7 +92,7 @@ def _write_result(result: ScriptRun, path: str, encoding: str, overwrite: bool) 
         if not isinstance(value, str):
             return fail(f"Error: out_encoding=base64 needs a string result, got {result.get('type')}")
         try:
-            data = base64.b64decode(value.split(",", 1)[1] if value.startswith("data:") else value, validate=True)
+            data = b64_bytes(value)
         except (binascii.Error, ValueError) as e:
             return fail(f"Error: result is not valid base64: {e}")
     else:

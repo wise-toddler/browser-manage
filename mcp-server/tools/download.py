@@ -15,7 +15,7 @@ from tools.files import out_path_error, path_policy_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, ext_error, fail, text
 from tools.schemas import REF_PROP, TAB_ID, schema
-from tools.shapes import Download
+from tools.shapes import Download, b64_bytes
 
 # Default and range of the fetch's own time limit; the IPC wait adds a CDP call and the transfer (ipc.MAX_TIMEOUT_S caps it)
 DOWNLOAD_TIMEOUT_MS = 30000
@@ -141,7 +141,7 @@ async def browser_download(args: Args) -> Content:
     if not isinstance(b64, str):
         return fail(f"Error: the extension sent no file data: {str(r)[:200]}")
     try:
-        data = base64.b64decode(b64.split(",", 1)[1] if b64.startswith("data:") else b64, validate=True)
+        data = b64_bytes(b64)
     except (binascii.Error, ValueError) as e:
         return fail(f"Error: the file data isn't valid base64: {e}; nothing written")
     if len(data) > DOWNLOAD_MAX_BYTES:
