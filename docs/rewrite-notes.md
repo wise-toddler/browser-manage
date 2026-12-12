@@ -125,8 +125,8 @@ socket-level exchange, pings and resends included. Images compare by sha256; wri
 **Extension goldens** (`extension/test/golden/<action>.json`, format in `golden.mjs`'s header): recorded by
 `extension/test/harness/record-base.mjs` running BASE's `dispatch` (`extension/src/main.js`) on FakeChrome, one child
 process per case. Sets: B's 83 browser_action scenarios and 23 rebuilt from the cross-reviewer's list, each in the three
-debugger variants (`timing: exact`), plus ≥3 per action and every dispatch guard (`dispatch.json`). `--verify` replays
-them on BASE.
+debugger variants (`timing: exact`), plus ≥3 per action and every dispatch guard (`dispatch.json`): 488 cases
+(249 + 69 + 170) in 32 files. `--verify` replays them on BASE: 488 of 488 identical.
 
 ## 5. Notes for the workstreams that replay them
 
