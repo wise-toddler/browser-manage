@@ -74,6 +74,15 @@ for (const d of domains) {
 }
 assert.deepStrictEqual(log.filter(e => e.domain === 'a.com').map(e => e.features.domainTabCount), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
 
+// Our close of a tab that isn't logged (a new-tab page) still drops its mark: the mark doesn't outlive the tab, so a
+// later close of that id (ids come back after a browser restart) is the user's own
+on.created({ id: 300, url: 'chrome://newtab/' });
+markExtensionClosing([300]);
+on.removed(300);
+on.created({ id: 300, url: 'https://reused.com/' });
+on.removed(300);
+assert.deepStrictEqual((await getDecisionLog()).filter(d => d.domain === 'reused.com').map(d => d.source), ['manual']);
+
 // Cleanup 'kept' results are written before recordCleanupResult returns
 open(100, 'keep.com');
 await recordCleanupResult([{ tabId: 100, domain: 'keep.com' }]);

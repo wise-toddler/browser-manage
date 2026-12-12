@@ -153,10 +153,11 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (!state.tabTracking[tabId] && state.storedAtStart[tabId]) state.tabTracking[tabId] = state.storedAtStart[tabId];
   delete state.storedAtStart[tabId];
   const entry = state.tabTracking[tabId];
+  const source = state.extensionClosing.has(tabId) ? 'extension' : 'manual';
+  // Dropped for every closed tab, logged or not: a mark left behind would make a later tab with this id ours
+  state.extensionClosing.delete(tabId);
   if (entry && isTrackableDomain(entry.domain)) {
     const features = extractFeatures(tabId);
-    const source = state.extensionClosing.has(tabId) ? 'extension' : 'manual';
-    state.extensionClosing.delete(tabId);
     logDecision(features, 'closed', source, entry.domain);
     updateDomainStats(entry.domain, 'closed', features);
   }
