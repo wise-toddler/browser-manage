@@ -26,7 +26,8 @@ let reconnectDelay = RECONNECT_MIN_MS;
 // Every action is { inPage, run }. run(payload, ctx): ctx.source is 'native' (an agent via the host) or 'popup' (a
 // human, via an extension page); ctx.sender is the runtime sender for popup calls. inPage: the action works inside
 // the tab's page (page scripts or the debugger), so dispatch first refuses a browser page (it would only hit the
-// browser's refusal, or hang) and loads a never-loaded tab (ensureLoaded); true, false, or a function of the payload.
+// browser's refusal, or hang) and loads a never-loaded or discarded tab (ensureLoaded); true, false, or a function of
+// the payload.
 // Every entry declares it (registry.test checks)
 export const ACTIONS = {
   // native + popup

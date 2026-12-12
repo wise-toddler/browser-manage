@@ -46,9 +46,11 @@ globalThis.chrome = {
     },
     get: async id => {
       if (id === 404 || (id === 405 && closed405)) throw new Error(`No tab with id: ${id}.`);
+      // 10, 11: discarded by the browser to save memory, until reloaded
+      const discarded = (id === 10 || id === 11) && !reloaded.has(id);
       return { id, windowId: 1, active: id === 9, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
       // 8: a page that never finishes loading
-      status: id === 7 && !reloaded.has(7) ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded: false };
+      status: (id === 7 && !reloaded.has(7)) || discarded ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded };
     },
     reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
   },
@@ -153,6 +155,13 @@ assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
 u = await dispatch('getPageText', { tabId: 7 });
 assert.strictEqual(u.loaded, undefined, 'a loaded tab is not reloaded again');
 assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
+// A tab the browser discarded is reloaded the same way, for every in-page action (run_script too), and the result
+// says so
+u = await dispatch('getPageText', { tabId: 10 });
+assert.deepStrictEqual([u.text, u.loaded], ['hi', 'the tab was discarded (the browser unloaded it to save memory), so it was reloaded first'], JSON.stringify(u));
+u = await dispatch('runScript', { tabId: 11, code: '1' });
+assert.ok(!u.discarded && /was discarded .* reloaded first/.test(u.loaded), JSON.stringify(u));
+assert.deepStrictEqual(calls.filter(c => c[0] === 'tabs.reload').map(c => c[1]), [7, 10, 11]);
 // Popup messages: a failing handler replies { error }, not nothing (the popup took that for success)
 const fromPopup = (message) => new Promise(res => { assert.strictEqual(popupListener(message, {}, res), true); });
 ACTIONS.failing = { inPage: false, run: () => { throw new Error('boom'); } };

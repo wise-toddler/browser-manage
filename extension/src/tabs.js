@@ -36,23 +36,30 @@ export async function getTabs() {
   }));
 }
 
-// A tab the browser restored at startup but never loaded (status 'unloaded', not discarded) has no page yet.
-// Attaching the debugger to several of those at once stalled the whole browser for minutes (every profile's
-// extension went silent). Load it the way a click on the tab would, one tab at a time, and wait for the page
-// (one at a time also means the Nth such tab waits for the ones before it: deliberate, it's what avoids the stall)
+// A tab the browser restored at startup but never loaded (status 'unloaded') has no page yet, and neither has one it
+// discarded to save memory. Attaching the debugger to several of those at once stalled the whole browser for minutes
+// (every profile's extension went silent), and attaching to a discarded one reloads it as a side effect. Load it the
+// way a click on the tab would, one tab at a time, and wait for the page (one at a time also means the Nth such tab
+// waits for the ones before it: deliberate, it's what avoids the stall). Every in-page action does this (dispatch), so
+// a discarded tab behaves the same for all of them, and the result's `loaded` says it was reloaded
 let loadQueue = Promise.resolve();
 const LOAD_WAIT_MS = 20000;
 export async function ensureLoaded(tabId) {
   // A missing tab isn't this function's error to report: the action itself fails on it with a clear message
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab || tab.discarded || tab.status !== 'unloaded') return null;
+  if (!tab || (!tab.discarded && tab.status !== 'unloaded')) return null;
   const run = loadQueue.then(async () => {
     const t = await chrome.tabs.get(tabId);
-    if (t.status === 'unloaded' && !t.discarded) await chrome.tabs.reload(tabId);
+    if (t.discarded || t.status === 'unloaded') await chrome.tabs.reload(tabId);
     return waitForComplete(tabId, LOAD_WAIT_MS);
   });
   loadQueue = run.catch(() => {});
-  return (await run)
+  const loaded = await run;
+  if (tab.discarded) {
+    const what = 'the tab was discarded (the browser unloaded it to save memory)';
+    return loaded ? `${what}, so it was reloaded first` : `${what}; it was reloaded but was still loading after ${LOAD_WAIT_MS / 1000}s`;
+  }
+  return loaded
     ? 'the tab had not loaded since the browser restarted, so it was loaded first'
     : `the tab had not loaded since the browser restarted; it was reloaded but was still loading after ${LOAD_WAIT_MS / 1000}s`;
 }

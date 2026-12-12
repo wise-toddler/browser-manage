@@ -168,10 +168,6 @@ export async function runScriptCapped(tabId, code, timeoutMs, cap) {
     await sleep(150);
     tab = await chrome.tabs.get(tabId);
   }
-  if (tab.discarded) {
-    // Attaching would reload it; a reload is a navigation the caller should choose, not a side effect
-    return { error: 'Tab is discarded (the browser unloaded it to save memory), so its page is not running. Reloading it is a navigation: use browser_action action=navigate with its URL, then retry.', discarded: true };
-  }
   let host = '';
   try {
     const u = new URL(tab.url || tab.pendingUrl);

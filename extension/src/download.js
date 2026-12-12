@@ -55,11 +55,11 @@ function finish(v, mode, url) {
 
 const timedOut = (url, ms) => ({ error: `fetching ${url} timed out after ${ms}ms; nothing written (timeout_ms goes up to ${DOWNLOAD_TIMEOUT_MAX_MS})` });
 
-// page mode: download's result, an error to stop at (allowlist, a discarded tab, a timeout, HTTP 400+), or
+// page mode: download's result, an error to stop at (allowlist, a timeout, HTTP 400+), or
 // { fallback: why } for extension mode to try. ms: what is left of the caller's budget; a timeout names the budget
 async function pageMode(tabId, url, ms, budgetMs) {
   const r = await runScriptCapped(tabId, `(${pageDownload})(${JSON.stringify(url)}, ${DOWNLOAD_MAX_BYTES})`, ms, PAGE_ANSWER_CAP);
-  if (r.allowlist || r.discarded) return r;
+  if (r.allowlist) return r;
   if (r.error) return /timed out/.test(r.error) ? timedOut(url, budgetMs) : { fallback: r.error.split('\n')[0].slice(0, 200) };
   const v = r.result;
   if (!v || typeof v !== 'object' || r.truncated) return { fallback: 'the page gave no usable answer' };
