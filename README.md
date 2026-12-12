@@ -175,7 +175,7 @@ browser-manage/
 │   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # the owner's ad-hoc CLI over the tools (status, domains, predictions, insights);
-│   │                          #   profile aliases are hard-coded at the top, untested
+│   │                          #   profile aliases are hard-coded at the top; test_bm.py runs every command once
 │   └── tests/                 # plain scripts, one per area (see Development)
 ├── scripts/test.sh            # every check; CI runs the same targets
 ├── scripts/gen-page.mjs       # dev-only: writes extension/src/page.js from extension/page-src (--check: is it current?)
@@ -263,6 +263,8 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | Values mirrored between the extension and the server (timeouts, ranges, defaults, action lists, runtime dir) | `test_extension_drift.py` |
 | Python ↔ extension contract (action names, payload keys), README tool and test lists, CHANGELOG version | `test_contract.py` |
 | tools package layout: import directions, a logic-free facade, dispatch's one tab_id check, ext_call results | `test_tools_layout.py` |
+| bm.py: every command once over the real tools, the extension faked | `test_bm.py` |
+| native-host/install.sh run with a throwaway HOME: the manifest it writes, a bad id and closed input refused | `test_install.py` |
 
 To add a tool: register the handler in `ACTIONS` (`extension/src/main.js`), add the `@tool` in `mcp-server/tools/`, add it to the
 table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `send_extension_command`

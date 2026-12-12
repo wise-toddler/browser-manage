@@ -81,7 +81,7 @@ browser-manage/
 │   │                          #   shared: results, schemas, shapes, registry, args, handles, dispatch (import these; __init__.py only re-exports them)
 │   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
-│   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
+│   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded); tests/test_bm.py runs every command once
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all
 ├── scripts/test.sh            # every check, by target; CI runs the same targets
 ├── scripts/gen-page.mjs       # dev-only: writes extension/src/page.js from extension/page-src (--check: is it current?)
