@@ -30,6 +30,11 @@ export const duplicateKey = url => url;
 // one definition, read by the worker and the popup alike, so tightening the default is one edit, not four
 export const SCRIPT_ALLOWLIST_DEFAULT = Object.freeze(['*']);
 
+// The dispose classifier, as the popup and the MCP server (analysis.py, test_extension_drift checks) both run it: no
+// prediction before this many closed + kept decisions, and a tab predicted over DISPOSE_THRESHOLD is disposable
+export const COLD_START_DECISIONS = 30;
+export const DISPOSE_THRESHOLD = 0.6;
+
 // The dispose classifier's numeric features (the popup's nearest-centroid model reads these from the decision log)
 export const FEATURE_KEYS = ["ageMinutes", "idleMinutes", "activationCount", "avgGapMinutes", "maxGapMinutes", "totalFocusMs", "avgFocusPerVisit", "sessionCount", "domainTabCount", "redirectCount"];
 

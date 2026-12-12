@@ -101,11 +101,12 @@ assert.deepStrictEqual(findDuplicates(tabs), [3, 4]);
 assert.deepStrictEqual(findDuplicates([{ id: 1, url: 'https://a/#x' }, { id: 2, url: 'https://a/#y' }, { id: 3, url: 'about:blank' }]), [3]);
 console.log('PASS temperature, findStale, findDuplicates');
 
-// Disposable: nothing until 10 closed and 5 kept decisions; then tabs nearer the closed centroid, most likely first
-// Closed and kept tabs were equally old; closed ones had sat idle for ~10h, kept ones were visited often
+// Disposable: nothing until 30 closed + kept decisions (the server's cold start too); then tabs nearer the closed
+// centroid, most likely first. Closed and kept tabs were equally old; closed ones had sat idle for ~10h, kept ones were
+// visited often
 const decision = (outcome, idleMinutes, activationCount) => ({ outcome, features: { ageMinutes: 700, idleMinutes, activationCount } });
-const closedLog = Array.from({ length: 10 }, (_, i) => decision('closed', 600 + i, 0));
-const keptLog = Array.from({ length: 5 }, (_, i) => decision('kept', 5 + i, 12));
+const closedLog = Array.from({ length: 20 }, (_, i) => decision('closed', 600 + i, 0));
+const keptLog = Array.from({ length: 10 }, (_, i) => decision('kept', 5 + i, 12));
 assert.deepStrictEqual(computeDisposable(tabs, tracking, [...closedLog, ...keptLog.slice(1)]), []);
 assert.deepStrictEqual(computeDisposable(tabs, tracking, [...closedLog.slice(1), ...keptLog]), []);
 const entry = (idleMin, activationCount = 0) => ({ createdAt: NOW - 700 * MIN, lastVisitedAt: NOW - idleMin * MIN, activationCount });

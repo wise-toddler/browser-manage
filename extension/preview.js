@@ -2,7 +2,9 @@
 // A module: the hog list, new-tab URLs, duplicate rule and classifier maths come from src/shared.js (the worker uses its
 // hog list and feature maths too).
 // Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
-import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance, SCRIPT_ALLOWLIST_DEFAULT } from './src/shared.js';
+import {
+  hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance, SCRIPT_ALLOWLIST_DEFAULT, COLD_START_DECISIONS, DISPOSE_THRESHOLD,
+} from './src/shared.js';
 // The pure helpers marked `export` are exported only for popup.test.mjs; the page itself never imports them
 
 let allTabs = [];
@@ -133,11 +135,12 @@ export function findStale(tabs, tracking) {
     .map(t => ({ ...t, idle_mins: Math.round((now - tracking[t.id].lastVisitedAt) / 60000) }));
 }
 
-// Nearest centroid over the decision log: closer to past 'closed' than 'kept' tabs = disposable (> 0.6)
+// Nearest centroid over the decision log: closer to past 'closed' than 'kept' tabs = disposable (> DISPOSE_THRESHOLD),
+// from COLD_START_DECISIONS decisions on: the server's predictions (analysis.py) use the same two
 export function computeDisposable(tabs, tracking, log) {
   const closed = log.filter(d => d.outcome === 'closed');
   const kept = log.filter(d => d.outcome === 'kept');
-  if (closed.length < 10 || kept.length < 5) return [];
+  if (closed.length + kept.length < COLD_START_DECISIONS) return [];
 
   // Compute centroids for numeric features
   const closedC = centroid(closed);
@@ -154,7 +157,7 @@ export function computeDisposable(tabs, tracking, log) {
     const prob = (dClose + dKept) > 0 ? dKept / (dClose + dKept) : 0.5;
     results.push({ ...t, dispose_probability: prob, domain: tr.domain || '' });
   }
-  return results.filter(t => t.dispose_probability > 0.6).sort((a, b) => b.dispose_probability - a.dispose_probability);
+  return results.filter(t => t.dispose_probability > DISPOSE_THRESHOLD).sort((a, b) => b.dispose_probability - a.dispose_probability);
 }
 
 // New tab pages, plus every tab of a URL after its first

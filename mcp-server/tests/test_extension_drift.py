@@ -86,7 +86,12 @@ def check_defaults() -> None:
     # both sides cap the file so that, with 64 KiB for the other fields, it still fits
     assert js_const("download.js", "DOWNLOAD_MAX_BYTES") == tools.download.DOWNLOAD_MAX_BYTES
     assert -(-tools.download.DOWNLOAD_MAX_BYTES // 3) * 4 + (64 << 10) <= host.MAX_FROM_EXTENSION_BYTES, tools.download.DOWNLOAD_MAX_BYTES
-    print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours, download size cap match the extension")
+    # The popup's dispose classifier (preview.js, through shared.js) and the server's: same cold start and threshold
+    assert js_const("shared.js", "COLD_START_DECISIONS") == analysis.COLD_START_DECISIONS
+    m = re.search(r"^export const DISPOSE_THRESHOLD = ([\d.]+);", js("shared.js"), re.M)
+    assert m and float(m.group(1)) == analysis.DISPOSE_THRESHOLD, (m and m.group(1), analysis.DISPOSE_THRESHOLD)
+    print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours, download size cap, "
+          "dispose classifier cold start and threshold match the extension")
 
 
 # Pairs of URLs and whether the duplicate rule calls them the same page: the exact full URL, query and hash included
