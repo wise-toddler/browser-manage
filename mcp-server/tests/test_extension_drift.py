@@ -56,7 +56,7 @@ def check_timeouts() -> None:
     waits = []
     entry = {"browser": "edge", "profile": "p"}
     saved = ipc.match_profiles, ipc.send_to_entry
-    ipc.match_profiles, ipc.send_to_entry = lambda p: [entry], lambda e, a, p, timeout=10: waits.append(timeout) or {"ok": True}
+    ipc.match_profiles, ipc.send_to_entry = lambda p, active=None: [entry], lambda e, a, p, timeout=10: waits.append(timeout) or {"ok": True}
     for action, timeout in (("readPage", ipc.DEFAULT_TIMEOUT_S), ("getTabs", ipc.DEFAULT_TIMEOUT_S), ("runScript", 140)):
         ipc.send_extension_command(action, {}, timeout, profile="p")
     ipc.match_profiles, ipc.send_to_entry = saved

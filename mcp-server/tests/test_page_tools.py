@@ -553,6 +553,26 @@ with tempfile.TemporaryDirectory(dir="/tmp") as d:
         assert pinged == [("w", "ping"), ("y", "ping")], pinged
     finally:
         ipc.send_to_entry = real_send
+    # A call reads the registry once and pings only the stale entries its profile could name, once each: a hung profile
+    # (its host runs, its extension never answers: 3s a ping) doesn't slow the calls to another one
+    with open(ipc.REGISTRY_FILE, "w") as f:
+        json.dump({"edge-f": {"browser": "edge", "profile": "f", "name": "work", "pid": os.getpid(), "sock": os.path.join(d, "f.sock"), "last_seen": time.time()},
+                   "edge-y": {"browser": "edge", "profile": "y", "name": "personal", "pid": os.getpid(), "sock": os.path.join(d, "y.sock"), "last_seen": time.time() - 3600},
+                   "edge-z": {"browser": "edge", "profile": "z", "pid": os.getpid(), "sock": os.path.join(d, "z.sock"), "last_seen": time.time() - 3600}}, f)
+    sent_to, reads = [], []
+    real_read = ipc.read_registry
+    ipc.read_registry = lambda: reads.append(1) or real_read()
+    ipc.send_to_entry = lambda entry, action, payload, timeout=0, transfer=None: (sent_to.append((entry["profile"], action)), (
+        ("pong" if entry["profile"] == "z" else {"error": "no answer"}) if action == "ping" else ["tab"]))[1]
+    try:
+        assert ipc.send_extension_command("getTabs", {}, profile="work") == ["tab"] and sent_to == [("f", "getTabs")] and reads == [1], (sent_to, reads)
+        sent_to.clear()
+        r = ipc.send_extension_command("getTabs", {}, profile="personal")
+        assert r == {"error": "Profile 'personal' not found. Active: ['work (edge-f)', 'edge-z']"} and sent_to == [("y", "ping"), ("z", "ping")], (r, sent_to)
+        sent_to.clear()
+        assert ipc.send_extension_command("getTabs", {}, profile="z") == ["tab"] and sent_to == [("z", "ping"), ("z", "getTabs")], sent_to
+    finally:
+        ipc.send_to_entry, ipc.read_registry = real_send, real_read
     # Another user's registry, or socket, is never trusted
     getuid = os.getuid
     os.getuid = lambda: getuid() + 1
@@ -565,7 +585,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as d:
     finally:
         os.getuid = getuid
     ipc.REGISTRY_FILE = registry_file
-print("PASS registry entry with a non-numeric last_seen or a wrong-typed field is skipped; a stale entry whose host runs is kept if it answers a ping; another user's registry or socket is refused")
+print("PASS registry entry with a non-numeric last_seen or a wrong-typed field is skipped; a stale entry whose host runs is kept if it answers a ping, and a call pings only the stale entries its profile could name; another user's registry or socket is refused")
 
 # Tool calls run off the event loop: two slow calls overlap, and the loop keeps ticking while they block on IPC
 
