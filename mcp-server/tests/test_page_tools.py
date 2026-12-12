@@ -414,8 +414,14 @@ with tempfile.TemporaryDirectory(dir="/tmp") as d:
     saved = ipc._send_to_socket
     ipc._send_to_socket = lambda *a, **kw: (_ for _ in ()).throw(BrokenPipeError(32, "Broken pipe"))
     r = ipc.send_extension_command("readPage", {"tabId": 1}, profile="59a2")
-    ipc._send_to_socket = saved
     assert r == {"error": "native host socket error: [Errno 32] Broken pipe (it restarts on an extension reload); retry in a few seconds", "retryable": True}, r
+    # An aborted connection is a host gone mid-call too, not a socket the OS refused
+    ipc._send_to_socket = lambda *a, **kw: (_ for _ in ()).throw(ConnectionAbortedError(53, "Software caused connection abort"))
+    r = ipc.send_extension_command("action", {"tabId": 1}, profile="59a2")
+    assert r["error"].startswith("native host socket error: [Errno 53] Software caused connection abort (it restarts on an extension reload); check the page") \
+        and r["retryable"] is False, r
+    assert ipc.send_extension_command("readPage", {"tabId": 1}, profile="59a2")["retryable"] is True
+    ipc._send_to_socket = saved
     srv.close()
     ipc.REGISTRY_FILE = registry_file
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")

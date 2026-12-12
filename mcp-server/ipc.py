@@ -166,7 +166,7 @@ def send_to_entry(entry: ProfileEntry, action: str, payload: dict[str, Any], tim
         return host_down_error(entry)
     except TimeoutError:
         return {"error": TIMEOUT_ERROR}
-    except (ConnectionResetError, BrokenPipeError) as e:
+    except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError) as e:
         # The host died mid-call
         return _host_gone(f"native host socket error: {e}", action, payload)
     except OSError as e:
