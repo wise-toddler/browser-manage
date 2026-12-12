@@ -200,7 +200,8 @@ mcp-call browser-manage browser_get_tabs_ext --profile=work | python3 -m json.to
 
 ## Development
 
-Needs [uv](https://docs.astral.sh/uv/), Node 22.13 or newer (npm/npx included), and Google Chrome for the headless-Chrome
+Needs [uv](https://docs.astral.sh/uv/), Node 22.13 or newer (npm/npx included; CI runs the browserless tests on 22.13 and
+everything on 24), and Google Chrome for the headless-Chrome
 tests (found at the macOS path or as `google-chrome`/`chromium` on PATH; `CHROME=/path` overrides). The product itself is
 macOS-only (install.sh writes the macOS NativeMessagingHosts paths); the tests also run on Linux.
 
