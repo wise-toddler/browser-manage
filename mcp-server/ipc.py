@@ -193,7 +193,8 @@ def send_extension_command(action: str, payload: dict, timeout: float = DEFAULT_
 
 def _alive(entry: dict) -> bool:
     """Whether the extension answers a ping right now."""
-    return send_to_entry(entry, 'ping', {}, PING_TIMEOUT_S) == 'pong'
+    reply: object = send_to_entry(entry, 'ping', {}, PING_TIMEOUT_S)
+    return reply == 'pong'
 
 
 def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> Any:

@@ -12,17 +12,18 @@ from tools.shapes import Tab
 
 def learning_data(profile: str | None) -> tuple[list[dict], dict, dict] | Failed:
     """Decision log, domain stats and tab tracking for a profile, unwrapped from the extension's {data: ...}; Failed if a read failed."""
-    out = []
-    for read, kind in ((lambda: send_extension_command("getDecisionLog", {}, profile=profile), list),
-                       (lambda: send_extension_command("getDomainStats", {}, profile=profile), dict),
-                       (lambda: send_extension_command("getTabTracking", {}, profile=profile), dict)):
-        r = read()
-        # A failed read is an error, never empty data: that would pass for a cold start
-        if (err := ext_error(r)):
-            return fail(err, r)
-        out.append(unwrap(r, kind))
-    decisions, domain_stats, tab_tracking = out
-    return [d for d in decisions if isinstance(d, dict)], domain_stats, tab_tracking
+    # A failed read is an error, never empty data: that would pass for a cold start. Each stops the next (a hung extension
+    # would cost every one its whole timeout)
+    decisions = send_extension_command("getDecisionLog", {}, profile=profile)
+    if (err := ext_error(decisions)):
+        return fail(err, decisions)
+    domain_stats = send_extension_command("getDomainStats", {}, profile=profile)
+    if (err := ext_error(domain_stats)):
+        return fail(err, domain_stats)
+    tab_tracking = send_extension_command("getTabTracking", {}, profile=profile)
+    if (err := ext_error(tab_tracking)):
+        return fail(err, tab_tracking)
+    return [d for d in unwrap(decisions, list) if isinstance(d, dict)], unwrap(domain_stats, dict), unwrap(tab_tracking, dict)
 
 
 def predict_tabs(tabs: list[Tab], decision_log: list[dict], domain_stats: dict, tab_tracking: dict) -> Iterator[tuple[Tab, dict, dict]]:
