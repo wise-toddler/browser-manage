@@ -32,7 +32,7 @@ function defaultMatch(url) {
 }
 
 // match: a URL substring, case-insensitive, where * stands for any run of characters
-function matcher(match) {
+function globMatcher(match) {
   const re = new RegExp(String(match).toLowerCase().split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*'));
   return url => re.test(String(url || '').toLowerCase());
 }
@@ -90,7 +90,7 @@ function bind(name, tab, boot, fields) {
 // in its group, then the most recently used (how 'found', matches: how many matched). null when none. strict (a new
 // url re-pointed the handle): the bound tab and the last URL count only while they still fit the match
 async function locate(h, boot, tabs, { strict = false } = {}) {
-  const test = h.match ? matcher(h.match) : null;
+  const test = h.match ? globMatcher(h.match) : null;
   const fits = url => !strict || !test || test(url);
   if (h.tabId != null && h.boot === boot) {
     const t = tabs.find(x => x.id === h.tabId);
@@ -152,7 +152,7 @@ async function getHandle(name, p) {
   const found = await locate({ ...h, ...fields }, boot, await chrome.tabs.query({}), { strict: repointed });
   if (found) {
     await bind(name, found.tab, boot, fields);
-    const strayed = found.how === 'bound' && fields.match && !matcher(fields.match)(urlOf(found.tab));
+    const strayed = found.how === 'bound' && fields.match && !globMatcher(fields.match)(urlOf(found.tab));
     return answer(name, found.tab, found.how, {
       ...(found.matches > 1 ? { matches: found.matches } : {}),
       ...(strayed ? { warning: `the tab no longer matches "${fields.match}" (it is at ${urlOf(found.tab).slice(0, 120)}); returned as it is, not navigated back` } : {}),

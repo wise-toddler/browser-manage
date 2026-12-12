@@ -225,7 +225,9 @@ const newest = (list, limit) => {
   return n ? list.slice(-n) : []; // slice(-0) would be the whole list
 };
 
-function matcher(pattern) {
+// pattern: a case-insensitive regex, or a plain substring when it isn't a valid regex (handles.js globMatcher is the
+// other kind: a URL glob)
+function patternMatcher(pattern) {
   if (!pattern) return () => true;
   try { const re = new RegExp(pattern, 'i'); return s => re.test(s || ''); }
   catch { const p = pattern.toLowerCase(); return s => (s || '').toLowerCase().includes(p); }
@@ -235,7 +237,7 @@ export async function readConsole(tabId, { pattern, onlyErrors = false, limit = 
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const { cap, started, refused } = await ensure(tabId);
   if (refused) return refused;
-  const m = matcher(pattern);
+  const m = patternMatcher(pattern);
   const own = pageOnly ? cap.console.filter(isPageMessage) : cap.console;
   const hits = own.filter(e => (!onlyErrors || e.level === 'error') && (m(e.text) || m(e.url)));
   const out = { total: cap.console.length, matched: hits.length, dropped: cap.dropped.console, messages: newest(hits, limit) };
