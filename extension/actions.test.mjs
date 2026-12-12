@@ -644,6 +644,17 @@ for (const [wait, want] of [[undefined, limits.SETTLE_MS], [0, 0], [1000, 1000]]
 }
 console.log('PASS settle wait: SETTLE_MS by default, the caller\'s wait otherwise');
 
+// --- The settle after a load: 500ms without a DOM change on a still page, cut at 2s on one that keeps changing (on the
+// virtual clock, so page.test's real-Chrome navigation needs no tight bound) ---
+{
+  let n = 0;
+  let r = await act(newTab({ active: true, page: { domSize: () => [++n, 100] } }), { action: 'navigate', url: 'https://example.com/busy' });
+  assert.ok(r.ok && r.settled_ms >= 2000 && r.settled_ms < 2100, show(r));
+  r = await act(newTab({ active: true }), { action: 'navigate', url: 'https://example.com/still' });
+  assert.ok(r.ok && r.settled_ms >= 500 && r.settled_ms < 700, show(r));
+}
+console.log('PASS load settle: 500ms quiet, at most 2s');
+
 // --- Expectations through doAction: failure shape, budgets, behind a dialog ---
 {
   // Not met: an error that keeps changed, expect and where the tab is; the budget starts after the action (wait included)
