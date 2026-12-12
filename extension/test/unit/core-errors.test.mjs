@@ -5,7 +5,7 @@
 import assert from 'node:assert';
 import { RULES } from '../../src/gen/contract.js';
 import {
-  fail, isFailure, toWire, classify, TimeoutError, DebuggerUnavailableError, PageScriptError,
+  fail, isFailure, toWire, classify, TimeoutError, DebuggerUnavailableError, PageScriptError, setStrictFailures,
 } from '../../src/core/errors.js';
 import { check, finish, sameJson } from './core-kit.mjs';
 
@@ -94,6 +94,31 @@ await check('[E4] fail() refuses a field name outside rules.failureFields, and t
     const f = fail('message', { [name]: true });
     sameJson(toWire(f), { error: 'message', [name]: true }, name);
   }
+});
+
+await check('[E4] in the extension (not strict) an unknown field is dropped with a warning naming it, never its value; '
+  + 'the real error stays', () => {
+  const warnings = [];
+  const realWarn = globalThis.console.warn;
+  globalThis.console.warn = (...args) => { warnings.push(args.map(a => String(a)).join(' ')); };
+  const wasStrict = setStrictFailures(false);
+  let unknown, shadow;
+  try {
+    unknown = fail('the real error', { gone: true, secretField: 'secret-value-123' });
+    shadow = fail('another real error', { error: 'shadow-text-456', url: 'https://a.example/' });
+  } finally {
+    setStrictFailures(wasStrict);
+    globalThis.console.warn = realWarn;
+  }
+  assert.strictEqual(wasStrict, true, 'tests run strict');
+  assert.ok(isFailure(unknown) && isFailure(shadow));
+  sameJson(toWire(unknown), { error: 'the real error', gone: true });
+  sameJson(toWire(shadow), { error: 'another real error', url: 'https://a.example/' });
+  assert.ok(warnings.some(w => w.includes('secretField')), `no warning names the field: ${JSON.stringify(warnings)}`);
+  assert.ok(warnings.some(w => w.includes('error')), `no warning for the error field: ${JSON.stringify(warnings)}`);
+  assert.ok(!warnings.some(w => w.includes('secret-value-123') || w.includes('shadow-text-456')), `a value was logged: ${warnings}`);
+  // Strict again once restored
+  assert.throws(() => fail('message', { secretField: 1 }));
 });
 
 await check('[E4] a Failure is frozen and branded: a look-alike {error} object is not one', () => {
