@@ -79,7 +79,8 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
     existed = os.path.lexists(path)
     refused: str | None = None
     try:
-        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open; O_EXCL: no overwrite
+        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open; O_EXCL: no overwrite.
+        # No O_TRUNC: an existing file is only checked through this descriptor (it needs write permission, as before)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | (0 if overwrite or own else os.O_EXCL), 0o600)
         with os.fdopen(fd, "wb") as f:
             st = os.fstat(fd)
@@ -89,11 +90,12 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
             # Only on a file that was there before: FAT/exFAT/SMB volumes report rwx for every file, also one just made
             elif existed and st.st_mode & 0o111:
                 refused = "it is executable"
-            else:
-                # What a page sent is this user's only, also in a replaced file that others could read
+            elif not existed:
+                # What a page sent is this user's only
                 os.fchmod(fd, 0o600)
-                f.truncate()
                 f.write(data)
+        if existed and not refused:
+            _replace(path, data)
     except FileExistsError:
         return f"Error: {path} already exists; pass overwrite=true to replace it"
     except OSError as e:
@@ -109,6 +111,20 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
                 os.unlink(path)
         return f"Error: refusing to write {path}: {refused}"
     return None
+
+
+def _replace(path: str, data: bytes) -> None:
+    """Write data to a new 0600 temp file beside path, then rename it over path: a failed write leaves the old file whole."""
+    # 0600 also when the file it replaces was readable by others; the rename never follows a link planted meanwhile
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tab-manager-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def new_tmp_file(prefix: str, suffix: str) -> str:

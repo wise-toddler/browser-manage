@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import pwd
+import resource
 import sys
 import tempfile
 
@@ -280,6 +281,20 @@ with tempfile.TemporaryDirectory() as d:
     assert write_out(new, b"x") == f"Error: {new} already exists; pass overwrite=true to replace it" and read(new) == b"abc"
     # A replaced file ends up 0600 too: what a page sent is this user's only
     assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o600
+    # An overwrite that fails part way (here past a file size limit, as on a full disk) leaves the old file whole, no temp file
+    keep = os.path.join(d, "keep.txt")
+    assert write_out(keep, b"old content") is None
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (64, hard))
+    try:
+        err = write_out(keep, b"x" * 4096, overwrite=True)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+    assert (err or "").startswith(f"Error: could not write {keep}: ") and read(keep) == b"old content", (err, read(keep)[:20])
+    assert sorted(os.listdir(d)) == ["keep.txt", "new.bin"], os.listdir(d)
+    # Without the limit the same overwrite lands
+    assert write_out(keep, b"new content", overwrite=True) is None and read(keep) == b"new content"
+    os.remove(keep)
     # Page bytes never replace a program or script: a file with any execute bit is refused, untouched
     for mode in (0o755, 0o744, 0o601):
         os.chmod(new, mode)
