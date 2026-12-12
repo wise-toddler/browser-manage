@@ -73,6 +73,7 @@ browser-manage/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script, sheets, debug, batch, record
+│   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all

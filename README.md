@@ -161,7 +161,8 @@ browser-manage/
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script,
 │   │                          #   sheets, debug, batch, record (+ __init__.py: the registry, argument checks, shared helpers;
-│   │                          #   files.py: the file path policy and safe writes; shapes.py: extension results as TypedDicts)
+│   │                          #   shapes.py: extension results as TypedDicts)
+│   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # the owner's ad-hoc CLI over the tools (status, domains, predictions, insights);
 │   │                          #   profile aliases are hard-coded at the top, untested
@@ -227,6 +228,7 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | Change reports (snapshot diffs) | `extension/observe.test.mjs` |
 | Shared lists and classifier maths, in-page copies, key tables | `shared.test.mjs`, `page_copies.test.mjs`, `keys.test.mjs` |
 | Debugger sessions and pins, console/network capture, script allowlist | `cdp.test.mjs`, `debug.test.mjs`, `host_allowed.test.js` |
+| run_script's allowlist gate at the run and frozen-tab wake; download's one budget for find + fetch; wait_for, expect_* and upload on a page that takes no scripts | `script.test.mjs`, `download.test.mjs`, `read.test.mjs` |
 | Page reading, actions, uploads, dialogs, screenshots in real headless Chrome | `extension/page.test.mjs`, `extension/capture.test.mjs` |
 | The real extension in Chrome for Testing: manifest, module worker, chrome.runtime messaging, popup | `extension/extension.smoke.mjs` |
 | Native host and socket IPC, every tool through the registry | `mcp-server/tests/test_host_ipc.py`, `test_host_frames.py` |
