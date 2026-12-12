@@ -73,6 +73,11 @@ assert.deepStrictEqual(await slow, { method: 'A' });
 assert.strictEqual(count('detach', 1), 0, 'kept for reuse until idle');
 await withDebugger(1, cmd => cmd('C'));
 assert.strictEqual(count('attach', 1), 1, 'reused, not re-attached');
+// ...for IDLE_DETACH_MS (30s) after its last use, then detached
+await sleep(29_000);
+assert.strictEqual(count('detach', 1), 0, 'still attached 29s after its last use');
+await sleep(2_000);
+assert.strictEqual(count('detach', 1), 1, 'detached once idle for 30s');
 // ...also when the fast caller drops the session: keep=false (a memory scan) or a timed-out command. The drop waits
 // for the slow caller: keep=false then leaves the session for the idle detach, a timeout ends it with the last caller
 const slowly = tab => { let go; const run = withDebugger(tab, cmd => new Promise(r => { go = r; }).then(() => cmd('A'))); return { run, go: () => go() }; };

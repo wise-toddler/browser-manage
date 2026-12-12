@@ -21,6 +21,21 @@ checks the manifest's version has a section here, and the release workflow check
   it through the generated `src/contract.js` (`node scripts/gen-contract.mjs`), `ipc.py` loads it for
   `READ_ONLY_ACTIONS`/`IN_PAGE_ACTIONS`, and the drift and contract tests no longer parse main.js for them.
   `read.js` split: target helpers in `target.js`, the upload step in `upload.js`.
+- Releases: pushing the tag `v<version>` runs the release workflow, which publishes only after every check passed: the
+  tag and CHANGELOG are checked, `scripts/test.sh all` runs, the unzipped extension zip is loaded in Chrome for Testing
+  with the native host, a draft release gets the zip (the copy GitHub serves is compared with the tested one) and is
+  published last. Steps and the evidence a release PR carries: `docs/releasing.md`. Don't publish releases by hand.
+- `scripts/compare-actions.mjs <tag>`: the browser_action comparison behind 3.4.0 (113 scenarios x 3 variants, old tree
+  vs this one), checked in as a manual check.
+- Tests: the smoke test now runs the real extension with the real native host (host.py from the throwaway profile's
+  NativeMessagingHosts dir) and sends ping and getTabs through ipc.py; which element `click text=` picks (exact over
+  partial, visible over hidden) is pinned in page.test; the socket deadline test that failed macOS CI is de-flaked;
+  Chrome-test time limits are ceilings far from both the expected time and the bug's (the big-page text click is
+  measured in text read); debug.test runs on the virtual clock; new tests for bm.py and install.sh; pinned: a handle's
+  default match without its trailing slash, the 30s debugger idle detach, download's blob: refusal, read_network's
+  up-front out_path check, the host's exact 1 MiB cap, the 10-tile limit, the 2s load settle cap.
+- CI: a JS coverage floor (browserless run, page.js left out), the Python floor raised to 90% (measured 93%), the
+  browserless tests also on Node 22.13 (the stated minimum).
 
 ## 3.4.0 (2026-12-12)
 

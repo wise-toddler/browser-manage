@@ -1,6 +1,11 @@
 // Run: node extension/debug.test.mjs
 // Folds fake CDP events through the console/network reducer; no browser needed.
 import assert from 'node:assert';
+import { useVirtualClock } from './virtual-clock.mjs';
+
+// Timers and Date on a virtual clock: the one-shot capture's 150ms timer and the 30ms wait before stopping it are
+// virtual, so their order is the same on every run (real ones raced on a busy machine)
+const clock = useVirtualClock();
 
 const listener = () => ({ addListener() {} });
 const eventFns = []; // CDP events, delivered like chrome.debugger.onEvent does
@@ -112,3 +117,4 @@ assert.deepStrictEqual([c.total, c.dropped, n.total, n.dropped], [0, 0, 0, 0]);
 await debugCapture(11, { mode: 'stop' });
 
 console.log('debug reducer, one-shot ownership, read limits and clear OK');
+clock.stop();
