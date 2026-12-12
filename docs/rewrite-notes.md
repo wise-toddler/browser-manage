@@ -342,7 +342,9 @@ BASE's API), `generatePy(sources)`, `outputs(root)`, `main(args, root)`. CLI: no
 is hand-written): `PageFnName` (Literal of the server functions), `SOURCES: dict[str, str]` (each function's source
 as `String(fn)` gives it, lib helpers copied in), `js_call(name, *args) -> str` = `(<source>)(<args>)`, each argument
 `json.dumps(a, separators=(",", ":"), allow_nan=False)` (ASCII-escaped), the form the extension's `pageCall` uses.
-runScript evaluates it as an expression (its value is the answer on both the CDP and the page-eval path).
+runScript evaluates it as an expression (its value is the answer on both the CDP and the page-eval path). An
+argument holding a dict with a `"__proto__"` key (at any depth) raises `ValueError`: in a JS object literal that key
+sets the prototype instead of making a key (no server function takes an object today).
 Server functions (`page-src/server/sheets.js`, D7), BASE's snippets one for one: `sheetsFilterOn()` (the filter check),
 `sheetsNameBox()` (the name box value), `sheetsDialog(accept)` (DIALOG_JS, `accept` a bool), `sheetsPaste(value)`
 (PASTE_JS), `async sheetsReadCells(sheetId, gid, refs)` (the gviz read-back; `gid` null = none, URL built as BASE).
@@ -380,3 +382,10 @@ markup, `main.js` as its module), `api.js` (the popup's only chrome.* use: `call
    `keyChord`: `Shift+Tab` is `key: "Tab"` with `shiftKey`), so `key` stays honoured on both channels with no
    `domLimits` entry (§6.2 above). Synthetic events move no focus, as BASE's plain Tab on that channel didn't
    (`CHANGES.md` row, owner sign-off pending).
+
+**For WS6 CHANGELOG** (the "Unreleased" section; text ready to paste):
+- With no debugger (another extension's frame refuses it, or the browser has none), `browser_action key` sends key
+  chords as the debugger path does: `Shift+Tab` reaches the page as Tab with Shift held (it was one odd key named
+  "Shift+Tab" with no modifier), `Control+a` as `a` with Ctrl, short names (`Esc`, `Return`) as the keys they name,
+  and an unmodified Enter still submits the form. As before on that path, the events are synthetic: Tab and Shift+Tab
+  move no focus.
