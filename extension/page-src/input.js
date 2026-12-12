@@ -58,7 +58,15 @@ export function domAction(p) {
     const inDialog = el.closest(DIALOG_SEL) ? ' (in dialog)' : '';
     return { ok: true, hit: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (tid ? `[data-testid="${tid}"]` : '') + inDialog };
   }
-  if (p.action === 'type') { el.focus?.(); return document.execCommand('insertText', false, p.text) ? 'ok' : 'insertText failed'; }
+  if (p.action === 'type') {
+    el.focus?.();
+    // clear=true: what the field holds is selected first, so the text replaces it (the CDP path sends Cmd/Ctrl+A)
+    if (p.clear) {
+      if (el.isContentEditable) document.execCommand('selectAll');
+      else el.select?.();
+    }
+    return document.execCommand('insertText', false, p.text) ? 'ok' : 'insertText failed';
+  }
   if (p.action === 'key') {
     const o = { key: p.key, code: p.key, bubbles: true, cancelable: true };
     const go = el.dispatchEvent(new KeyboardEvent('keydown', o)); el.dispatchEvent(new KeyboardEvent('keyup', o));

@@ -574,6 +574,37 @@ console.log('PASS text clicks: marked selector clicked, textMatches, released on
 }
 console.log('PASS domResult: notFound by target, <action> (<mode>): <answer>, page errors, synthetic vs nothing-changed warning');
 
+// --- The real domAction (page.js) on a fake document: type clear=true replaces the field's text, as the CDP path does ---
+{
+  const { domAction } = await import('./src/page.js');
+  const doc = globalThis.document = {
+    activeElement: null,
+    querySelectorAll: () => [],
+    // insertText replaces the selection, else adds at the end; selectAll selects the focused editor's content
+    execCommand(cmd, _, text) {
+      const a = doc.activeElement;
+      if (!a) return false;
+      if (cmd === 'selectAll') { a.selected = true; return true; }
+      if (cmd !== 'insertText') return false;
+      a.value = a.selected ? text : a.value + text;
+      a.selected = false;
+      return true;
+    },
+  };
+  const field = o => ({ tagName: 'INPUT', value: '', selected: false, focus() { doc.activeElement = this; }, select() { this.selected = true; }, ...o });
+  for (const [what, el] of [['input', field()], ['textarea', field({ tagName: 'TEXTAREA' })],
+    ['contenteditable', field({ tagName: 'DIV', isContentEditable: true, select: undefined })]]) {
+    doc.querySelectorAll = q => (q === '#q' ? [el] : []);
+    for (const [clear, want] of [[true, 'new'], [false, 'oldnew']]) {
+      el.value = 'old';
+      assert.strictEqual(domAction({ action: 'type', selector: '#q', text: 'new', clear }), 'ok', `${what} clear=${clear}`);
+      assert.strictEqual(el.value, want, `${what} clear=${clear}`);
+    }
+  }
+  delete globalThis.document;
+}
+console.log('PASS domAction type: clear=true replaces the text (input, textarea, contenteditable), clear=false adds to it');
+
 // --- Result key order (JSON order is what agents read) ---
 {
   // Visible click
