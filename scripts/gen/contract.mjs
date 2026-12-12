@@ -45,7 +45,9 @@ export function loadContract(root = ROOT) {
   return out;
 }
 
-// ---------- the type mini-language: int num str bool obj any null, list<T>, a|b, a trailing ? = optional (absent or null) ----------
+// ---------- the type mini-language: int num str bool obj any null, list<T>, a|b, a trailing ? = optional ----------
+// Optional means "may be absent, or null" in a payload (BASE sends null for keys it leaves unset) and "may be absent" in a
+// reply (a reply field that can be null says so: T|null), as BASE's typed_fields drops a null its shapes don't allow
 
 // A type spec as { optional, alts: [{ kind, item? }] }; throws on a malformed one
 export function parseType(spec) {
@@ -576,12 +578,13 @@ export function payloadSchema(payload) {
 
 const className = (action, suffix) => action[0].toUpperCase() + action.slice(1) + suffix;
 
-// A TypedDict per field set: the required fields in a base class, the optional ones in the class itself (total=False)
-function typedDict(name, fields, doc, used) {
+// A TypedDict per field set: the required fields in a base class, the optional ones in the class itself (total=False).
+// nullable: an optional field also takes None (payloads; a reply field takes None only when its type says null)
+function typedDict(name, fields, doc, used, nullable) {
   const req = [], opt = [];
   for (const [k, t] of Object.entries(fields)) {
     const parsed = parseType(t);
-    (parsed.optional ? opt : req).push(`    ${k}: ${pyType(parsed, used, parsed.optional)}`);
+    (parsed.optional ? opt : req).push(`    ${k}: ${pyType(parsed, used, nullable && parsed.optional)}`);
   }
   const out = [];
   if (req.length) {
@@ -600,11 +603,11 @@ export function renderPy(c) {
   const classes = [];
   const payloadTypes = [], replyTypes = [];
   for (const [name, a] of Object.entries(p.actions)) {
-    classes.push(...typedDict(className(name, 'Payload'), a.payload, `The ${name} action's payload.`, used));
+    classes.push(...typedDict(className(name, 'Payload'), a.payload, `The ${name} action's payload.`, used, true));
     payloadTypes.push(`    ${JSON.stringify(name)}: ${className(name, 'Payload')},`);
     if (a.reply.fields) {
       const what = a.reply.is === 'obj' ? `The ${name} action's reply.` : `One item of the ${name} action's reply (a list).`;
-      classes.push(...typedDict(className(name, 'Reply'), a.reply.fields, what, used));
+      classes.push(...typedDict(className(name, 'Reply'), a.reply.fields, what, used, false));
       replyTypes.push(`    ${JSON.stringify(name)}: ${className(name, 'Reply')},`);
     }
   }

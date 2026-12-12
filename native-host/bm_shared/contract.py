@@ -39,12 +39,12 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
                 "title": "str?",
                 "url": "str?",
                 "groupId": "int?",
-                "groupInfo": "obj?",
+                "groupInfo": "obj|null?",
                 "active": "bool?",
                 "pinned": "bool?",
                 "discarded": "bool?",
                 "status": "str?",
-                "handle": "str?",
+                "handle": "str|null?",
             },
         },
     },
@@ -141,7 +141,7 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
                 "ok": "bool?",
                 "action": "str?",
                 "tab_id": "int?",
-                "url": "str?",
+                "url": "str|null?",
                 "title": "str?",
                 "ready": "str?",
                 "mode": "str?",
@@ -178,7 +178,7 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
         "reply": {
             "is": "obj",
             "fields": {
-                "data": "str",
+                "data": "str?",
                 "format": "str?",
                 "fullPage": "bool?",
                 "dpr": "num?",
@@ -187,7 +187,6 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
                 "mode": "str?",
                 "warning": "str?",
                 "truncated": "bool?",
-                "truncatedWidth": "bool?",
                 "pageHeight": "num?",
                 "tileY": "num?",
                 "tileHeight": "num?",
@@ -210,7 +209,7 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
         "reply": {
             "is": "obj",
             "fields": {
-                "result": "any",
+                "result": "any?",
                 "type": "str?",
                 "truncated": "bool?",
                 "length": "int?",
@@ -602,7 +601,7 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
         },
         "reply": {
             "is": "obj",
-            "fields": {"ok": "bool?", "viewport": "obj?", "measured": "obj?", "note": "str?"},
+            "fields": {"ok": "bool?", "viewport": "obj|null?", "measured": "obj?", "note": "str?"},
         },
     },
     "tabHandle": {
@@ -633,7 +632,7 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
                 "how": "str?",
                 "url": "str?",
                 "title": "str?",
-                "group": "str?",
+                "group": "str|null?",
                 "ready": "str?",
                 "matches": "int?",
                 "warning": "str?",
@@ -677,7 +676,7 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
                 "status": "int?",
                 "mime": "str?",
                 "url": "str?",
-                "disposition": "str?",
+                "disposition": "str|null?",
                 "bytes": "int?",
                 "b64": "str?",
                 "mode": "str?",
@@ -693,7 +692,7 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
         "budget": {"base": "DEFAULT_S"},
         "worstCase": {},
         "payload": {"name": "str?"},
-        "reply": {"is": "obj", "fields": {"ok": "bool?", "name": "str?"}},
+        "reply": {"is": "obj", "fields": {"ok": "bool?", "name": "str|null?"}},
     },
 }
 SUB_ACTIONS: Final[dict[str, dict[str, Any]]] = {
@@ -1380,15 +1379,15 @@ class _GetTabsReplyRequired(TypedDict):
 class GetTabsReply(_GetTabsReplyRequired, total=False):
     """One item of the getTabs action's reply (a list)."""
 
-    windowId: Optional[int]
-    title: Optional[str]
-    url: Optional[str]
-    groupId: Optional[int]
+    windowId: int
+    title: str
+    url: str
+    groupId: int
     groupInfo: Optional[dict[str, Any]]
-    active: Optional[bool]
-    pinned: Optional[bool]
-    discarded: Optional[bool]
-    status: Optional[str]
+    active: bool
+    pinned: bool
+    discarded: bool
+    status: str
     handle: Optional[str]
 
 
@@ -1405,11 +1404,11 @@ class _GetTabsWithMemoryReplyRequired(TypedDict):
 class GetTabsWithMemoryReply(_GetTabsWithMemoryReplyRequired, total=False):
     """The getTabsWithMemory action's reply."""
 
-    total_memory_mb: Optional[float]
-    total_memory_gb: Optional[float]
-    hog_count: Optional[int]
-    unmeasured_count: Optional[int]
-    unsupported: Optional[bool]
+    total_memory_mb: float
+    total_memory_gb: float
+    hog_count: int
+    unmeasured_count: int
+    unsupported: bool
 
 
 class _CloseTabsPayloadRequired(TypedDict):
@@ -1425,8 +1424,8 @@ class CloseTabsPayload(_CloseTabsPayloadRequired, total=False):
 class CloseTabsReply(TypedDict, total=False):
     """The closeTabs action's reply."""
 
-    closed: Union[int, list[int], None]
-    alreadyClosed: Optional[list[int]]
+    closed: Union[int, list[int]]
+    alreadyClosed: list[int]
 
 
 class _ActionPayloadRequired(TypedDict):
@@ -1471,23 +1470,23 @@ class ActionPayload(_ActionPayloadRequired, total=False):
 class ActionReply(TypedDict, total=False):
     """The action action's reply."""
 
-    ok: Optional[bool]
-    action: Optional[str]
-    tab_id: Optional[int]
+    ok: bool
+    action: str
+    tab_id: int
     url: Optional[str]
-    title: Optional[str]
-    ready: Optional[str]
-    mode: Optional[str]
-    hit: Optional[str]
-    at: Optional[dict[str, Any]]
-    warning: Optional[str]
-    textMatches: Optional[int]
-    painted: Optional[bool]
-    tabClosed: Optional[bool]
-    changed: Optional[dict[str, Any]]
-    expect: Optional[dict[str, Any]]
-    settled_ms: Optional[float]
-    loading: Optional[bool]
+    title: str
+    ready: str
+    mode: str
+    hit: str
+    at: dict[str, Any]
+    warning: str
+    textMatches: int
+    painted: bool
+    tabClosed: bool
+    changed: dict[str, Any]
+    expect: dict[str, Any]
+    settled_ms: float
+    loading: bool
 
 
 class _ScreenshotPayloadRequired(TypedDict):
@@ -1508,27 +1507,21 @@ class ScreenshotPayload(_ScreenshotPayloadRequired, total=False):
     tileY: Optional[float]
 
 
-class _ScreenshotReplyRequired(TypedDict):
-    """ScreenshotReply's required fields."""
-
-    data: str
-
-
-class ScreenshotReply(_ScreenshotReplyRequired, total=False):
+class ScreenshotReply(TypedDict, total=False):
     """The screenshot action's reply."""
 
-    format: Optional[str]
-    fullPage: Optional[bool]
-    dpr: Optional[float]
-    crop: Optional[dict[str, Any]]
-    viewport: Optional[dict[str, Any]]
-    mode: Optional[str]
-    warning: Optional[str]
-    truncated: Optional[bool]
-    truncatedWidth: Optional[bool]
-    pageHeight: Optional[float]
-    tileY: Optional[float]
-    tileHeight: Optional[float]
+    data: str
+    format: str
+    fullPage: bool
+    dpr: float
+    crop: dict[str, Any]
+    viewport: dict[str, Any]
+    mode: str
+    warning: str
+    truncated: bool
+    pageHeight: float
+    tileY: float
+    tileHeight: float
 
 
 class _RunScriptPayloadRequired(TypedDict):
@@ -1545,21 +1538,16 @@ class RunScriptPayload(_RunScriptPayloadRequired, total=False):
     full: Optional[bool]
 
 
-class _RunScriptReplyRequired(TypedDict):
-    """RunScriptReply's required fields."""
-
-    result: Any
-
-
-class RunScriptReply(_RunScriptReplyRequired, total=False):
+class RunScriptReply(TypedDict, total=False):
     """The runScript action's reply."""
 
-    type: Optional[str]
-    truncated: Optional[bool]
-    length: Optional[int]
-    woke: Optional[str]
-    unserializable: Optional[bool]
-    mode: Optional[str]
+    result: Any
+    type: str
+    truncated: bool
+    length: int
+    woke: str
+    unserializable: bool
+    mode: str
 
 
 class GetScriptInfoPayload(TypedDict, total=False):
@@ -1575,7 +1563,7 @@ class _GetScriptInfoReplyRequired(TypedDict):
 class GetScriptInfoReply(_GetScriptInfoReplyRequired, total=False):
     """The getScriptInfo action's reply."""
 
-    recent: Optional[list[dict[str, Any]]]
+    recent: list[dict[str, Any]]
 
 
 class _OpenTabsPayloadRequired(TypedDict):
@@ -1596,10 +1584,10 @@ class OpenTabsPayload(_OpenTabsPayloadRequired, total=False):
 class OpenTabsReply(TypedDict, total=False):
     """The openTabs action's reply."""
 
-    opened: Optional[int]
-    tabIds: Optional[list[int]]
-    tabs: Optional[list[dict[str, Any]]]
-    failed: Optional[list[dict[str, Any]]]
+    opened: int
+    tabIds: list[int]
+    tabs: list[dict[str, Any]]
+    failed: list[dict[str, Any]]
 
 
 class _CreateGroupPayloadRequired(TypedDict):
@@ -1618,10 +1606,10 @@ class CreateGroupPayload(_CreateGroupPayloadRequired, total=False):
 class CreateGroupReply(TypedDict, total=False):
     """The createGroup action's reply."""
 
-    groupId: Optional[int]
-    name: Optional[str]
-    tabIds: Optional[list[int]]
-    success: Optional[bool]
+    groupId: int
+    name: str
+    tabIds: list[int]
+    success: bool
 
 
 class _AddToGroupPayloadRequired(TypedDict):
@@ -1638,8 +1626,8 @@ class AddToGroupPayload(_AddToGroupPayloadRequired, total=False):
 class AddToGroupReply(TypedDict, total=False):
     """The addToGroup action's reply."""
 
-    groupId: Optional[int]
-    added: Optional[int]
+    groupId: int
+    added: int
 
 
 class GetTabActivityPayload(TypedDict, total=False):
@@ -1655,12 +1643,12 @@ class _GetTabActivityReplyRequired(TypedDict):
 class GetTabActivityReply(_GetTabActivityReplyRequired, total=False):
     """One item of the getTabActivity action's reply (a list)."""
 
-    url: Optional[str]
-    title: Optional[str]
-    created_at: Optional[float]
-    last_visited_at: Optional[float]
-    open_duration_mins: Optional[float]
-    idle_duration_mins: Optional[float]
+    url: str
+    title: str
+    created_at: float
+    last_visited_at: float
+    open_duration_mins: float
+    idle_duration_mins: float
 
 
 class GetStaleTabsPayload(TypedDict, total=False):
@@ -1678,12 +1666,12 @@ class _GetStaleTabsReplyRequired(TypedDict):
 class GetStaleTabsReply(_GetStaleTabsReplyRequired, total=False):
     """One item of the getStaleTabs action's reply (a list)."""
 
-    url: Optional[str]
-    title: Optional[str]
-    created_at: Optional[float]
-    last_visited_at: Optional[float]
-    open_duration_mins: Optional[float]
-    idle_duration_mins: Optional[float]
+    url: str
+    title: str
+    created_at: float
+    last_visited_at: float
+    open_duration_mins: float
+    idle_duration_mins: float
 
 
 class GetDecisionLogPayload(TypedDict, total=False):
@@ -1752,7 +1740,7 @@ class ReloadExtensionPayload(TypedDict, total=False):
 class ReloadExtensionReply(TypedDict, total=False):
     """The reloadExtension action's reply."""
 
-    reloading: Optional[bool]
+    reloading: bool
 
 
 class _ReadPagePayloadRequired(TypedDict):
@@ -1772,13 +1760,13 @@ class ReadPagePayload(_ReadPagePayloadRequired, total=False):
 class ReadPageReply(TypedDict, total=False):
     """The readPage action's reply."""
 
-    url: Optional[str]
-    title: Optional[str]
-    scroll: Optional[dict[str, Any]]
-    nodes: Optional[int]
-    tree: Optional[str]
-    chars: Optional[int]
-    truncated: Optional[bool]
+    url: str
+    title: str
+    scroll: dict[str, Any]
+    nodes: int
+    tree: str
+    chars: int
+    truncated: bool
 
 
 class _FindInPagePayloadRequired(TypedDict):
@@ -1795,9 +1783,9 @@ class FindInPagePayload(_FindInPagePayloadRequired, total=False):
 class FindInPageReply(TypedDict, total=False):
     """The findInPage action's reply."""
 
-    url: Optional[str]
-    matches: Optional[int]
-    lines: Optional[list[str]]
+    url: str
+    matches: int
+    lines: list[str]
 
 
 class _GetPageTextPayloadRequired(TypedDict):
@@ -1819,15 +1807,15 @@ class GetPageTextPayload(_GetPageTextPayloadRequired, total=False):
 class GetPageTextReply(TypedDict, total=False):
     """The getPageText action's reply."""
 
-    url: Optional[str]
-    title: Optional[str]
-    source: Optional[str]
-    text: Optional[str]
-    chars: Optional[int]
-    offset: Optional[int]
-    returned: Optional[int]
-    more: Optional[int]
-    truncated: Optional[bool]
+    url: str
+    title: str
+    source: str
+    text: str
+    chars: int
+    offset: int
+    returned: int
+    more: int
+    truncated: bool
 
 
 class _WaitForPayloadRequired(TypedDict):
@@ -1851,13 +1839,13 @@ class WaitForPayload(_WaitForPayloadRequired, total=False):
 class WaitForReply(TypedDict, total=False):
     """The waitFor action's reply."""
 
-    ok: Optional[bool]
-    matched: Optional[str]
-    elapsedMs: Optional[float]
-    url: Optional[str]
-    painted: Optional[bool]
-    last: Optional[dict[str, Any]]
-    lastError: Optional[str]
+    ok: bool
+    matched: str
+    elapsedMs: float
+    url: str
+    painted: bool
+    last: dict[str, Any]
+    lastError: str
 
 
 class _UploadFilesPayloadRequired(TypedDict):
@@ -1886,12 +1874,12 @@ class UploadFilesPayload(_UploadFilesPayloadRequired, total=False):
 class UploadFilesReply(TypedDict, total=False):
     """The uploadFiles action's reply."""
 
-    ok: Optional[bool]
-    uploaded: Optional[int]
-    mode: Optional[str]
-    changed: Optional[dict[str, Any]]
-    expect: Optional[dict[str, Any]]
-    warning: Optional[str]
+    ok: bool
+    uploaded: int
+    mode: str
+    changed: dict[str, Any]
+    expect: dict[str, Any]
+    warning: str
 
 
 class _DebugCapturePayloadRequired(TypedDict):
@@ -1911,18 +1899,18 @@ class DebugCapturePayload(_DebugCapturePayloadRequired, total=False):
 class DebugCaptureReply(TypedDict, total=False):
     """The debugCapture action's reply."""
 
-    capturing: Optional[bool]
-    startedAt: Optional[float]
-    endedAt: Optional[float]
-    console: Optional[int]
-    network: Optional[int]
-    dropped: Optional[dict[str, Any]]
-    started: Optional[bool]
-    reloaded: Optional[bool]
-    stopped: Optional[bool]
-    already: Optional[bool]
-    superseded: Optional[bool]
-    durationMs: Optional[int]
+    capturing: bool
+    startedAt: float
+    endedAt: float
+    console: int
+    network: int
+    dropped: dict[str, Any]
+    started: bool
+    reloaded: bool
+    stopped: bool
+    already: bool
+    superseded: bool
+    durationMs: int
 
 
 class _ReadConsolePayloadRequired(TypedDict):
@@ -1944,12 +1932,12 @@ class ReadConsolePayload(_ReadConsolePayloadRequired, total=False):
 class ReadConsoleReply(TypedDict, total=False):
     """The readConsole action's reply."""
 
-    total: Optional[int]
-    matched: Optional[int]
-    dropped: Optional[int]
-    messages: Optional[list[dict[str, Any]]]
-    hiddenNoise: Optional[int]
-    note: Optional[str]
+    total: int
+    matched: int
+    dropped: int
+    messages: list[dict[str, Any]]
+    hiddenNoise: int
+    note: str
 
 
 class _ReadNetworkPayloadRequired(TypedDict):
@@ -1972,19 +1960,19 @@ class ReadNetworkPayload(_ReadNetworkPayloadRequired, total=False):
 class ReadNetworkReply(TypedDict, total=False):
     """The readNetwork action's reply."""
 
-    total: Optional[int]
-    matched: Optional[int]
-    dropped: Optional[int]
-    requests: Optional[list[dict[str, Any]]]
-    note: Optional[str]
-    requestId: Optional[str]
-    url: Optional[str]
-    status: Optional[int]
-    mime: Optional[str]
-    base64: Optional[bool]
-    length: Optional[int]
-    truncated: Optional[bool]
-    body: Optional[str]
+    total: int
+    matched: int
+    dropped: int
+    requests: list[dict[str, Any]]
+    note: str
+    requestId: str
+    url: str
+    status: int
+    mime: str
+    base64: bool
+    length: int
+    truncated: bool
+    body: str
 
 
 class _SetViewportPayloadRequired(TypedDict):
@@ -2006,10 +1994,10 @@ class SetViewportPayload(_SetViewportPayloadRequired, total=False):
 class SetViewportReply(TypedDict, total=False):
     """The setViewport action's reply."""
 
-    ok: Optional[bool]
+    ok: bool
     viewport: Optional[dict[str, Any]]
-    measured: Optional[dict[str, Any]]
-    note: Optional[str]
+    measured: dict[str, Any]
+    note: str
 
 
 class _TabHandlePayloadRequired(TypedDict):
@@ -2036,17 +2024,17 @@ class TabHandlePayload(_TabHandlePayloadRequired, total=False):
 class TabHandleReply(TypedDict, total=False):
     """The tabHandle action's reply."""
 
-    tab_id: Optional[int]
-    name: Optional[str]
-    how: Optional[str]
-    url: Optional[str]
-    title: Optional[str]
+    tab_id: int
+    name: str
+    how: str
+    url: str
+    title: str
     group: Optional[str]
-    ready: Optional[str]
-    matches: Optional[int]
-    warning: Optional[str]
-    handles: Optional[list[dict[str, Any]]]
-    forgotten: Optional[bool]
+    ready: str
+    matches: int
+    warning: str
+    handles: list[dict[str, Any]]
+    forgotten: bool
 
 
 class _ResolveTabPayloadRequired(TypedDict):
@@ -2068,7 +2056,7 @@ class _ResolveTabReplyRequired(TypedDict):
 class ResolveTabReply(_ResolveTabReplyRequired, total=False):
     """The resolveTab action's reply."""
 
-    how: Optional[str]
+    how: str
 
 
 class _DownloadPayloadRequired(TypedDict):
@@ -2090,14 +2078,14 @@ class DownloadPayload(_DownloadPayloadRequired, total=False):
 class DownloadReply(TypedDict, total=False):
     """The download action's reply."""
 
-    status: Optional[int]
-    mime: Optional[str]
-    url: Optional[str]
+    status: int
+    mime: str
+    url: str
     disposition: Optional[str]
-    bytes: Optional[int]
-    b64: Optional[str]
-    mode: Optional[str]
-    bodyStart: Optional[str]
+    bytes: int
+    b64: str
+    mode: str
+    bodyStart: str
 
 
 class SetProfileNamePayload(TypedDict, total=False):
@@ -2109,7 +2097,7 @@ class SetProfileNamePayload(TypedDict, total=False):
 class SetProfileNameReply(TypedDict, total=False):
     """The setProfileName action's reply."""
 
-    ok: Optional[bool]
+    ok: bool
     name: Optional[str]
 
 

@@ -8,9 +8,13 @@ exact names the other workstreams import, and the questions left for later works
 Each file is a plain object keyed by name (no wrapper, no comment keys): `actions.json` (31 actions, BASE's order),
 `sub_actions.json` (12), `limits.json`, `rules.json`. `node scripts/gen/contract.mjs` validates them before writing.
 
-**Type mini-language.** As the spec (`int num str bool obj any list<T> a|b ?`) plus `null`. A trailing `?` means
-"may be absent or null": BASE sends `null` for unset optional keys (`ref`, `selector`, `pattern`, ...). `int` is a JSON
-integer and `num` any finite number; neither accepts a bool.
+**Type mini-language.** As the spec (`int num str bool obj any list<T> a|b ?`) plus `null`. In a **payload** a trailing
+`?` means "may be absent or null": BASE sends `null` for unset optional keys (`ref`, `selector`, `pattern`, ...). In a
+**reply** it means "may be absent" only, and a field BASE can send as null says `T|null?` (getTabs `groupInfo`/`handle`,
+action `url`, setViewport `viewport`, tabHandle `group`, download `disposition`, setProfileName `name`): decoders drop a
+null nobody declared, as BASE's `typed_fields` does. The screenshot, download and runScript reply fields are exactly
+BASE's `shapes.Shot`, `Download` and `ScriptRun` (anything else passes through untyped). `int` is a JSON integer and `num`
+any finite number; neither accepts a bool (FakeExtension's jsonschema also takes `5.0` as an integer).
 
 **actions.json** entries have exactly `source, inPage, resend, focus, budget, worstCase, payload, reply`.
 - `source`: `both` for what the popup sends at BASE (`getTabs`, `getTabsWithMemory`, `closeTabs`), `popup` for

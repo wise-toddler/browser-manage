@@ -12,8 +12,8 @@
     "worstCase": {},
     "payload": {},
     "reply": {"is": "list<obj>", "fields": {
-      "id": "int", "windowId": "int?", "title": "str?", "url": "str?", "groupId": "int?", "groupInfo": "obj?",
-      "active": "bool?", "pinned": "bool?", "discarded": "bool?", "status": "str?", "handle": "str?"}}
+      "id": "int", "windowId": "int?", "title": "str?", "url": "str?", "groupId": "int?", "groupInfo": "obj|null?",
+      "active": "bool?", "pinned": "bool?", "discarded": "bool?", "status": "str?", "handle": "str|null?"}}
   },
   "getTabsWithMemory": {
     "source": "both", "inPage": false, "resend": "safe", "focus": null,
@@ -42,7 +42,7 @@
       "timeoutMs": "int?", "paint": "bool?", "report": "bool?", "waitUntil": "str?", "expectText": "str?", "expectSelector": "str?",
       "expectUrl": "str?", "expectGone": "bool?"},
     "reply": {"is": "obj", "fields": {
-      "ok": "bool?", "action": "str?", "tab_id": "int?", "url": "str?", "title": "str?", "ready": "str?", "mode": "str?",
+      "ok": "bool?", "action": "str?", "tab_id": "int?", "url": "str|null?", "title": "str?", "ready": "str?", "mode": "str?",
       "hit": "str?", "at": "obj?", "warning": "str?", "textMatches": "int?", "painted": "bool?", "tabClosed": "bool?",
       "changed": "obj?", "expect": "obj?", "settled_ms": "num?", "loading": "bool?"}}
   },
@@ -54,8 +54,8 @@
       "tabId": "int", "fullPage": "bool?", "format": "str?", "quality": "int?", "selector": "str?", "ref": "str|int?",
       "clip": "obj?", "tileY": "num?"},
     "reply": {"is": "obj", "fields": {
-      "data": "str", "format": "str?", "fullPage": "bool?", "dpr": "num?", "crop": "obj?", "viewport": "obj?", "mode": "str?",
-      "warning": "str?", "truncated": "bool?", "truncatedWidth": "bool?", "pageHeight": "num?", "tileY": "num?", "tileHeight": "num?"}}
+      "data": "str?", "format": "str?", "fullPage": "bool?", "dpr": "num?", "crop": "obj?", "viewport": "obj?", "mode": "str?",
+      "warning": "str?", "truncated": "bool?", "pageHeight": "num?", "tileY": "num?", "tileHeight": "num?"}}
   },
   "runScript": {
     "source": "native", "inPage": true, "resend": "unsafe", "focus": null,
@@ -63,7 +63,7 @@
     "worstCase": {"s": ["CDP_S"], "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS"}]},
     "payload": {"tabId": "int", "code": "str", "timeoutMs": "int?", "full": "bool?"},
     "reply": {"is": "obj", "fields": {
-      "result": "any", "type": "str?", "truncated": "bool?", "length": "int?", "woke": "str?", "unserializable": "bool?",
+      "result": "any?", "type": "str?", "truncated": "bool?", "length": "int?", "woke": "str?", "unserializable": "bool?",
       "mode": "str?"}}
   },
   "getScriptInfo": {
@@ -227,7 +227,7 @@
     "budget": {"base": "ACTION_S"},
     "worstCase": {"s": ["CDP_S"]},
     "payload": {"tabId": "int", "width": "int?", "height": "int?", "dpr": "num?", "mobile": "bool?", "reset": "bool?"},
-    "reply": {"is": "obj", "fields": {"ok": "bool?", "viewport": "obj?", "measured": "obj?", "note": "str?"}}
+    "reply": {"is": "obj", "fields": {"ok": "bool?", "viewport": "obj|null?", "measured": "obj?", "note": "str?"}}
   },
   "tabHandle": {
     "source": "native", "inPage": false, "resend": "unsafe", "focus": null,
@@ -237,7 +237,7 @@
       "op": "str", "name": "str?", "url": "str?", "match": "str?", "group": "str?", "color": "str?", "tabId": "int?",
       "open": "bool?", "waitUntil": "str?", "timeoutMs": "int?", "paint": "bool?"},
     "reply": {"is": "obj", "fields": {
-      "tab_id": "int?", "name": "str?", "how": "str?", "url": "str?", "title": "str?", "group": "str?", "ready": "str?",
+      "tab_id": "int?", "name": "str?", "how": "str?", "url": "str?", "title": "str?", "group": "str|null?", "ready": "str?",
       "matches": "int?", "warning": "str?", "handles": "list<obj>?", "forgotten": "bool?"}}
   },
   "resolveTab": {
@@ -254,7 +254,7 @@
     "payload": {
       "tabId": "int", "url": "str?", "selector": "str?", "ref": "str|int?", "text": "str?", "timeoutMs": "int?"},
     "reply": {"is": "obj", "fields": {
-      "status": "int?", "mime": "str?", "url": "str?", "disposition": "str?", "bytes": "int?", "b64": "str?", "mode": "str?",
+      "status": "int?", "mime": "str?", "url": "str?", "disposition": "str|null?", "bytes": "int?", "b64": "str?", "mode": "str?",
       "bodyStart": "str?"}}
   },
   "setProfileName": {
@@ -262,6 +262,6 @@
     "budget": {"base": "DEFAULT_S"},
     "worstCase": {},
     "payload": {"name": "str?"},
-    "reply": {"is": "obj", "fields": {"ok": "bool?", "name": "str?"}}
+    "reply": {"is": "obj", "fields": {"ok": "bool?", "name": "str|null?"}}
   }
 }

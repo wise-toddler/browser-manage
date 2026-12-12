@@ -36,12 +36,12 @@ export const ACTIONS = deepFreeze({
         "title": "str?",
         "url": "str?",
         "groupId": "int?",
-        "groupInfo": "obj?",
+        "groupInfo": "obj|null?",
         "active": "bool?",
         "pinned": "bool?",
         "discarded": "bool?",
         "status": "str?",
-        "handle": "str?",
+        "handle": "str|null?",
       },
     },
   },
@@ -132,7 +132,7 @@ export const ACTIONS = deepFreeze({
         "ok": "bool?",
         "action": "str?",
         "tab_id": "int?",
-        "url": "str?",
+        "url": "str|null?",
         "title": "str?",
         "ready": "str?",
         "mode": "str?",
@@ -169,7 +169,7 @@ export const ACTIONS = deepFreeze({
     "reply": {
       "is": "obj",
       "fields": {
-        "data": "str",
+        "data": "str?",
         "format": "str?",
         "fullPage": "bool?",
         "dpr": "num?",
@@ -178,7 +178,6 @@ export const ACTIONS = deepFreeze({
         "mode": "str?",
         "warning": "str?",
         "truncated": "bool?",
-        "truncatedWidth": "bool?",
         "pageHeight": "num?",
         "tileY": "num?",
         "tileHeight": "num?",
@@ -201,7 +200,7 @@ export const ACTIONS = deepFreeze({
     "reply": {
       "is": "obj",
       "fields": {
-        "result": "any",
+        "result": "any?",
         "type": "str?",
         "truncated": "bool?",
         "length": "int?",
@@ -589,7 +588,10 @@ export const ACTIONS = deepFreeze({
       "mobile": "bool?",
       "reset": "bool?",
     },
-    "reply": {"is": "obj", "fields": {"ok": "bool?", "viewport": "obj?", "measured": "obj?", "note": "str?"}},
+    "reply": {
+      "is": "obj",
+      "fields": {"ok": "bool?", "viewport": "obj|null?", "measured": "obj?", "note": "str?"},
+    },
   },
   "tabHandle": {
     "source": "native",
@@ -619,7 +621,7 @@ export const ACTIONS = deepFreeze({
         "how": "str?",
         "url": "str?",
         "title": "str?",
-        "group": "str?",
+        "group": "str|null?",
         "ready": "str?",
         "matches": "int?",
         "warning": "str?",
@@ -663,7 +665,7 @@ export const ACTIONS = deepFreeze({
         "status": "int?",
         "mime": "str?",
         "url": "str?",
-        "disposition": "str?",
+        "disposition": "str|null?",
         "bytes": "int?",
         "b64": "str?",
         "mode": "str?",
@@ -679,7 +681,7 @@ export const ACTIONS = deepFreeze({
     "budget": {"base": "DEFAULT_S"},
     "worstCase": {},
     "payload": {"name": "str?"},
-    "reply": {"is": "obj", "fields": {"ok": "bool?", "name": "str?"}},
+    "reply": {"is": "obj", "fields": {"ok": "bool?", "name": "str|null?"}},
   },
 });
 export const ACTION_NAMES = deepFreeze(["ping","getTabs","getTabsWithMemory","closeTabs","action","screenshot","runScript","getScriptInfo","openTabs","createGroup","addToGroup","getTabActivity","getStaleTabs","getDecisionLog","getDomainStats","getTabTracking","recordCleanupResult","reloadExtension","readPage","findInPage","getPageText","waitFor","uploadFiles","debugCapture","readConsole","readNetwork","setViewport","tabHandle","resolveTab","download","setProfileName"]);

@@ -133,7 +133,7 @@ def fits(v: Any, t: str) -> bool:
         return any(fits(v, a) for a in alts)
     if t.startswith("list<") and t.endswith(">"):
         return isinstance(v, list) and all(fits(x, t[5:-1]) for x in v)
-    checks = {"int": lambda: isinstance(v, int) and not isinstance(v, bool), "str": lambda: isinstance(v, str),
+    checks = {"null": lambda: v is None, "int": lambda: isinstance(v, int) and not isinstance(v, bool), "str": lambda: isinstance(v, str),
               "num": lambda: isinstance(v, (int, float)) and not isinstance(v, bool), "bool": lambda: isinstance(v, bool),
               "obj": lambda: isinstance(v, dict), "any": lambda: True}
     assert t in checks, f"type {t!r} is outside the contract's mini-language"
