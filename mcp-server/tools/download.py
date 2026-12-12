@@ -154,7 +154,7 @@ async def browser_download(args: Args) -> Content:
             return fail(err)
     else:
         path, source = out_path, "out_path"
-    if (err := write_out(path, data, overwrite)):
+    if (err := write_out(path, data, overwrite, quarantine=True)):
         return fail(err)
     result = {"path": path, "bytes": len(data), "mime": mime, "status": r.get("status"), "url": r.get("url"), "filename_from": source, "mode": r.get("mode")}
     if mime.split(";")[0].strip().lower() == "text/html":

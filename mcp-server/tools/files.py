@@ -4,9 +4,15 @@ import contextlib
 import os
 import pwd
 import stat
+import subprocess
+import sys
 import tempfile
+import time
 
 from ipc import BASE_DIR, private_dir
+
+# The macOS attribute that makes Gatekeeper check a downloaded file before it first opens (see mark_quarantined)
+QUARANTINE_ATTR = "com.apple.quarantine"
 
 
 def guarded_dirs() -> list[tuple[str, str]]:
@@ -67,8 +73,8 @@ def out_path_error(path: str, overwrite: bool = False) -> str | None:
     return None
 
 
-def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False) -> str | None:
-    """Write data to path (left 0600); 'Error: ...' text or None. own: a file the server made in its run dir."""
+def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False, quarantine: bool = False) -> str | None:
+    """Write data to path (left 0600); 'Error: ...' text or None. own: a file the server made in its run dir; quarantine: see mark_quarantined."""
     # Caller-given paths: never hidden or in a guarded dir (~/Library, XDG, the run dir), never over an existing file unless
     # overwrite, never over an executable one (below). The policy is a denylist: anywhere else this user may write is allowed
     if not own and (why := path_policy_error(path)):
@@ -94,8 +100,10 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
                 # What a page sent is this user's only
                 os.fchmod(fd, 0o600)
                 f.write(data)
+                if quarantine:
+                    mark_quarantined(path)
         if existed and not refused:
-            _replace(path, data)
+            _replace(path, data, quarantine)
     except FileExistsError:
         return f"Error: {path} already exists; pass overwrite=true to replace it"
     except OSError as e:
@@ -113,18 +121,30 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
     return None
 
 
-def _replace(path: str, data: bytes) -> None:
+def _replace(path: str, data: bytes, quarantine: bool) -> None:
     """Write data to a new 0600 temp file beside path, then rename it over path: a failed write leaves the old file whole."""
     # 0600 also when the file it replaces was readable by others; the rename never follows a link planted meanwhile
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tab-manager-", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
+        if quarantine:
+            mark_quarantined(tmp)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+
+
+def mark_quarantined(path: str) -> None:
+    """On macOS, tag a file fetched from the web with com.apple.quarantine as a browser tags its downloads (Gatekeeper then checks it when opened)."""
+    if sys.platform != "darwin":
+        return
+    # Best effort: a volume without extended attributes (FAT, some SMB shares) keeps the file untagged. -s: never through a link
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["/usr/bin/xattr", "-s", "-w", QUARANTINE_ATTR, f"0081;{int(time.time()):08x};browser-manage;", path],
+                       capture_output=True, timeout=10, check=False)
 
 
 def new_tmp_file(prefix: str, suffix: str) -> str:

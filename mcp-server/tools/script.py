@@ -97,7 +97,7 @@ def _write_result(result: ScriptRun, path: str, encoding: str, overwrite: bool) 
             return fail(f"Error: result is not valid base64: {e}")
     else:
         data = (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).encode("utf-8")
-    if (err := write_out(path, data, overwrite)):
+    if (err := write_out(path, data, overwrite, quarantine=True)):
         return fail(err)
     extra = {k: v for k, v in result.items() if k in ("woke", "truncated", "length", "mode")}
     return [text(json.dumps({"path": path, "bytes": len(data), "type": result.get("type"), **extra}))]

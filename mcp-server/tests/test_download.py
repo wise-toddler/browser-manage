@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -14,7 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ipc  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.download as dl  # noqa: E402
-from tools import Failed, dispatch  # noqa: E402
+import tools.script as script  # noqa: E402
+from tools import Failed, dispatch, write_out  # noqa: E402
 
 PDF = b"%PDF-1.7 statement"
 sent = []
@@ -194,8 +196,37 @@ def check_answers():
           "over the size cap, one target")
 
 
+def quarantine_of(path):
+    """The file's com.apple.quarantine value, or None."""
+    r = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", path], capture_output=True, text=True, check=False)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def check_quarantine():
+    """macOS: a downloaded file (and run_script / read_network out_path files) carry com.apple.quarantine, like a browser's downloads."""
+    if sys.platform != "darwin":
+        print("SKIP quarantine: macOS only")
+        return
+    d = tempfile.mkdtemp(prefix="tm-dl-")
+    answer.clear()
+    answer.update(ok())
+    for overwrite in (False, True):
+        r = json.loads(run({"url": "https://bank.test/doc/abc.pdf", "out_path": os.path.join(d, "q.pdf"), "overwrite": overwrite})[0].text)
+        tag = quarantine_of(r["path"])
+        assert tag and tag.startswith("0081;") and tag.endswith(";browser-manage;"), (overwrite, tag)
+    script.send_extension_command = lambda a, p, timeout=10, profile=None: {"result": "page data", "type": "string"}
+    out = os.path.join(d, "s.txt")
+    assert json.loads(asyncio.run(dispatch("browser_run_script", {"tab_id": 1, "code": "x", "out_path": out, "profile": "p"}))[0].text)["path"] == out
+    assert quarantine_of(out), out
+    # The server's own files (screenshots, GIFs) aren't tagged
+    own = os.path.join(d, "own.bin")
+    assert write_out(own, b"x", own=True) is None and quarantine_of(own) is None
+    print("PASS quarantine: downloads (new and replaced) and run_script out_path files carry com.apple.quarantine; own files don't")
+
+
 if __name__ == "__main__":
     check_file_and_dir()
     check_policy()
     check_names()
     check_answers()
+    check_quarantine()

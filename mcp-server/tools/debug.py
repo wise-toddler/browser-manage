@@ -116,7 +116,7 @@ async def browser_read_network(args: Args) -> Content:
             data = base64.b64decode(body, validate=True) if r.get("base64") else body.encode("utf-8")
         except (binascii.Error, ValueError) as e:
             return fail(f"Error: response body is not valid base64: {e}")
-        if (err := write_out(out_path, data, overwrite)):
+        if (err := write_out(out_path, data, overwrite, quarantine=True)):
             return fail(err)
         return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 60 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):
