@@ -589,6 +589,8 @@ try:
 finally:
     for _ in held:
         server._SLOTS.release()
+# One call alone: slow_send would wait for a second one at its barrier
+tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: {"ok": action}
 assert json.loads(asyncio.run(server.call_tool("browser_get_tab_activity", {"profile": "p"}))[0].text) == {"ok": "getTabActivity"}
 print(f"PASS tool calls run on their own pool: past {server.TOOL_WORKERS} running + {server.TOOL_QUEUE} waiting one is refused, retryable")
 print("ALL PASS")
