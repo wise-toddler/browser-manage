@@ -202,7 +202,8 @@ def extract_features_server_side(tab: dict, tracking: dict, all_tracking: dict) 
         tab_url = tab.get('url', '')
         if tab_url:
             domain = urlparse(tab_url).hostname or ''
-            domain = domain.replace('www.', '')
+            # Only a leading www. (util.js does the same): awww.com stays awww.com
+            domain = domain.removeprefix('www.')
     domain_count = sum(1 for t in all_tracking.values() if isinstance(t, dict) and t.get('domain') == domain) if domain else 1
     stamps = tracking.get('activationTimestamps')
     ts = [t for t in stamps if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)] if isinstance(stamps, list) else []

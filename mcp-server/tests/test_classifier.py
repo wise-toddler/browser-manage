@@ -65,7 +65,10 @@ def main():
     assert (f["ageMinutes"], f["idleMinutes"], f["avgFocusPerVisit"], f["sessionCount"]) == (10, 0, 0, 1), f
     f = analysis.extract_features_server_side({}, {}, {})
     assert (f["domain"], f["domainTabCount"], f["isDuplicate"], f["isGrouped"], f["ageMinutes"]) == ("", 1, False, False, 0), f
-    print("PASS server-side features: URL domain fallback, grouped, opener, duplicate domain, empty tracking")
+    # Only a leading www. goes (as util.js does): awww.com and a.www.b.com keep theirs
+    for url, domain in (("https://awww.com/x", "awww.com"), ("https://a.www.b.com/", "a.www.b.com"), ("https://www.c.com/", "c.com")):
+        assert analysis.extract_features_server_side({"url": url}, {}, {})["domain"] == domain, url
+    print("PASS server-side features: URL domain fallback (only a leading www. dropped), grouped, opener, duplicate domain, empty tracking")
 
     # Cold start: under 30 decisions there is no prediction
     r = predict(closed(20) + kept(9), idleMinutes=600)
