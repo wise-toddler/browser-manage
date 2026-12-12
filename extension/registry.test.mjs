@@ -278,10 +278,13 @@ await alarmListener({ name: 'keepalive' });
 await new Promise(r => setTimeout(r, 2200)); // past the 2s reconnect delay
 assert.strictEqual(ports.length, 2, 'reconnected once');
 // The checkpoint alarm: a failing tab query is logged, never an unhandled rejection
-const query = chrome.tabs.query;
+const query = chrome.tabs.query, logError = console.error, logged = [];
 chrome.tabs.query = async () => { throw new Error('tabs unavailable'); };
+console.error = (...args) => { logged.push(args.map(String).join(' ')); };
 await alarmListener({ name: 'checkpoint' });
+Object.assign(console, { error: logError });
 chrome.tabs.query = query;
+assert.deepStrictEqual(logged, ['checkpoint failed Error: tabs unavailable']);
 
 // Memory scan: never-loaded, discarded and browser-page tabs aren't attached to, and at most a few attach at once
 attaching.tabs.length = 0; // earlier actions tried to paint hidden tabs
