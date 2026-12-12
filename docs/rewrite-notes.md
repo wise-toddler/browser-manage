@@ -190,16 +190,25 @@ change shape (a WS0 file: say so in the PR).
 
 Every file starts with `// @ts-check` and passes `tsc --noEmit` (strict) with JSDoc types, ESLint with the §3.8 gates
 (`max-len` 120, `max-lines-per-function` 40, `complexity` 10, `no-magic-numbers` ignoring −1…2 and 1000/1024) and
-`no-restricted-properties` for each `chrome.*` namespace outside its owner. **Evidence:** all 488 extension goldens are
-identical when BASE's features and dispatch run on these layers (BASE's `util/cdp/keys/shared/observe/visible/viewport/
+`no-restricted-properties` for each `chrome.*` namespace outside its owner. **Evidence:** all extension goldens (499
+since the rebase onto `rewrite/integration`; 488 at first) are identical when BASE's features and dispatch run on these layers (BASE's `util/cdp/keys/shared/observe/visible/viewport/
 dialog/target/report.js`, `waitFor`, `afterNavigation`/`followNavigation`, `ensureLoaded` and `guardedInput` replaced by
-re-exports of the WS1 modules, in a scratch copy); BASE's `keys.test.mjs` and `shared.test.mjs` pass against
-`core/keys.js` and `core/classifier.js`.
+re-exports of the WS1 modules, in a scratch copy); BASE's `keys.test.mjs` and the behavioural asserts of
+`shared.test.mjs` pass against `core/keys.js` and `core/classifier.js` (its source-regex block, one-line
+`NEW_TAB_URLS`/`FEATURE_KEYS` literals, can't hold for values from the contract; the spec retires it for CT1/CT5).
+The goldens don't reach `store.js`, `focusTab`, `runInPage` or `keys()` group writes (BASE's features call
+`chrome.*` directly there): those rest on the component tests until WS2's own golden replay.
+
+**`scripts/test.sh` (WS6's file):** the js and chrome targets also glob `extension/test/{unit,component,chrome}/
+*.test.mjs` so WS1's tests run. A stopgap: WS6 owns the target layout and replaces it.
 
 ## 7. APIs (what WS2 imports)
 
 - `core/errors.js`: `fail(message, fields?)` → Failure (frozen; its own keys are its wire keys: `error` first, then
-  fields; throws on an `error` field or a name not in `rules.failureFields`); `toFailure(wire)` (a wire failure with
+  fields; an `error` field or a name not in `rules.failureFields` throws in tests, and in the extension is dropped with
+  a `console.warn` naming it, the real error kept: E4); `setStrictFailures(on)` (strict is on under node, so every test
+  and golden replay throws on a slip; a test of the extension's path turns it off); `messageOf(e)` (a thrown value's
+  text: its message, else `String(e)`); `toFailure(wire)` (a wire failure with
   `error` anywhere in its key order: openTabs' `{opened, tabIds, tabs, failed, error}`); `withFields(f, fields)`;
   `isFailure`; `toWire(x)` (a Failure as a plain object with the gone rewrite applied in place, `gone: true` appended;
   anything else unchanged); `classify(err, action)` → Failure, never throws; `goneFields(message)`; `noDebugger(what,
@@ -264,6 +273,8 @@ re-exports of the WS1 modules, in a scratch copy); BASE's `keys.test.mjs` and `s
 a `Failure` from `act()` as an error: a plain `{error}` would be assembled as a success (DI2 then flags it). Spreading a
 Failure (`{...f, x}`) gives a plain object: use `withFields`/`toFailure`. A storage `update(fn)` gets a copy: change it in
 place (return nothing) or return the new value; fn must not use a handle on the same key (it would wait for itself).
+What `set`/`update` write is copied when they're called, and the cache keeps that copy: changing an object after
+passing it in, or the one `update` resolves, changes neither the cache nor storage.
 `scriptAllowlist` must be read without `validate` (`key('scriptAllowlist', {fallback: SCRIPT_ALLOWLIST_DEFAULT})`), so
 a corrupt value reaches `hostAllowed` and allows nothing (AL2); a missing one reads as the default.
 
