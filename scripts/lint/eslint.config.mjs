@@ -41,6 +41,6 @@ export default [
     languageOptions: { globals: { ...globals.node, ...globals.webextensions, ...globals.browser } },
   },
   { files: ['extension/*.test.js'], languageOptions: { sourceType: 'commonjs' } },
-  // This config
+  // This config and the page.js generator
   { files: ['scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
 ];
