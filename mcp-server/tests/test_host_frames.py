@@ -63,6 +63,19 @@ def main():
     assert "Accept failed: [Errno 24]" in log and "Registry update failed: [Errno 2]" in log, log[-500:]
     print("PASS a failing accept (EMFILE) and registry write are logged, not raised")
 
+    # The exit hook on a hand-edited registry: a non-dict entry under this host's key is left alone, not an AttributeError
+    host.private_dir(host.BASE_DIR)
+    with open(host.REGISTRY_FILE, "w") as f:
+        json.dump({"edge-x": "corrupt", "edge-y": {"pid": os.getpid()}}, f)
+    for profile in ("x", "y"):
+        h = host.Host()
+        h.identity = {"browser": "edge", "profile": profile}
+        h.remove_from_registry()
+    with open(host.REGISTRY_FILE) as f:
+        assert json.load(f) == {"edge-x": "corrupt"}
+    os.remove(host.REGISTRY_FILE)
+    print("PASS remove_from_registry skips a non-dict entry and drops its own")
+
 
 def check_log():
     """The host log gets the action and id of each extension message, never its data, and stays bounded while the host runs."""

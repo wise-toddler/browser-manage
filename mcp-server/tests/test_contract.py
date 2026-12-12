@@ -73,7 +73,7 @@ def payload_keys(node, func):
 
 
 def py_calls():
-    """Every send_extension_command / send_to_entry / ext_call call with a literal action: (file:line, action, payload keys or None)."""
+    """Every send_extension_command / send_to_entry / ext_call / ext_send call with a literal action: (file:line, action, payload keys or None)."""
     calls = []
     files = [f for f in glob.glob(os.path.join(SERVER_DIR, "**", "*.py"), recursive=True)
              if f"{os.sep}tests{os.sep}" not in f and f"{os.sep}.venv{os.sep}" not in f]
@@ -85,19 +85,18 @@ def py_calls():
             if not isinstance(node, ast.Call):
                 continue
             name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-            idx = {"send_extension_command": 0, "send_to_entry": 1, "ext_call": 1}.get(name)
-            if name == "ext_call":
-                # ext_call(send_extension_command, action, payload, args): the module's own send (a test's patch of it is the one
-                # called), and action and payload positional, so the checks below see them
-                send = node.args[0] if node.args else None
-                assert len(node.args) >= 3 and isinstance(send, ast.Name) and send.id == "send_extension_command", \
-                    f"{path}:{node.lineno}: ext_call needs (send_extension_command, action, payload, ...) positionally, got {ast.unparse(node)}"
+            idx = {"send_extension_command": 0, "send_to_entry": 1, "ext_call": 0, "ext_send": 0}.get(name)
+            if name in ("ext_call", "ext_send"):
+                # ext_call(action, payload, args) / ext_send(action, payload, profile): action and payload positional, so the
+                # checks below see them
+                assert len(node.args) >= 2, f"{path}:{node.lineno}: {name} needs (action, payload, ...) positionally, got {ast.unparse(node)}"
             if idx is None or len(node.args) <= idx:
                 continue
             action = node.args[idx]
             if not (isinstance(action, ast.Constant) and isinstance(action.value, str)):
-                # Only the transport passes an action through; a tool must name its action, so this test can check it
-                assert os.path.basename(path) == "ipc.py", f"{path}:{node.lineno}: action must be a string literal"
+                # Only the transport (ipc, and tools/results.py's ext_call / ext_send) passes an action through; a tool must
+                # name its action, so this test can check it
+                assert os.path.relpath(path, SERVER_DIR) in ("ipc.py", os.path.join("tools", "results.py")), f"{path}:{node.lineno}: action must be a string literal"
                 continue
             payload = node.args[idx + 1] if len(node.args) > idx + 1 else None
             # The innermost function around the call: where a payload variable is built
@@ -174,6 +173,17 @@ def main():
     # A release bumps the manifest and gives the version its CHANGELOG section (the release workflow checks the tag)
     assert re.search(rf"^## {re.escape(manifest)} \(\d{{4}}-\d\d-\d\d\)$", read("CHANGELOG.md"), re.M), f"CHANGELOG.md has no '## {manifest} (YYYY-MM-DD)' section"
     print(f"PASS version {manifest} lives only in manifest.json; pyproject reads it dynamically; CHANGELOG.md has its section")
+
+    # A removal promise ("until vX.Y", "go in vX.Y") in the README, a tool description or the server's code names a version
+    # still to come: agents read them (v3.4.0 still said "until v3.3")
+    current = tuple(int(n) for n in manifest.split(".")[:2])
+    texts = {"README.md": read("README.md"), **{os.path.relpath(f, ROOT): read(os.path.relpath(f, ROOT))
+                                                for f in glob.glob(os.path.join(SERVER_DIR, "**", "*.py"), recursive=True)
+                                                if f"{os.sep}tests{os.sep}" not in f and f"{os.sep}.venv{os.sep}" not in f}}
+    promises = [(name, m[0], m[1]) for name, text in texts.items() for m in re.findall(r"((?:until|go in) v(\d+\.\d+))", text)]
+    past = [(name, p) for name, p, v in promises if tuple(int(n) for n in v.split(".")) <= current]
+    assert promises and not past, f"removal promises at or before v{manifest}: {past}"
+    print(f"PASS {len(promises)} removal promises name a version after {manifest}")
 
 
 if __name__ == "__main__":

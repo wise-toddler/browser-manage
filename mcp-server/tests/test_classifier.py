@@ -13,7 +13,7 @@ sys.path.insert(0, SERVER_DIR)
 
 import analysis  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
-import tools.learning as learning  # noqa: E402
+import ipc  # noqa: E402
 from tools import Failed, dispatch  # noqa: E402
 
 NOW_MS = 600000
@@ -123,7 +123,7 @@ def main():
                 "2": {"createdAt": 0, "lastVisitedAt": now - 5 * 60000, "activationCount": 15, "domain": "b.com"}}
     at(now)
     answers = {"getTabs": tabs, "getDecisionLog": {"data": log}, "getDomainStats": {"data": {}}, "getTabTracking": {"data": tracking}}
-    learning.send_extension_command = lambda action, payload, timeout=10, profile=None: answers[action]
+    ipc.send_extension_command = lambda action, payload, timeout=10, profile=None: answers[action]
     preds = json.loads(asyncio.run(dispatch("browser_get_predictions", {"profile": "p"}))[0].text)
     assert [p["id"] for p in preds] == [1, 2] and preds[0]["dispose_probability"] > 0.6 > preds[1]["dispose_probability"], preds
     report = json.loads(asyncio.run(dispatch("browser_smart_cleanup", {"profile": "p", "check_prs": False}))[0].text)

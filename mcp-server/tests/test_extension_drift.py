@@ -21,6 +21,7 @@ import tools  # noqa: E402
 import tools.actions  # noqa: E402
 import tools.debug  # noqa: E402
 import tools.download  # noqa: E402
+import tools.learning  # noqa: E402
 import tools.page  # noqa: E402
 import tools.script  # noqa: E402
 import tools.tabs  # noqa: E402
@@ -84,8 +85,17 @@ def check_defaults() -> None:
     assert js_const("shared.js", "COLD_START_DECISIONS") == analysis.COLD_START_DECISIONS
     m = re.search(r"^export const DISPOSE_THRESHOLD = ([\d.]+);", js("shared.js"), re.M)
     assert m and float(m.group(1)) == analysis.DISPOSE_THRESHOLD, (m and m.group(1), analysis.DISPOSE_THRESHOLD)
+    # Limits the Python side names (in tool texts, the settle-wait cap, the scroll default in captions)
+    for js_file, const, value in (("debug.js", "DEBUG_BUFFER_CAP", tools.debug.DEBUG_BUFFER_CAP), ("debug.js", "BODY_CAP", tools.debug.BODY_CAP),
+                                  ("script.js", "SCRIPT_RESULT_CAP", tools.script.SCRIPT_RESULT_CAP),
+                                  ("tracking.js", "DECISION_LOG_CAP", tools.learning.DECISION_LOG_CAP),
+                                  ("limits.js", "MAX_WAIT_MS", tools.actions.MAX_WAIT_MS), ("limits.js", "SCROLL_DELTA_Y", tools.actions.SCROLL_DELTA_Y),
+                                  ("limits.js", "PAINT_MIN_MS", tools.actions.PAINT_RANGE_MS[0]), ("limits.js", "PAINT_MAX_MS", tools.actions.PAINT_RANGE_MS[1]),
+                                  ("visible.js", "MAX_MS", tools.actions.VISIBLE_MAX_MS)):
+        assert js_const(js_file, const) == value, (js_file, const, value)
     print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours, download size cap, "
-          "dispose classifier cold start and threshold match the extension")
+          "buffer/body/result/decision-log caps, settle cap, scroll default, paint/visible ranges and the dispose classifier's "
+          "cold start and threshold match the extension")
 
 
 # Pairs of URLs and whether the duplicate rule calls them the same page: the exact full URL, query and hash included
@@ -101,14 +111,15 @@ SAME_PAGE = [
 
 
 def sent(module, tool: str, args: dict) -> tuple[dict, float]:
-    """(payload, IPC timeout s) of the extension call a tool makes for args; the stub extension answers {"ok": true}."""
+    """(payload, IPC timeout s) of the extension call a tool (defined in `module`) makes for args; the stub extension answers {"ok": true}."""
     got = []
-    saved = module.send_extension_command
-    module.send_extension_command = lambda action, payload, timeout=10, profile=None: got.append((payload, timeout)) or {"ok": True}
+    # Every tool module calls through ipc's transport, looked up at call time (tools.results.ext_send)
+    saved = ipc.send_extension_command
+    ipc.send_extension_command = lambda action, payload, timeout=10, profile=None: got.append((payload, timeout)) or {"ok": True}
     try:
         asyncio.run(tools.dispatch(tool, {"profile": "p", **args}))
     finally:
-        module.send_extension_command = saved
+        ipc.send_extension_command = saved
     assert got, f"{tool} {args} sent nothing"
     return got[0]
 

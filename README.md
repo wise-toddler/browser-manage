@@ -21,13 +21,13 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | Tool | Description | Backend |
 |------|-------------|---------|
 | **Tabs** | | |
-| `browser_get_tabs_ext` | List tabs: `tab_id` (`id` stays as an alias until v3.3), title, url, group, `handle`; filter by `group` / `url_contains` / `title_contains`, pick keys with `fields` | Extension |
+| `browser_get_tabs_ext` | List tabs: `tab_id` (`id` stays as an alias until v4.0), title, url, group, `handle`; filter by `group` / `url_contains` / `title_contains`, pick keys with `fields` | Extension |
 | `browser_open_tabs` | Open URLs in the background, optionally into a group, and wait for them to load (`wait_until=none` doesn't); returns `[{tab_id, url, group_id, ready, title}]` JSON, refused URLs as `{failed}` | Extension |
 | `browser_close_by_ids` | Close tabs by id or handle name (a list, one id or `1,2,3`); ids already gone are reported, not an error | Extension |
 | `browser_create_group` | Create named/colored tab groups | Extension |
 | `browser_close_group` | Close every tab in a named group | Extension |
 | `browser_tab` | Named tab handle: find the tab a name points to (also after a restart) or open it; then `--tab_id=<name>` works in every tool | Extension |
-| `browser_search_all_tabs` | Search tabs across all profiles (`profile` narrows it to one) | Extension |
+| `browser_search_all_tabs` | Search tabs across all profiles (`profile` narrows it to one); a profile that doesn't answer is named in an `{errors}` block | Extension |
 | `browser_list_profiles` | List connected browser profiles (`profile` narrows it) | Registry |
 | `browser_tab_report` | Read-only reports by `kind`: cleanup (merged/closed PRs, exact-URL duplicates, sign-in/search/new-tab pages; ids safe to close), stale, activity, memory (JS heap, hogs), predictions, decisions, domains | Extension |
 | `browser_reload_extension` | Reload extension code from disk | Extension |
@@ -47,7 +47,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_debug` | Start/stop console + network capture (infobar shows while on); `duration_ms` = one-shot | Extension |
 | `browser_read_console` / `browser_read_network` | Read captured logs / requests, response bodies; console hides extension/browser noise unless `page_only=false` | Extension |
 
-Hidden tools (callable with unchanged results, left out of `tools/list`; all but `browser_record` go in v3.3): `browser_smart_cleanup`,
+Hidden tools (callable with unchanged results, left out of `tools/list`; all but `browser_record` go in v4.0): `browser_smart_cleanup`,
 `browser_get_stale_tabs`, `browser_get_tab_activity`, `browser_get_memory`, `browser_get_predictions`, `browser_get_decision_log`,
 `browser_get_domain_stats` (all now `browser_tab_report kind=...`), `browser_record_cleanup` (bm.py uses it), `browser_close_duplicates`,
 `browser_script_info` (now `browser_run_script info=true`), `browser_batch`, `browser_record`.
@@ -63,7 +63,7 @@ Focus-changing calls (`activate`, `open_tabs active=true`) need `allow_focus=tru
 In-page tools load a tab that has no page yet (restored after a browser restart, or discarded) before they run, one tab at
 a time, and say so in the result's `loaded` field.
 
-File paths the caller gives (`out_path` of `browser_run_script` / `browser_read_network` / `browser_download`, `path` of `browser_screenshot` / `browser_record` export, `browser_upload` paths) may not be hidden (any path part starting with `.`, e.g. `~/.zshrc`, `~/.ssh/...`) or under `~/Library` (macOS) or a non-hidden `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME` / `$XDG_STATE_HOME` (Linux; the default `~/.config` and `~/.local` are hidden already), also after following symlinks or another name for the same folder. Writes never replace an existing file unless the call passes `overwrite=true`, never replace an executable one, and leave the file 0600. `browser_upload` reads by the same rule only: any other file you can read can be uploaded into a page, as if picked in its file dialog. The server's own default screenshot and recording files in its run dir are exempt.
+File paths the caller gives (`out_path` of `browser_run_script` / `browser_read_network` / `browser_download`, `path` of `browser_screenshot` / `browser_record` export, `browser_upload` paths) may not be hidden (any path part starting with `.`, e.g. `~/.zshrc`, `~/.ssh/...`) or under `~/Library` (macOS) or a non-hidden `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME` / `$XDG_STATE_HOME` / `$XDG_RUNTIME_DIR` (Linux; the default `~/.config` and `~/.local` are hidden already) or the server's run dir, also after following symlinks or another name for the same folder. Writes never replace an existing file unless the call passes `overwrite=true` (then through a temp file and a rename), never replace an executable one, and leave the file 0600; on macOS, page bytes (`browser_download`, `out_path` of `browser_run_script` / `browser_read_network`) get `com.apple.quarantine`, as a browser's downloads do. `browser_upload` reads by the same rule only: any other file you can read can be uploaded into a page, as if picked in its file dialog. The server's own default screenshot and recording files in its run dir are exempt.
 
 Failed calls come back as MCP errors (`isError`): the `Error: ...` text first, then any extra fields the extension or transport reported (`retryable`, `extension_alive`, `frozen`, `unsupported`...) as a JSON line.
 
@@ -263,8 +263,8 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | tools package layout: import directions, a logic-free facade, dispatch's one tab_id check, ext_call results | `test_tools_layout.py` |
 
 To add a tool: register the handler in `ACTIONS` (`extension/src/main.js`), add the `@tool` in `mcp-server/tools/`, add it to the
-table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `send_extension_command`
-the way `test_page_tools.py` does. A new test file goes in the table above too (test_contract.py checks every one is named).
+table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `ipc.send_extension_command`
+(the one transport every tool calls through) the way `test_page_tools.py` does. A new test file goes in the table above too (test_contract.py checks every one is named).
 A release bumps `extension/manifest.json` and gives that version its CHANGELOG.md section; publishing the GitHub release runs
 every check and attaches the extension zip.
 
