@@ -104,6 +104,7 @@ await check('[T4] nothing else in platform/tabs.js changes focus', async () => {
   fake.state.windows.get(1).focused = true;
   fake.state.windows.get(2).focused = false;
   const before = focusCalls().length;
+  const logged = fake.log.length;
   const others = Object.entries(tabs).filter(([name, f]) => typeof f === 'function' && name !== 'focusTab');
   assert.ok(others.length >= 4, `only ${others.map(([n]) => n)}`);
   const shapes = [[6], [6, {}], [[6]], [{}], [6, 1000], [async () => 'x']];
@@ -111,6 +112,7 @@ await check('[T4] nothing else in platform/tabs.js changes focus', async () => {
     for (const args of shapes) await Promise.race([outcome(Promise.resolve().then(() => fn(...args))), sleep(3000)]);
   }
   await flush();
+  assert.ok(fake.log.length - logged > others.length, 'the sweep reached no chrome call at all');
   assert.deepStrictEqual(focusCalls().slice(before).map(e => `${e.api} ${JSON.stringify(e.args)}`), []);
 });
 

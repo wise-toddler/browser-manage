@@ -3,7 +3,7 @@
 // { ms, world }) runs a page function in the tab's main frame and answers its value; runInFrames does it in every frame.
 // Both are bounded. Invariants S1–S2.
 import assert from 'node:assert';
-import { start, someTabs, check, finish, outcome, flush, calls } from './platform-kit.mjs';
+import { start, someTabs, check, finish, outcome, within, flush, calls } from './platform-kit.mjs';
 import { DEFAULT_PAGE } from '../harness/fake-chrome.mjs';
 
 const world = { tabs: someTabs(1, 5), page: {} };
@@ -46,7 +46,7 @@ await check('[S1] a page that answers comes back as answered, in the world asked
 await check('[S2] a page function that never answers rejects with TimeoutError at its ms', async () => {
   world.page.stuckInPage = { $hang: true };
   const t0 = Date.now();
-  const r = await outcome(runInPage(1, stuckInPage, [], { ms: 300 }));
+  const r = await within(runInPage(1, stuckInPage, [], { ms: 300 }), 3000);
   const took = Date.now() - t0;
   assert.ok(r.error instanceof TimeoutError, `not a TimeoutError: ${r.error}`);
   assert.ok(took >= 300 && took < 400, `gave up after ${took}ms`);
@@ -54,7 +54,7 @@ await check('[S2] a page function that never answers rejects with TimeoutError a
 
 await check('[S2] without ms the bound is CDP_MS', async () => {
   const t0 = Date.now();
-  const r = await outcome(runInPage(4, stuckInPage, []));
+  const r = await within(runInPage(4, stuckInPage, []), CDP_MS * 2);
   const took = Date.now() - t0;
   assert.ok(r.error instanceof TimeoutError);
   assert.ok(took >= CDP_MS && took < CDP_MS + 200, `gave up after ${took}ms`);
@@ -62,7 +62,7 @@ await check('[S2] without ms the bound is CDP_MS', async () => {
 
 await check('[S2] runInFrames is bounded too; it answers one result per frame', async () => {
   const t0 = Date.now();
-  const r = await outcome(runInFrames(1, stuckInPage, [], { ms: 300 }));
+  const r = await within(runInFrames(1, stuckInPage, [], { ms: 300 }), 3000);
   assert.ok(r.error instanceof TimeoutError, `not a TimeoutError: ${r.error}`);
   assert.ok(Date.now() - t0 < 400);
   world.page.framesAnswer = 'frame says hi';

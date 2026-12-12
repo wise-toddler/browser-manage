@@ -50,9 +50,11 @@ await check('[O1] ... when the tab closes during the action', async () => {
 await check('[O1] ... when the before-snapshot fails, and with report=false', async () => {
   forTab('pageState', 4, { $throw: 'Frame with ID 0 was removed.' });
   const before = listening();
-  await observeAround(4, { report: true }, async watch => watch.changes());
-  await observeAround(5, { report: false }, async watch => watch.changes());
+  const failed = await observeAround(4, { report: true }, async watch => watch.changes());
+  const unreported = await observeAround(5, { report: false }, async watch => watch.changes());
   assert.deepStrictEqual(listening(), before);
+  assert.strictEqual(typeof failed?.changed?.unknown, 'string');
+  assert.strictEqual(unreported?.tab?.id, 5);
 });
 
 await check('[O1] watchTab\'s stop() removes what it added', async () => {

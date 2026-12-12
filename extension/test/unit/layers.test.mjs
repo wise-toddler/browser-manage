@@ -100,7 +100,8 @@ function violations(tree) {
       const target = posix.normalize(posix.join(posix.dirname(rel), spec));
       if (target.startsWith('..')) { out.push(`${rel} imports ${spec}, outside src/`); continue; }
       if (!(target in tree)) { out.push(`${rel} imports ${spec}, which does not exist`); continue; }
-      const tl = layerOf(target);
+      // BASE's generated page.js stands in for gen/page.js (WS3's) only until that exists
+      const tl = target === 'page.js' && !('gen/page.js' in tree) ? 0 : layerOf(target);
       if (tl === null) { out.push(`${rel} imports ${target}, a module outside the layout (BASE's, deleted at the swap)`); continue; }
       if (tl > layer) out.push(`${rel} (L${layer}) imports ${target} (L${tl}): only its own layer or lower`);
       if (layer === 3 && tl === 3 && featureOf(rel) !== featureOf(target)) out.push(`${rel} imports ${target}: features never import each other`);
@@ -176,6 +177,12 @@ await check('[layers] the checker catches a cycle, a missing module and a module
   flags({ 'core/a.js': "import x from 'lodash';\n" }, /package/);
 });
 
+await check('[layers] BASE\'s src/page.js may stand in for gen/page.js only while gen/page.js does not exist', () => {
+  const user = { 'services/s.js': "import { pageState } from '../page.js';\n", 'page.js': 'export function pageState() {}\n' };
+  assert.deepStrictEqual(violations(user), []);
+  flags({ ...user, 'gen/page.js': 'export function pageState() {}\n' }, /services\/s\.js imports page\.js, a module outside the layout/);
+});
+
 await check('[layers] the checker catches chrome.* outside its owner, outside platform/, and computed', () => {
   flags({ 'platform/tabs.js': 'export const f = id => chrome.debugger.detach({ tabId: id });\n' }, /platform\/tabs\.js uses chrome\.debugger/);
   flags({ 'services/s.js': 'export const f = () => globalThis.chrome?.tabs.get(1);\n' }, /services\/s\.js uses chrome\.tabs/);
@@ -238,8 +245,9 @@ await check('[T4] focusTab is used by no core, platform or service module but it
   assert.ok(/\bfocusTab\b/.test(code(tree['platform/tabs.js'] ?? '')), 'platform/tabs.js defines focusTab');
 });
 
-await check('[LD3] ensureLoaded is imported by dispatch.js only, where the inPage predicate gates it', () => {
-  const users = layout.filter(rel => rel !== 'services/loader.js' && rel !== 'dispatch.js' && /\bensureLoaded\b/.test(code(tree[rel])));
+await check('[LD3] ensureLoaded/ensureLoadedFor are used by dispatch.js only, where the inPage predicate gates them', () => {
+  const users = layout.filter(rel => rel !== 'services/loader.js' && rel !== 'dispatch.js'
+    && /\bensureLoaded(For)?\b/.test(code(tree[rel])));
   assert.deepStrictEqual(users, []);
   assert.ok(/\bensureLoaded\b/.test(code(tree['services/loader.js'] ?? '')), 'services/loader.js defines ensureLoaded');
 });

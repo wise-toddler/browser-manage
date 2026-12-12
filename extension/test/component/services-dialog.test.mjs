@@ -4,11 +4,11 @@
 // the input with it) and stop.dialog tells the rest of the input not to send; handleDialog answers the open dialog.
 // Invariants DG1–DG2.
 import assert from 'node:assert';
-import { start, someTabs, check, finish, flush, sleep, wire, sameJson, methodsSince } from './platform-kit.mjs';
+import { start, someTabs, check, finish, flush, sleep, within, wire, sameJson, methodsSince } from './platform-kit.mjs';
 
 const world = { tabs: someTabs(1, 12) };
 const { fake } = start(world);
-const { raceDialog, handleDialog, dialogQuote } = await import('../../src/services/dialog.js');
+const { raceDialog, handleDialog, dialogQuote, guardedInput } = await import('../../src/services/dialog.js');
 const cdp = await import('../../src/platform/cdp.js');
 await flush(40);
 
@@ -19,10 +19,10 @@ const eventListeners = () => fake.events.debuggerEvent.fns.length;
 await check('[DG1] an input that raises a dialog ends at once, the dialog in its result', async () => {
   const before = eventListeners();
   const t0 = Date.now();
-  const r = await raceDialog(1, 'click', async () => {
+  const r = (await within(raceDialog(1, 'click', async () => {
     fake.openDialog(1, 'confirm', 'Leave the page?');
     return new Promise(() => {});
-  });
+  }), 1000)).value;
   assert.ok(Date.now() - t0 < 100, 'waited for the blocked input');
   sameJson(wire(r), { ok: true, warning: warningFor('click', 'confirm', 'Leave the page?') });
   assert.strictEqual(eventListeners(), before, 'the race left its listener');
@@ -47,7 +47,10 @@ await check('[DG1] a dialog in another tab does not end this input', async () =>
 await check('[DG1] the message is quoted up to 120 chars', async () => {
   assert.strictEqual(dialogQuote({ message: 'm'.repeat(300) }), 'm'.repeat(120));
   assert.strictEqual(dialogQuote({}), '');
-  const r = await raceDialog(5, 'click', async () => { fake.openDialog(5, 'alert', 'z'.repeat(300)); return new Promise(() => {}); });
+  const r = (await within(raceDialog(5, 'click', async () => {
+    fake.openDialog(5, 'alert', 'z'.repeat(300));
+    return new Promise(() => {});
+  }), 1000)).value;
   assert.strictEqual(wire(r).warning, warningFor('click', 'alert', 'z'.repeat(120)));
 });
 
@@ -66,6 +69,35 @@ await check('[DG2] once a dialog opened, the rest of a guarded input is not sent
   assert.match(String(wire(r).warning), /opened a alert dialog/);
   assert.deepStrictEqual(sent, ['first key']);
   assert.deepStrictEqual([seen?.type, seen?.message], ['alert', 'Submitted!']);
+});
+
+await check('[DG2] a guarded input sends nothing once stop has a dialog, on hidden and visible tabs alike', async () => {
+  for (const hidden of [true, false]) {
+    const sent = [];
+    const cmd = async (method, params) => { sent.push([method, params.type]); return {}; };
+    const stop = { dialog: null };
+    const input = guardedInput(cmd, hidden, stop);
+    await input('Input.dispatchKeyEvent', { type: 'keyDown' }, 'the keydown');
+    stop.dialog = { type: 'confirm', message: 'Leave?' };
+    await assert.rejects(input('Input.dispatchKeyEvent', { type: 'keyUp' }, 'the keyup'),
+      { message: 'the keyup not sent: a confirm dialog opened during the input' });
+    assert.deepStrictEqual(sent, [['Input.dispatchKeyEvent', 'keyDown']], `hidden=${hidden}`);
+  }
+});
+
+await check('[DG2] the guard and the race together: the input after the one that raised the dialog is never sent', async () => {
+  const before = fake.inputs();
+  const r = await cdp.withDebugger(11, cmd => raceDialog(11, 'key', async stop => {
+    const input = guardedInput(cmd, false, stop);
+    await input('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter' }, 'the keydown');
+    fake.openDialog(11, 'alert', 'Sent!');
+    await sleep(10);
+    await input('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter' }, 'the keyup');
+    return { ok: true };
+  }), { allowDialog: true });
+  await sleep(50);
+  assert.match(String(wire(r).warning), /the key opened a alert dialog \("Sent!"\)/);
+  assert.strictEqual(fake.inputs() - before, 1, 'the keyup went out after the dialog opened');
 });
 
 await check('[DG2] without a dialog, stop stays clear for the whole input', async () => {

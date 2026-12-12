@@ -5,7 +5,7 @@
 // platform-cdp-missing.test.mjs). withDebugger(tabId, fn(cmd), { keep, allowDialog }); cmd(method, params, ms, label).
 import assert from 'node:assert';
 import {
-  start, someTabs, check, finish, outcome, sleep, flush, calls, attachedNow, sameJson, wire,
+  start, someTabs, check, finish, outcome, within, sleep, flush, calls, attachedNow, sameJson, wire,
 } from './platform-kit.mjs';
 import { FOREIGN_FRAME, expressionName, expressionArgs } from '../harness/fake-chrome.mjs';
 
@@ -65,7 +65,7 @@ await check('[C2] an attach that lands after its timeout is detached when no new
   let ran = false;
   let r;
   try {
-    r = await outcome(cdp.withDebugger(3, async () => { ran = true; }));
+    r = await within(cdp.withDebugger(3, async () => { ran = true; }), CDP_MS * 2);
   } finally {
     fake.release('debugger.attach');
   }
@@ -83,7 +83,7 @@ await check('[C2] an attach that lands after its timeout is kept when a newer se
   fake.hold('debugger.attach');
   let second;
   try {
-    const first = await outcome(cdp.withDebugger(4, async () => 'first'));
+    const first = await within(cdp.withDebugger(4, async () => 'first'), CDP_MS * 2);
     assert.ok(first.error instanceof TimeoutError);
     second = cdp.withDebugger(4, cmd => cmd('Runtime.enable').then(() => 'second ran'));
     await flush();
@@ -179,6 +179,7 @@ await check('[C5] pins are per owner: one owner\'s unpin leaves another owner\'s
 await check('[C5] an owner holds one pin: pinned twice, one unpin ends it', async () => {
   await cdp.pin(12, 'visible');
   await cdp.pin(12, 'visible');
+  assert.ok(attached(12));
   cdp.unpin(12, 'visible');
   await flush();
   assert.ok(!attached(12));
@@ -225,11 +226,13 @@ await check('[C6] our own detach (keep=false) forgets the tab\'s dialog', async 
 await check('[C6] our own detach at the end of a pin, and at idle, forgets the dialog too', async () => {
   await cdp.pin(16, 'viewport');
   fake.openDialog(16, 'confirm', 'Sure?');
+  assert.ok(cdp.getDialog(16) && attached(16));
   cdp.unpin(16, 'viewport');
   await flush();
   assert.ok(!cdp.getDialog(16), 'kept after the unpin detached');
   await cdp.withDebugger(17, cmd => cmd('Page.enable'));
   fake.openDialog(17, 'alert', 'Idle');
+  assert.ok(cdp.getDialog(17) && attached(17));
   await sleep(IDLE_DETACH_MS + 1000);
   assert.ok(!attached(17));
   assert.ok(!cdp.getDialog(17), 'kept after the idle detach');
@@ -262,11 +265,11 @@ await check('[C7] the dialog text quotes at most 120 chars of its message', asyn
 });
 
 await check('[C7] a command timing out behind a dialog that opened meanwhile says so and keeps the session', async () => {
-  const r = await outcome(cdp.withDebugger(21, async cmd => {
+  const r = await within(cdp.withDebugger(21, async cmd => {
     const blocked = cmd('Test.hang', {}, 200);
     fake.openDialog(21, 'alert', 'Stop');
     return blocked;
-  }));
+  }), CDP_MS);
   assert.strictEqual(r.error?.message, DIALOG_TEXT('alert', 'Stop'));
   await sleep(100);
   assert.ok(attached(21), 'the session was dropped although the dialog explains the timeout');
@@ -278,7 +281,7 @@ await check('[C7] a command timing out behind a dialog that opened meanwhile say
 });
 
 await check('[C8] any other timeout drops the session when its caller releases it', async () => {
-  const r = await outcome(cdp.withDebugger(22, cmd => cmd('Test.hang', {}, 100)));
+  const r = await within(cdp.withDebugger(22, cmd => cmd('Test.hang', {}, 100)), CDP_MS);
   assert.ok(r.error instanceof TimeoutError, `not a TimeoutError: ${r.error}`);
   assert.match(r.error.message, /timed out after 100ms/);
   await flush();

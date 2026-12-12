@@ -13,6 +13,8 @@ import { createFakeChrome, flush } from '../harness/fake-chrome.mjs';
 import { toWire } from '../../src/core/errors.js';
 
 export { flush };
+// A virtual wait (the mocked setTimeout)
+export const sleep = ms => new Promise(r => globalThis.setTimeout(r, ms));
 // Where the virtual clock starts (the goldens' start), so timestamps are the same on every run
 export const CLOCK_START = Date.UTC(2026, 0, 1);
 // A wait longer than this (virtual) means it never ends: fail with that instead of spinning
@@ -87,6 +89,8 @@ export function finish(name) {
 
 // A promise's outcome without throwing: { value } or { error }
 export const outcome = p => Promise.resolve(p).then(value => ({ value }), error => ({ error }));
+// p's outcome, or { hung: true } while it is still pending after ms (virtual): a wait that should end fails fast
+export const within = (p, ms) => Promise.race([outcome(p), sleep(ms).then(() => ({ hung: true }))]);
 // What an agent would get: a Failure as its wire answer, data as it is
 export const wire = x => toWire(x);
 // The error text of a call that failed in any of the forms a service may use: thrown, a Failure, or an {error} answer
@@ -96,8 +100,6 @@ export async function errorText(p) {
   const w = wire(r.value);
   return w && typeof w === 'object' ? w.error : undefined;
 }
-// A virtual wait (the mocked setTimeout)
-export const sleep = ms => new Promise(r => globalThis.setTimeout(r, ms));
 
 // The fake's call log, read: calls of one API (for one tab), and the CDP methods sent since a log position
 export const calls = (fake, api, tabId) => fake.log.filter(e => e.api === api && (tabId === undefined || e.args?.[0] === tabId));

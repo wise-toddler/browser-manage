@@ -1,9 +1,9 @@
 // Run: node extension/test/component/services-loader.test.mjs
 // services/loader.js (spec §2.1 L2, §3.7) on FakeChrome: ensureLoaded(tabId) loads a tab the browser discarded or never
 // loaded since its restart, one tab at a time browser-wide (attaching to many unloaded tabs at once stalled the owner's
-// 150-tab browser), and answers BASE's note, or null when there was nothing to load. Invariants LD1–LD2 (LD3, that a
-// call whose inPage evaluates false never loads, is dispatch's: test/unit/layers.test.mjs pins that only dispatch.js
-// calls ensureLoaded, and the dispatch tests the predicate).
+// 150-tab browser), and answers BASE's note, or null when there was nothing to load. ensureLoadedFor(action, payload)
+// does it only for a call whose contract inPage trait holds (LD3; test/unit/layers.test.mjs pins that only dispatch.js
+// calls either). Invariants LD1–LD3.
 import assert from 'node:assert';
 import { start, someTabs, check, finish, flush, sleep, calls } from './platform-kit.mjs';
 
@@ -13,11 +13,12 @@ const world = {
     ...someTabs(2, 2, { discarded: true }), ...someTabs(3, 3, { status: 'unloaded' }),
     ...someTabs(4, 4, { discarded: true }), ...someTabs(5, 5, { status: 'unloaded' }),
     ...someTabs(6, 9, { discarded: true }), ...someTabs(10, 10, { status: 'unloaded' }),
+    ...someTabs(20, 32, { discarded: true }),
   ],
   loadMs: 500,
 };
 const { fake } = start(world);
-const { ensureLoaded } = await import('../../src/services/loader.js');
+const { ensureLoaded, ensureLoadedFor } = await import('../../src/services/loader.js');
 const { LOAD_WAIT_MS } = await import('../../src/gen/contract.js');
 await flush(40);
 
@@ -99,6 +100,30 @@ await check('[LD2] two calls for one discarded tab reload it once; both say it w
   const both = await Promise.all([ensureLoaded(11), ensureLoaded(11)]);
   assert.strictEqual(reloads(11), 1);
   assert.deepStrictEqual(both, [`${DISCARDED}, so it was reloaded first`, `${DISCARDED}, so it was reloaded first`]);
+});
+
+await check('[LD3] a call whose inPage trait is false never loads the tab', async () => {
+  for (const [action, payload] of [['getScriptInfo', { tabId: 20 }], ['tabHandle', { tabId: 21, name: 'x' }],
+    ['closeTabs', { tabId: 22, tabIds: [22] }], ['setProfileName', { tabId: 23, name: 'x' }]]) {
+    assert.strictEqual(await ensureLoadedFor(action, payload), null, action);
+    assert.strictEqual(reloads(payload.tabId), 0, `${action} loaded tab ${payload.tabId}`);
+  }
+});
+
+await check('[LD3] the payload forms: anyKey (truthy only), equals, subAction notTabLevel', async () => {
+  const no = [['waitFor', { tabId: 24, urlContains: 'site' }], ['waitFor', { tabId: 24, ref: 0, text: '' }],
+    ['debugCapture', { tabId: 25, mode: 'status' }], ['action', { tabId: 26, action: 'navigate', url: 'https://a.example/' }],
+    ['action', { tabId: 26, action: 'activate' }], ['readPage', { tabId: '27' }]];
+  for (const [action, payload] of no) {
+    assert.strictEqual(await ensureLoadedFor(action, payload), null, `${action} ${JSON.stringify(payload)}`);
+  }
+  assert.deepStrictEqual([24, 25, 26, 27].map(reloads), [0, 0, 0, 0]);
+  const yes = [['waitFor', { tabId: 28, selector: '#a' }], ['debugCapture', { tabId: 29, mode: 'start' }],
+    ['action', { tabId: 30, action: 'click', text: 'Go' }], ['readPage', { tabId: 31 }]];
+  for (const [action, payload] of yes) {
+    assert.strictEqual(await ensureLoadedFor(action, payload), `${DISCARDED}, so it was reloaded first`, action);
+  }
+  assert.deepStrictEqual([28, 29, 30, 31].map(reloads), [1, 1, 1, 1]);
 });
 
 finish('services-loader');

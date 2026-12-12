@@ -59,7 +59,7 @@ await check('[A1] the timer is cleared when the promise resolves or rejects befo
 
 await check('[A1] a hot loop of settled calls leaves no timer behind', async () => {
   live.clear();
-  for (let i = 0; i < 1000; i++) await withTimeout(Promise.resolve(i), 3000, 'pump');
+  for (let i = 0; i < 1000; i++) assert.strictEqual(await withTimeout(Promise.resolve(i), 3000, 'pump'), i);
   assert.strictEqual(live.size, 0, `${live.size} timers left after 1000 settled calls`);
 });
 

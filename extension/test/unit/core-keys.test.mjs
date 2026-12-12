@@ -63,7 +63,7 @@ await check('[K3] an unknown key name throws BASE\'s text instead of sending a k
 await check('keys: every key the agents used still works', () => {
   for (const ok of ['Escape', 'Enter', 'Tab', 'End', 'Delete', 'Backspace', 'ArrowDown', 'd', 'Shift', 'Meta+a', 'Shift+F11', 'Meta+Shift+9',
     'Meta+Alt+9', 'Esc', 'ctrl+Enter', '+', 'Shift++', 'Space', 'Return', 'Del', 'F1', 'F12', 'Insert', 'PageUp', 'Home']) {
-    assert.doesNotThrow(() => keyEvent(ok, false), ok);
+    assert.strictEqual(typeof keyEvent(ok, false)?.base?.key, 'string', ok);
   }
 });
 

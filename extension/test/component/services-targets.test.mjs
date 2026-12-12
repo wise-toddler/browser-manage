@@ -5,7 +5,8 @@
 // through the selector path, and release() removes the mark. Invariants TG1–TG2.
 import assert from 'node:assert';
 import process from 'node:process';
-import { start, someTabs, check, finish, flush, errorText, pageCallsSince } from './platform-kit.mjs';
+import { start, someTabs, check, finish, flush, errorText, outcome, pageCallsSince } from './platform-kit.mjs';
+import { fail } from '../../src/core/errors.js';
 
 const world = { tabs: someTabs(1, 6), page: {} };
 const { fake } = start(world);
@@ -32,6 +33,22 @@ await check('[TG1] a text click gets a mark of its own; release() removes that s
   const unmarks = pageCallsSince(fake, i, 'unmarkText');
   assert.strictEqual(unmarks.length, 1);
   assert.deepStrictEqual(unmarks[0].args, [attr]);
+});
+
+await check('[TG1] withTextTarget releases the mark however the action ends', async () => {
+  const ends = [['returns', async () => 'clicked'], ['throws', async () => { throw new Error('click failed'); }],
+    ['fails', async () => fail('selector not found: [x]')]];
+  for (const [how, act] of ends) {
+    const i = fake.log.length;
+    let seen;
+    await outcome(targets.withTextTarget(6, { action: 'click', text: 'Save' }, async q => { seen = q; return act(); }));
+    await flush();
+    const [mark] = pageCallsSince(fake, i, 'markByText');
+    assert.ok(mark, how);
+    assert.strictEqual(seen?.selector, `[${mark.args[1]}]`, how);
+    const unmarks = pageCallsSince(fake, i, 'unmarkText');
+    assert.deepStrictEqual(unmarks.map(e => e.args), [[mark.args[1]]], `${how}: the mark stayed`);
+  }
 });
 
 await check('[TG1] two text clicks get different marks', async () => {
@@ -81,10 +98,14 @@ await check('[TG1] a text no element has is refused with BASE\'s text and leaves
   assert.deepStrictEqual(pageCallsSince(fake, i, 'unmarkText'), []);
 });
 
-await check('[TG2] a ref without digits is refused as `bad ref: <ref>`', async () => {
+await check('[TG2] a ref without digits is refused as `bad ref: <ref>`; any other target is not', () => {
   assert.strictEqual(targets.refSelector('abc'), null);
-  assert.strictEqual(await errorText(Promise.resolve().then(() => targets.targetSelector({ ref: 'abc' }))), 'bad ref: abc');
-  assert.strictEqual(await errorText(Promise.resolve().then(() => targets.targetSelector({ ref: '' }))), 'bad ref: ');
+  assert.strictEqual(targets.badRef({ ref: 'abc' }), 'bad ref: abc');
+  assert.strictEqual(targets.badRef({ ref: 'ref_' }), 'bad ref: ref_');
+  assert.strictEqual(targets.badRef({ ref: '' }), 'bad ref: ');
+  for (const p of [{ ref: 'ref_12' }, { ref: 0 }, { selector: '#a' }, { text: 'Save' }, {}]) {
+    assert.strictEqual(targets.badRef(p), null, JSON.stringify(p));
+  }
 });
 
 await check('[TG2] refs in every form name the same element; a selector is kept; a ref wins over a selector', () => {

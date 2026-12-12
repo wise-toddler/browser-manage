@@ -27,6 +27,7 @@ await check('[C9] worker start: each leftover attachment gets the cleanups, then
 
 await check('[C9] tabs that were not attached get neither a cleanup nor a detach', async () => {
   await flush();
+  assert.ok(order.includes('detach 1') && order.includes('attach 3'), String(order));
   assert.ok(!order.includes('cleanup 4') && !order.includes('detach 4'), String(order));
   assert.ok(!order.includes('cleanup 3'), String(order));
 });

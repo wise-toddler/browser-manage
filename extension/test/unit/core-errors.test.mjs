@@ -59,6 +59,13 @@ await check('[E2] "No tab with id: N" becomes BASE\'s gone text with gone: true,
   sameJson(toWire(classify(new Error('No tab with id: abc'), 'waitFor')), { error: 'No tab with id: abc' });
 });
 
+await check('[E2] ... and when a handler returns it as a Failure: the text replaced in place, gone appended', () => {
+  sameJson(toWire(fail('No tab with id: 9.')), { error: goneText(9), gone: true });
+  sameJson(toWire(fail('No tab with id: 9.', { url: 'https://a.example/', title: 'A' })),
+    { error: goneText(9), url: 'https://a.example/', title: 'A', gone: true });
+  sameJson(toWire(fail('selector not found: #x')), { error: 'selector not found: #x' });
+});
+
 await check('[E3] a missing debugger refuses with BASE\'s text and unsupported: true', () => {
   const e = new DebuggerUnavailableError('missing');
   assert.ok(e instanceof Error);
