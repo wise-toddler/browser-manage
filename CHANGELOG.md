@@ -4,7 +4,10 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (`tests/test_contract.py`
 checks the manifest's version has a section here, and the release workflow checks the tag matches the manifest).
 
-## Unreleased
+## 3.4.0 (2026-12-12)
+
+- Rewrite of the three modules reviewers kept marking down, with code and tests by separate agents and a cross-review; the
+  tool contract, results and error texts are unchanged (113 browser_action scenarios compared against 3.3.0).
 
 - In-page functions are written once: sources in `extension/page-src/` (entries by caller, shared helpers and
   snapshotPage's units in `lib/`), and `scripts/gen-page.mjs` generates the checked-in `extension/src/page.js` with each
