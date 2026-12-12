@@ -434,34 +434,42 @@ with tempfile.TemporaryDirectory(dir="/tmp") as d:
     srv.listen(4)
 
     def serve(chunks, gap):
-        """Answer one request with `chunks` (bytes), `gap` seconds apart."""
+        """Answer one request with `chunks` (bytes): the first at once, the rest `gap` seconds apart; hang up 3s after the last."""
         conn = srv.accept()[0]
         conn.recv(1 << 16)
         try:
-            for c in chunks:
-                time.sleep(gap)
+            for i, c in enumerate(chunks):
+                time.sleep(gap if i else 0)
                 conn.sendall(c)
             time.sleep(3)
         except OSError:
             pass  # the client gave up
         conn.close()
 
-    def call(chunks, gap, timeout):
-        """One request against serve(); (result, seconds)."""
+    def call(chunks, gap, timeout, idle, transfer):
+        """One request against serve() with REPLY_IDLE_S/REPLY_TRANSFER_S set for it; (result, seconds)."""
+        ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = idle, transfer
         threading.Thread(target=serve, args=(chunks, gap), daemon=True).start()
         t0 = time.monotonic()
         return ipc.send_to_entry({"sock": srv_path}, "x", {}, timeout), time.monotonic() - t0
+    # Lower bounds follow from the sleeps; every other window is wide enough for a runner stalled for over a second
+    # (the old 0.3s idle / 0.8s cap with a 6 x 0.1s reply failed macos-15 CI at 1.10s, run 48919694635)
     idle, transfer = ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S
-    ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = 0.3, 0.8
-    r, dt = call([], 0, 0.3)
-    # Upper bounds have 3x room for a busy runner and still tell the cap from the uncapped wait
-    assert r == {"error": ipc.TIMEOUT_ERROR} and 0.25 < dt < 0.9, (r, dt)
-    body = json.dumps({"id": 1, "result": "y" * 600_000}).encode() + b"\n"
-    r, dt = call([body[i:i + 100_000] for i in range(0, len(body), 100_000)], 0.1, 0.3)
-    assert r == "y" * 600_000 and dt > 0.6, dt  # still arriving past the timeout: kept
-    r, dt = call([b"x"] * 100, 0.05, 0.3)
-    assert r == {"error": ipc.TIMEOUT_ERROR} and 1.0 < dt < 3, (r, dt)  # timeout + transfer cap (1.1s), not 100 x 0.05s
-    ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = idle, transfer
+    try:
+        # No byte at all: the timeout alone ends the call, long before the server hangs up (3s) or the cap (10.3s)
+        r, dt = call([], 0, 0.3, 5, 10)
+        assert r == {"error": ipc.TIMEOUT_ERROR} and 0.25 < dt < 2.5, (r, dt)
+        # A big reply that starts in time and is still arriving past the timeout (1s; 5 x 0.4s gaps, each well under
+        # the 2s idle allowance): kept, not cut at the timeout
+        body = json.dumps({"id": 1, "result": "y" * 600_000}).encode() + b"\n"
+        r, dt = call([body[i:i + 100_000] for i in range(0, len(body), 100_000)], 0.4, 1.0, 2, 30)
+        assert r == "y" * 600_000 and dt > 1.0, (str(r)[:200], dt)
+        # A dribble that never ends its line: cut at timeout + transfer cap (0.3 + 0.8s), not after 100 x 0.05s; each
+        # byte extends the wait by the 1s idle allowance, so the cut comes no earlier than 1s
+        r, dt = call([b"x"] * 100, 0.05, 0.3, 1, 0.8)
+        assert r == {"error": ipc.TIMEOUT_ERROR} and 0.95 < dt < 4, (r, dt)
+    finally:
+        ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = idle, transfer
     srv.close()
 print("PASS socket deadline: no reply times out on time, a flowing big reply completes, a dribble is cut at the cap")
 
