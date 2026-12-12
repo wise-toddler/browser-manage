@@ -552,6 +552,8 @@ through `src/dispatch.js` alone. BASE's replay (`node extension/golden.test.mjs`
 11. D11's skew hint is WS4's client (decision 4 there); dispatch's `Unknown action: X` is BASE's text.
 12. `platform/native.js` (WS4) failed `tsc --strict` at two `e?.message` reads of a catch variable on WS2's base; WS4
     fixed both (ba29a37). WS2's files are clean.
+13. SE2's one exception: `services/evaluate.js`'s `asFunctionBody` wraps run_script's caller code in an async
+    function with a template literal, as BASE did; the string is the caller's own code, no data is spliced into it.
 
 **For WS7.** The swap points the manifest at `src/worker.js` (module) and `popup/popup.html`; `golden.test.mjs`'s
 default target becomes `rewrite` (or BASE's main.js is deleted and `BM_DISPATCH=rewrite` is the run); the `CHANGED`
