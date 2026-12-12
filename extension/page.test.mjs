@@ -169,6 +169,7 @@ try {
       update: async (_id, props) => { if (props.url) { navLoading = true; send('Page.navigate', { url: props.url }).catch(() => {}); } return {}; },
       // Edge's answer on a tab nobody clicked in (history intervention): back then goes through the page's history.go
       goBack: async () => { throw new Error('Cannot find a next page in history.'); },
+      goForward: async () => { throw new Error('Cannot find a next page in history.'); },
       onCreated: noop(), onUpdated: noop(),
     },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
@@ -404,6 +405,15 @@ try {
   assert.deepStrictEqual(r.changed, { url: { from: `${base}/a`, to: `${base}/b` }, title: { from: 'Page A', to: 'Page B' }, appeared: ['heading "Beta"', 'heading "Second"'] });
   r = await doAction(TAB, { action: 'back' }, native);
   assert.deepStrictEqual([r.ok, r.url, r.ready, r.changed.url], [true, `${base}/a`, 'complete', { from: `${base}/b`, to: `${base}/a` }], JSON.stringify(r));
+  // forward takes the same way round; with really nothing to go to (no later entry; no earlier one once the history
+  // is cleared) the browser's own error stands and the tab stays where it is
+  r = await doAction(TAB, { action: 'forward' }, native);
+  assert.deepStrictEqual([r.ok, r.url, r.changed.url], [true, `${base}/b`, { from: `${base}/a`, to: `${base}/b` }], JSON.stringify(r));
+  assert.deepStrictEqual(await doAction(TAB, { action: 'forward' }, native), { error: 'Cannot find a next page in history.' });
+  await send('Page.resetNavigationHistory');
+  assert.strictEqual(await evaluate('navigation.canGoBack'), false, 'the history was cleared');
+  assert.deepStrictEqual(await doAction(TAB, { action: 'back' }, native), { error: 'Cannot find a next page in history.' });
+  assert.strictEqual(await evaluate('location.href'), `${base}/b`);
   // report=false: no snapshots, no changed
   r = await doAction(TAB, { action: 'navigate', url: `${base}/b`, report: false }, native);
   assert.deepStrictEqual([r.ok, r.title, 'changed' in r], [true, 'Page B', false], JSON.stringify(r));
