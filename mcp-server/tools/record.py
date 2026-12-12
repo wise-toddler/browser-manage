@@ -63,7 +63,7 @@ def _render(frame: dict, width: int, height: int, index: int, total: int, font: 
     im = Image.open(frame["file"]).convert("RGB")
     scale = min(width / im.width, height / im.height, 1.0)
     if scale < 1.0:
-        im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.LANCZOS)
+        im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(im)
     # `at` is in CSS px of the viewport; screenshots are device px, so it needs dpr. Full-page frames start at the
     # page top, not the viewport, so the point can't be placed there.

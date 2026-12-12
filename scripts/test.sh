@@ -11,6 +11,7 @@ cd "$(dirname "$0")/.."
 what="${1:-all}"
 RUFF_VERSION=0.17.7
 MYPY_VERSION=2.4.1
+TYPES_JSONSCHEMA_VERSION=4.26.0.20261006
 run() { echo "== $*"; "$@"; }
 # run_in DIR CMD...: run CMD in DIR (a subshell, so the caller's directory stays)
 run_in() { (cd "$1" && shift && run "$@"); }
@@ -41,8 +42,9 @@ is_chrome_test() { grep -q 'process\.env\.CHROME' "$1"; }
 
 if want lint; then
   check run uvx "ruff@$RUFF_VERSION" check mcp-server native-host
-  # Settings and file list in mypy.ini at the repo root
-  check run uvx "mypy@$MYPY_VERSION"
+  # Settings and file list in mypy.ini at the repo root. In the server's locked environment, so mcp, PIL and jsonschema
+  # are type-checked as installed, not Any (jsonschema's types come from types-jsonschema)
+  check run uv run --project mcp-server --locked --with "mypy==$MYPY_VERSION" --with "types-jsonschema==$TYPES_JSONSCHEMA_VERSION" mypy
   echo "== node --check extension JS"
   for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do check node --check "$f"; done
   if command -v shellcheck >/dev/null; then check run shellcheck native-host/install.sh scripts/test.sh
