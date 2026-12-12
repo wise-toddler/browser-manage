@@ -341,8 +341,24 @@ with tempfile.TemporaryDirectory() as d:
     finally:
         os.open = real_open
     assert not os.path.exists(raced), os.listdir(d)
+    # A file another process makes just before the open (overwrite=true) is replaced whole, and an executable one refused:
+    # whether it existed comes from the open itself, so no old tail survives and its exec bit is checked
+    appears = os.path.join(d, "appears.sh")
+    for mode, want, kept in ((0o644, None, b"PAGE"), (0o755, f"Error: refusing to write {appears}: it is executable", b"#!/bin/sh\necho original long script\n")):
+        def racing_open(p, flags, open_mode=0o777, mode=mode):
+            if p == appears and not os.path.exists(p):
+                with open(p, "wb") as f:
+                    f.write(b"#!/bin/sh\necho original long script\n")
+                os.chmod(p, mode)
+            return real_open(p, flags, open_mode)
+        os.open = racing_open
+        try:
+            assert write_out(appears, b"PAGE", overwrite=True) == want and read(appears) == kept, (mode, read(appears))
+        finally:
+            os.open = real_open
+        os.remove(appears)
 print("PASS write_out: 0600 (also a replaced file), no overwrite without overwrite=true, executable/symlink/hard link/FIFO refused, errors as text, "
-      "new files on rwx volumes written, a refused new file not left behind")
+      "new files on rwx volumes written, a refused new file not left behind, a file appearing before the open replaced whole")
 
 # Path policy: hidden paths and ~/Library are never written or read; the server's own run-dir files are exempt
 with tempfile.TemporaryDirectory() as d:

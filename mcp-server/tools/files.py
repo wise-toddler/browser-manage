@@ -95,12 +95,21 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
     # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them
     if os.path.islink(path):
         return f"Error: refusing to write {path}: it is a symlink"
-    existed = os.path.lexists(path)
+    existed = False
     refused: str | None = None
     try:
         # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open; O_EXCL: no overwrite.
-        # No O_TRUNC: an existing file is only checked through this descriptor (it needs write permission, as before)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | (0 if overwrite or own else os.O_EXCL), 0o600)
+        # No O_TRUNC: an existing file is only checked through this descriptor (it needs write permission, as before).
+        # Whether the file existed comes from the open itself (O_EXCL first): one appearing after a separate check would be
+        # written in place, its old tail left and its exec bit unchecked
+        flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        try:
+            fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            if not (overwrite or own):
+                raise
+            existed = True
+            fd = os.open(path, flags)
         with os.fdopen(fd, "wb") as f:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
