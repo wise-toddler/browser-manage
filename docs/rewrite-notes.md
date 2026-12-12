@@ -399,7 +399,7 @@ BASE's `native-host/host.py` and `mcp-server/ipc.py` stay in place and in use un
   `registry_path`, `log_path`, `profile_name` (the contract's `rules.profileName`), `safe_profile`, `entry_key`,
   `socket_name`, `socket_path(run_dir, name, fallback_root)` (pure: `/tmp/tab-manager-<uid>/` once the path is ≥ 104
   bytes), `decode_entry` (`ENTRY_TYPES`, now with `ext_version: str`, `protocol: int`), the file-name constants.
-- `browser_manage/shared/wire.py` (same): `PROTOCOL = 1`, `dumps`/`loads` (BASE's `json.dumps` bytes: the caps count
+- `browser_manage/shared/wire.py` (same): `PROTOCOL` (= the contract's `WIRE_PROTOCOL`), `dumps`/`loads` (BASE's `json.dumps` bytes: the caps count
   them), `encode_frame`, `FrameReader(limit)` (`feed`, `next` → body | None, `FrameTooLong`), `encode_line`,
   `request_line`, `reply_line`, `LineReader(limit)` (`feed` → lines, newline searched in the new chunk only, `LineTooLong`).
   Shared modules import each other relatively (`from .contract import ...`), so the host copies work as `bm_shared.*`.
@@ -412,7 +412,8 @@ BASE's `native-host/host.py` and `mcp-server/ipc.py` stay in place and in use un
   `step(timeout)`, `run`, `cleanup`; `.fallback_root`) and `host.main()`. The entry is `native-host/host_next.py`
   (shebang, executable, imports `bm_host.host.main`); **WS7's swap is `git mv native-host/host_next.py
   native-host/host.py`** (replacing BASE's), plus the smoke test's host path.
-- `browser_manage/transport/`: `budget.budget_s(action, payload, extra_s=0)` (also `term_ms`, `own_s`); `sock.request(path,
+- `browser_manage/transport/`: `budget.budget_s(action, payload, extra_s=0)` (also `term_ms`, `own_s`; every budget
+  term form, `nonPositive` and `upTo`'s `default` included); `sock.request(path,
   line, budget, clock, connect=unix_connect, transfer=None)` → reply line bytes, raising `TimeoutError`, `HostClosed` or
   another `OSError`, plus `Clock` and `Conn` Protocols, `Connect`, `TIMEOUT_ERROR`; `profiles`: `ProfileEntry` (=
   `core.reply.ProfileInfo`), `read_registry(path)`, `host_running`, `active_profiles(entries, clock, alive, running)`,
@@ -460,8 +461,9 @@ BASE's `native-host/host.py` and `mcp-server/ipc.py` stay in place and in use un
 - Transport goldens: the 9 tool-golden cases with a `wire` script (timeouts, recovery, resend, host down/gone) replay
   exactly through `ExtensionClient.send` with a `FakeClock` and a fake `connect` whose `recv` advances the clock by the
   socket timeout before raising `TimeoutError` (texts, flags, key order, and each `send_to`'s wait and transfer).
-- TR3: `budget_s` equals every golden call's `wait_s` (1027 calls) except sheets' `action` (80 s at BASE, 65.2 s by the
-  formula: `extra_s = 14.8` at WS5's call site, §6.3). Equal as numbers; the formula gives a float where BASE had an int
+- TR3: `budget_s` equals every golden call's `wait_s` (661 goldens, 1053 calls) except sheets' `action`, also inside
+  browser_batch (80 s at BASE, 65.2 s by the formula: `extra_s = 14.8` at WS5's call site gives 80.0, §6.3); and it
+  equals `fakes.contract_wait_s` on a sweep of every budget term at absent, 0, −1, range ends, huge, bool and string. Equal as numbers; the formula gives a float where BASE had an int
   (runScript 50.0, openTabs 10.0), exactly as `fakes.contract_wait_s` does.
 - FakeChrome's `port` is one object for every `connectNative`, so a native.js test that reconnects sees listeners pile
   up on it (each connect adds its own); count connects from the call log and fire messages knowing that.
@@ -469,6 +471,4 @@ BASE's `native-host/host.py` and `mcp-server/ipc.py` stay in place and in use un
   functions over entries in `transport/profiles.py`. BASE's search_all_tabs called `send_to_entry` per profile (10 s, no
   recovery); `ExtensionPort.call(..., profile=key(p))` has the same wait but recovers after a timeout.
 
-**Open (WS4).**
-1. `PROTOCOL = 1` is written twice (`shared/wire.py`, `platform/native.js`) because `contract/` is WS0's: it belongs in
-   `contract/rules.json` (`wireProtocol`), generated into both.
+**Open (WS4).** None: the protocol number now comes from `rules.wireProtocol` (`WIRE_PROTOCOL`) on both sides.
