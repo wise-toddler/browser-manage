@@ -12,7 +12,12 @@ what="${1:-all}"
 RUFF_VERSION=0.17.7
 MYPY_VERSION=2.4.1
 run() { echo "== $*"; "$@"; }
+# run_in DIR CMD...: run CMD in DIR (a subshell, so the caller's directory stays)
+run_in() { (cd "$1" && shift && run "$@"); }
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# A failing check or test file doesn't stop the run: each is noted here, and the run fails at the end listing them all
+failed=""
+check() { "$@" || { echo "FAILED: $*" >&2; failed="$failed"$'\n'"  $*"; }; }
 case "$what" in all|lint|js|chrome|py|py39) ;; *) fail "unknown target '$what' (all|lint|js|chrome|py|py39)" ;; esac
 want() { [[ $what == all || $what == "$1" ]]; }
 
@@ -35,12 +40,12 @@ skipped() { [[ " ${SKIP_TESTS:-} " == *" $(basename "$1") "* ]] && echo "== SKIP
 is_chrome_test() { grep -q 'process\.env\.CHROME' "$1"; }
 
 if want lint; then
-  run uvx "ruff@$RUFF_VERSION" check mcp-server native-host
+  check run uvx "ruff@$RUFF_VERSION" check mcp-server native-host
   # Settings and file list in mypy.ini at the repo root
-  run uvx "mypy@$MYPY_VERSION"
+  check run uvx "mypy@$MYPY_VERSION"
   echo "== node --check extension JS"
-  for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do node --check "$f"; done
-  if command -v shellcheck >/dev/null; then run shellcheck native-host/install.sh scripts/test.sh
+  for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do check node --check "$f"; done
+  if command -v shellcheck >/dev/null; then check run shellcheck native-host/install.sh scripts/test.sh
   else echo "== shellcheck not installed: skipped (CI runs it)"; fi
 fi
 if want js; then
@@ -48,7 +53,7 @@ if want js; then
   for t in extension/*.test.mjs extension/*.test.js; do
     is_chrome_test "$t" && continue
     skipped "$t" && continue
-    run bounded 60 node "$t"; n=$((n + 1))
+    check run bounded 60 node "$t"; n=$((n + 1))
   done
   ((n > 0)) || fail "no browserless node tests found"
 fi
@@ -66,7 +71,7 @@ if want chrome; then
     for t in extension/*.test.mjs extension/*.test.js; do
       is_chrome_test "$t" || continue
       skipped "$t" && continue
-      run bounded 180 node "$t"; n=$((n + 1))
+      check run bounded 180 node "$t"; n=$((n + 1))
     done
     ((n > 0)) || [[ -n ${SKIP_TESTS:-} ]] || fail "no Chrome tests found"
   elif [[ ${ALLOW_SKIP_CHROME:-} == 1 ]]; then
@@ -88,11 +93,12 @@ if want py; then
   n=0
   for t in mcp-server/tests/test_*.py; do
     skipped "$t" && continue
-    (cd mcp-server && run bounded 300 "${py[@]}" "tests/$(basename "$t")"); n=$((n + 1))
+    check run_in mcp-server bounded 300 "${py[@]}" "tests/$(basename "$t")"; n=$((n + 1))
   done
   ((n > 0)) || fail "no Python tests found"
   if [[ ${COVERAGE:-} == 1 ]]; then
-    (cd mcp-server && "${cov[@]}" combine -q && run "${cov[@]}" report)
+    check run_in mcp-server "${cov[@]}" combine -q
+    check run_in mcp-server "${cov[@]}" report
   fi
 fi
 # host.py must keep starting on the macOS system Python (3.9): import it in-process, then run the host IPC tests with
@@ -107,12 +113,14 @@ if want py39; then
   if [[ -n $py39 ]]; then
     "$py39" -c 'import sys; assert sys.version_info[:2] == (3, 9), sys.version' || fail "PY39=$py39 is not Python 3.9"
     export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d)}"
-    run bounded 60 "$py39" -B mcp-server/tests/test_host_frames.py
-    (cd mcp-server && export BM_HOST_PYTHON="$py39" && run bounded 300 uv run --locked python3 tests/test_host_ipc.py)
+    check run bounded 60 "$py39" -B mcp-server/tests/test_host_frames.py
+    export BM_HOST_PYTHON="$py39"
+    check run_in mcp-server bounded 300 uv run --locked python3 tests/test_host_ipc.py
   elif [[ $what == py39 ]]; then
     fail "no Python 3.9 found: set PY39=/path/to/python3.9"
   else
     echo "== SKIP py39: no Python 3.9 found (set PY39=/path; CI runs it)"
   fi
 fi
+[[ -z $failed ]] || fail "these failed ($what):$failed"
 echo "== all checks passed ($what)"
