@@ -159,6 +159,9 @@ if want lint; then
   # the manifest's version; CT6: every invariant of docs/architecture.md has a test titled with its ID
   check run scripts/gen/all --check
   check run node scripts/lint/invariants.mjs
+  # D10's mutants still point at code that exists: each one's text found once (the mutants themselves run weekly in CI
+  # and on release: scripts/mutate.py)
+  check run python3 scripts/mutate.py --check
 fi
 if want js; then
   node_coverage js
