@@ -5,6 +5,7 @@
 // matcher click text= uses too); the worker passes the text as given. Invariants W1–W2.
 import assert from 'node:assert';
 import { start, someTabs, check, finish, flush, sleep, outcome, wire, pageCallsSince } from './platform-kit.mjs';
+import { DEFAULT_PAGE } from '../harness/fake-chrome.mjs';
 
 const world = { tabs: someTabs(1, 12, { active: true }), windows: [{ id: 1, focused: true }], page: {} };
 const { fake } = start(world);
@@ -12,6 +13,15 @@ const { waitFor } = await import('../../src/services/wait.js');
 await flush(40);
 
 const forTab = (name, tabId, answer) => { world.page[name] = { $byTab: { [tabId]: answer } }; };
+// waitProbe answers for one tab, in order, the last repeating, counted from this call (fake-chrome's $seq counts per page
+// function across the whole file, so a second $seq would start part-way). Returns the restore
+function probeSequence(tabId, answers) {
+  const real = DEFAULT_PAGE.waitProbe;
+  let n = 0;
+  delete world.page.waitProbe;
+  DEFAULT_PAGE.waitProbe = ctx => (ctx.tab.id === tabId ? answers[Math.min(n++, answers.length - 1)] : real(ctx));
+  return () => { DEFAULT_PAGE.waitProbe = real; };
+}
 // waitFor's answer as the agent gets it, however the service signals a failure (thrown, Failure, {error})
 async function waited(p) {
   const r = await outcome(p);
@@ -57,16 +67,43 @@ await check('[W2] a probe that always fails: the timeout says the page could not
 });
 
 await check('[W2] once something was compared, a later probe error is not given as the reason', async () => {
-  forTab('waitProbe', 5, { $seq: [{ selector: false, text: false }, { $throw: 'Frame with ID 0 was removed.' }] });
-  const r = await waited(waitFor(5, { text: 'X', timeoutMs: 500, paint: false }));
+  const restore = probeSequence(5, [{ selector: false, text: false }, { $throw: 'Frame with ID 0 was removed.' }]);
+  let r;
+  try {
+    r = await waited(waitFor(5, { text: 'X', timeoutMs: 500, paint: false }));
+  } finally {
+    restore();
+  }
   assert.strictEqual(r.error, 'timed out after 500ms waiting for text "X"');
   assert.deepStrictEqual(r.last, { selector: false, text: false });
 });
 
+await check('[W2] lastError is cleared by a later successful check: a timeout after one names no lastError', async () => {
+  const restore = probeSequence(10, [{ $throw: 'Frame with ID 0 was removed.' }, { selector: false, text: false }]);
+  const i = fake.log.length;
+  let r;
+  try {
+    r = await waited(waitFor(10, { text: 'X', timeoutMs: 500, paint: false }));
+  } finally {
+    restore();
+  }
+  assert.ok(pageCallsSince(fake, i, 'waitProbe').length >= 3, 'the error and a check after it never ran');
+  assert.strictEqual(r.error, 'timed out after 500ms waiting for text "X"');
+  assert.ok(!('lastError' in r), `lastError kept after a check went through: ${r.lastError}`);
+  assert.deepStrictEqual(r.last, { selector: false, text: false });
+});
+
 await check('[W2] errors in between are polled through: a page that answers in the end is matched', async () => {
-  forTab('waitProbe', 6, { $seq: [{ $throw: 'Frame with ID 0 was removed.' }, { $throw: 'Cannot access contents' }, { text: true }] });
-  const r = await waited(waitFor(6, { text: 'X', timeoutMs: 2000, paint: false }));
+  const restore = probeSequence(6, [{ $throw: 'Frame with ID 0 was removed.' }, { $throw: 'Cannot access contents' }, { text: true }]);
+  const i = fake.log.length;
+  let r;
+  try {
+    r = await waited(waitFor(6, { text: 'X', timeoutMs: 2000, paint: false }));
+  } finally {
+    restore();
+  }
   assert.strictEqual(r.ok, true, JSON.stringify(r));
+  assert.strictEqual(pageCallsSince(fake, i, 'waitProbe').length, 3, 'not polled through the two errors');
 });
 
 await check('[W2] a tab that closes ends the wait at once with Chrome\'s gone-tab error', async () => {
