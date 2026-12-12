@@ -1,9 +1,12 @@
 #!/bin/bash
-# Run every check: lint, browserless node tests, headless-Chrome tests, Python tests, host.py under Python 3.9.
-# Usage: scripts/test.sh [all|lint|js|chrome|py|py39]. CI runs these same targets, so a check or test file added here runs there too.
-# Test files are found by glob (extension/*.test.{mjs,js}, mcp-server/tests/test_*.py); a node test that reads
+# Run every check: lint, browserless node tests, headless-Chrome tests, the real extension in Chrome for Testing,
+# Python tests, host.py under Python 3.9.
+# Usage: scripts/test.sh [all|lint|js|chrome|smoke|py|py39]. CI runs these same targets, so a check or test file added here runs there too.
+# Test files are found by glob (extension/*.test.{mjs,js}, extension/*.smoke.mjs, mcp-server/tests/test_*.py); a node test that reads
 # process.env.CHROME is a Chrome test. Works with the stock macOS bash 3.2 and without GNU coreutils.
-# Env: CHROME=/path (else found), ALLOW_SKIP_CHROME=1 (no Chrome: skip that suite instead of failing),
+# Env: CHROME=/path (else found), ALLOW_SKIP_CHROME=1 (no Chrome or Chrome for Testing: skip those suites instead of failing),
+#      CFT=/path (a Chrome for Testing binary for smoke; else downloaded, see below), CFT_VERSION (default stable),
+#      CFT_CACHE (download dir, default ~/.cache/browser-manage/chrome-for-testing),
 #      SKIP_TESTS="a.test.mjs ..." (basenames to skip, printed), PY39=/path (a Python 3.9 for py39),
 #      COVERAGE=1 (py under coverage.py, report + floor from mcp-server/.coveragerc; js/chrome: a c8 report of
 #      extension/src + preview.js from the node tests' V8 coverage, no floor)
@@ -15,6 +18,7 @@ MYPY_VERSION=2.4.1
 TYPES_JSONSCHEMA_VERSION=4.26.0.20261006
 C8_VERSION=12.0.0
 SHELLCHECK_PY_VERSION=0.11.0.1
+PUPPETEER_BROWSERS_VERSION=3.3.2
 run() { echo "== $*"; "$@"; }
 # run_in DIR CMD...: run CMD in DIR (a subshell, so the caller's directory stays)
 run_in() { (cd "$1" && shift && run "$@"); }
@@ -22,7 +26,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # A failing check or test file doesn't stop the run: each is noted here, and the run fails at the end listing them all
 failed=""
 check() { "$@" || { echo "FAILED: $*" >&2; failed="$failed"$'\n'"  $*"; }; }
-case "$what" in all|lint|js|chrome|py|py39) ;; *) fail "unknown target '$what' (all|lint|js|chrome|py|py39)" ;; esac
+case "$what" in all|lint|js|chrome|smoke|py|py39) ;; *) fail "unknown target '$what' (all|lint|js|chrome|smoke|py|py39)" ;; esac
 want() { [[ $what == all || $what == "$1" ]]; }
 
 # bounded SECS CMD...: GNU timeout, else Homebrew's gtimeout, else a perl watchdog (stock macOS has perl, not timeout).
@@ -113,6 +117,33 @@ if want chrome; then
     echo "== SKIP chrome suite: no Chrome found (ALLOW_SKIP_CHROME=1)"
   else
     fail "Chrome not found${CHROME:+ at $CHROME}: set CHROME=/path/to/chrome, or ALLOW_SKIP_CHROME=1 to skip the Chrome tests"
+  fi
+fi
+# The real extension, loaded unpacked into Chrome for Testing (branded Chrome ignores --load-extension) with a
+# throwaway profile: CFT=/path, else @puppeteer/browsers (pinned) downloads chrome@${CFT_VERSION:-stable} into CFT_CACHE
+# (once per Chrome version; resolving "stable" needs the network)
+if want smoke; then
+  if [[ -z ${CFT:-} ]]; then
+    cft_cache=${CFT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/browser-manage/chrome-for-testing}
+    echo "== Chrome for Testing ${CFT_VERSION:-stable} in $cft_cache"
+    # Its last line: "chrome@<version> <path to the binary>"
+    if line=$(bounded 600 npx --yes "@puppeteer/browsers@$PUPPETEER_BROWSERS_VERSION" install "chrome@${CFT_VERSION:-stable}" --path "$cft_cache" | tail -n 1); then
+      CFT=${line#* }
+    fi
+  fi
+  if [[ -n ${CFT:-} && -x $CFT ]]; then
+    export CFT
+    run "$CFT" --version
+    n=0
+    for t in extension/*.smoke.mjs; do
+      skipped "$t" && continue
+      check run bounded 180 node "$t"; n=$((n + 1))
+    done
+    ((n > 0)) || [[ -n ${SKIP_TESTS:-} ]] || fail "no smoke tests found"
+  elif [[ ${ALLOW_SKIP_CHROME:-} == 1 ]]; then
+    echo "== SKIP smoke: no Chrome for Testing (ALLOW_SKIP_CHROME=1)"
+  else
+    fail "no Chrome for Testing${CFT:+ at $CFT}: set CFT=/path, let npx download it (needs the network), or ALLOW_SKIP_CHROME=1 to skip"
   fi
 fi
 # The Python tests' temp dirs (and a default TAB_MANAGER_DIR) go in the run's private dir

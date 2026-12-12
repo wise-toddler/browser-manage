@@ -71,6 +71,29 @@ jobs:
           COVERAGE: "1"
         run: scripts/test.sh chrome
 
+  extension-smoke:
+    # The real extension loaded into Chrome for Testing (manifest, module service worker, chrome.runtime messaging).
+    # test.sh downloads Chrome for Testing with @puppeteer/browsers (pinned there): the runners' branded Chrome
+    # ignores --load-extension
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Let Chrome's sandbox start on Ubuntu 24.04 (AppArmor blocks unprivileged user namespaces)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Load the extension in headless Chrome for Testing
+        env:
+          CFT_CACHE: ${{ runner.temp }}/chrome-for-testing
+        run: scripts/test.sh smoke
+
   python:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
