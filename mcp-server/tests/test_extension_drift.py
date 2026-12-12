@@ -127,15 +127,14 @@ def description(tool: str, prop: str) -> str:
 
 def check_clamps() -> None:
     """Defaults and ranges the server clamps to before sending, against the extension's own clamps of the same value."""
-    # browser_action / browser_upload timeout_ms (actions.js actionTimeout)
-    lo = js_num("actions.js", r"clampNumber\(p\.timeoutMs, (\d+), ACTION_TIMEOUT_MAX_MS, ACTION_TIMEOUT_MS\)")
-    act = [js_const("actions.js", "ACTION_TIMEOUT_MS"), lo, js_const("actions.js", "ACTION_TIMEOUT_MAX_MS")]
+    # browser_action / browser_upload timeout_ms (limits.js actionTimeout; actions.test.mjs checks it clamps to these)
+    act = [js_const("limits.js", name) for name in ("ACTION_TIMEOUT_MS", "ACTION_TIMEOUT_MIN_MS", "ACTION_TIMEOUT_MAX_MS")]
     assert [tools.OBSERVE_TIMEOUT_MS, *tools.OBSERVE_TIMEOUT_RANGE_MS] == act, (tools.OBSERVE_TIMEOUT_MS, tools.OBSERVE_TIMEOUT_RANGE_MS, act)
     assert clamped(tools.actions, "browser_action", {"tab_id": 1, "action": "scroll"}) == act
     # The settle wait: the IPC budget grows by at most the extension's MAX_WAIT_MS
     base = sent(tools.actions, "browser_action", {"tab_id": 1, "action": "scroll", "wait": 0})[1]
     capped = sent(tools.actions, "browser_action", {"tab_id": 1, "action": "scroll", "wait": 10**9})[1]
-    assert round((capped - base) * 1000) == js_const("actions.js", "MAX_WAIT_MS"), (base, capped)
+    assert round((capped - base) * 1000) == js_const("limits.js", "MAX_WAIT_MS"), (base, capped)
     # open_tabs (tabs.js) and browser_tab (handles.js) load waits
     lo = js_num("tabs.js", r"clampNumber\(timeoutMs, (\d+), OPEN_TIMEOUT_MAX_MS, OPEN_TIMEOUT_MS\)")
     assert clamped(tools.tabs, "browser_open_tabs", {"urls": ["https://example.com/"]}) == [
@@ -154,15 +153,15 @@ def check_clamps() -> None:
     m = re.search(r"clampNumber\(p\.timeoutMs, (\d+), (\d+), PAGE_TEXT_TIMEOUT_MS\)", js("read.js"))
     assert m, "read.js page text timeout clamp not found"
     assert clamped(tools.page, "browser_get_page_text", {"tab_id": 1}) == [js_const("read.js", "PAGE_TEXT_TIMEOUT_MS"), int(m[1]), int(m[2])]
-    # Defaults and ranges only the extension applies, as the tool's argument descriptions state them
-    assert "clampNumber(Number(p.ms) || PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS, PAINT_MS)" in js("actions.js"), "actions.js paint ms clamp not found"
-    paint = [js_num("actions.js", rf"\bPAINT_{k}_MS = (\d+)") for k in ("MIN", "MAX")]
+    # Defaults and ranges only the extension applies (limits.js; actions.test.mjs checks the code uses them), as the tool's
+    # argument descriptions state them
+    paint = [js_const("limits.js", f"PAINT_{k}_MS") for k in ("MIN", "MAX")]
     want = f"paint {paint[0]}-{paint[1]}; visible up to {js_const('visible.js', 'MAX_MS')}, 0 = off"
     assert description("browser_action", "ms") == want, (description("browser_action", "ms"), want)
-    settle = js_num("actions.js", r"sleep\(p\.wait \?\? (\d+)\)")
+    settle = js_const("limits.js", "SETTLE_MS")
     want = f"Settle ms after the action ({settle})"
     assert description("browser_action", "wait") == want, (description("browser_action", "wait"), want)
-    scroll = js_num("actions.js", r"deltaY: p\.deltaY \?\? (\d+)")
+    scroll = js_const("limits.js", "SCROLL_DELTA_Y")
     want = f"scroll px, default {scroll}"
     assert description("browser_action", "deltaY") == want, (description("browser_action", "deltaY"), want)
     print("PASS clamps: action/open/handle/download/page-text timeouts, page-text chars and the settle-wait cap match the extension's; "
