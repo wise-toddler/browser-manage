@@ -84,6 +84,13 @@ assert.deepStrictEqual(sizedReply('a', { ok: 1 }), { id: 'a', result: { ok: 1 } 
 const big = sizedReply('b', { result: 'x'.repeat(2000) }, 1000);
 assert.strictEqual(big.id, 'b');
 assert.match(big.result.error, /over the 64 MB one native message can carry/);
+// One that isn't JSON at all (a BigInt, a cycle) says that, not "too big"
+const cyclic = {};
+cyclic.self = cyclic;
+for (const odd of [{ n: 1n }, cyclic]) {
+  const e = sizedReply('c', odd).result.error;
+  assert.ok(/^the answer can't be encoded as JSON \(/.test(e) && !/64 MB/.test(e), e);
+}
 
 // Every action the old background.js handled (native switch + popup listener), minus the pending-changes preview
 // (previewChanges, applyChanges, getPendingChanges, updatePendingChanges): nothing could fill it, so it was removed

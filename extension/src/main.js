@@ -39,8 +39,10 @@ export function sizedReply(id, result, max = NATIVE_REPLY_MAX) {
   let size;
   try {
     size = new Blob([JSON.stringify({ id, result })]).size;
-  } catch {
-    size = Infinity; // too big (or too odd) to encode at all
+  } catch (e) {
+    // A BigInt or a cycle (TypeError) is not JSON at all, whatever its size; only a RangeError means too big to encode
+    if (!(e instanceof RangeError)) return { id, result: { error: `the answer can't be encoded as JSON (${e?.message ?? e}): return plain data` } };
+    size = Infinity;
   }
   if (size <= max) return { id, result };
   const what = size === Infinity ? 'too big to encode' : `${Math.round(size / 1048576)} MB`;
