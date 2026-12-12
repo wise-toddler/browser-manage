@@ -316,10 +316,11 @@ const NO_DEBUGGER = `
       func.name === 'pageEval' ? { ok: true, s: '2', t: 'number' } : ['domAction', 'setInputFiles'].includes(func.name) ? 'ok' : 'example.com' }]; } },
   };
   const { ACTIONS, dispatch } = await import(${JSON.stringify(new URL('./src/main.js', import.meta.url).href)});
+  const { SUB_ACTION_NAMES, isTabLevel } = await import(${JSON.stringify(new URL('./src/actions.js', import.meta.url).href)});
   // Every in-page action (each browser_action sub-action that works in the page), with a payload it accepts
+  const SUB = { click: { selector: '#b' }, type: { selector: '#b', text: 'x' }, key: { key: 'Enter' }, paint: { ms: 100 }, visible: { ms: 1000 } };
   const PAYLOADS = {
-    action: [{ action: 'click', selector: '#b', wait: 0 }, { action: 'type', selector: '#b', text: 'x', wait: 0 }, { action: 'paint', ms: 100 },
-      { action: 'visible', ms: 1000 }, { action: 'reload' }, { action: 'dialog' }],
+    action: SUB_ACTION_NAMES.filter(a => !isTabLevel(a)).map(a => ({ action: a, wait: 0, ...SUB[a] })),
     runScript: [{ code: '1 + 1' }], findInPage: [{ query: 'x' }], waitFor: [{ urlContains: 'example', timeoutMs: 0 }],
     uploadFiles: [{ selector: '#f', paths: ['/x/a.txt'], files: [{ name: 'a.txt', b64: '' }] }], debugCapture: [{ mode: 'start' }],
     setViewport: [{ width: 400, height: 400 }], download: [{ url: 'data:text/plain;base64,aGk=' }],
@@ -337,7 +338,9 @@ const { out: nd, scripted } = JSON.parse(execFileSync(process.execPath, ['--inpu
 assert.ok(Object.keys(nd).length >= 18, Object.keys(nd).join(' '));
 // Every in-page action either works through its debugger-free fallback or says unsupported: none fails another way
 for (const [k, r] of Object.entries(nd)) assert.ok(!r?.error || r.unsupported, `${k}: ${JSON.stringify(r)}`);
-assert.deepStrictEqual([nd['action:click'].ok, nd['action:click'].mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd['action:click']));
+for (const a of ['click', 'type', 'key', 'scroll']) {
+  assert.deepStrictEqual([nd[`action:${a}`].ok, nd[`action:${a}`].mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd[`action:${a}`]));
+}
 for (const k of ['action:paint', 'action:visible', 'action:reload', 'action:dialog', 'debugCapture', 'readConsole', 'setViewport', 'getTabsWithMemory', 'getTabMetrics']) {
   assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
 }
