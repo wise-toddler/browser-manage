@@ -213,6 +213,11 @@ for (const p of [{ action: 'click', x: 1e9, y: 5 }, { action: 'click', x: -1, y:
   assert.match((await doAction(61, p, { source: 'native' })).error, /must be/, JSON.stringify(p));
 }
 untouched(61);
+// key: an unknown key name, a misspelled modifier or no key at all is refused before the selector's element is focused
+for (const [p, re] of [[{ key: 'Escp' }, /unknown key "Escp"/], [{ key: 'Ctl+a' }, /unknown modifier "Ctl"/], [{}, /key needs key/]]) {
+  assert.match((await doAction(63, { action: 'key', selector: '#q', ...p }, { source: 'native' })).error, re, JSON.stringify(p));
+}
+untouched(63);
 // In the page: a 2x screen, a 40000x100000 CSS px page, an element as big as the page
 evalHooks.set(62, ({ expression }) => (expression.includes('devicePixelRatio, iw') ? Promise.resolve({ result: { value: { vis: 'hidden', dpr: 2, iw: 1200, ih: 800 } } })
   : expression.includes('cropBox') || expression.includes('function cropBox') ? Promise.resolve({ result: { value: { x: 0, y: 0, width: 40000, height: 100000, sx: 0, sy: 0, inView: false } } })

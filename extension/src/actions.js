@@ -294,8 +294,8 @@ async function backInField(cmd, hidden) {
   return false;
 }
 
+// p.key was checked by badKey before anything was sent
 async function pressKey(tabId, p, hidden, input) {
-  if (!p.key) return { error: 'key needs key (e.g. Enter, Tab, Escape, ArrowDown, Shift+Tab, Meta+a)' };
   const { base, extra } = keyEvent(p.key);
   await input('Input.dispatchKeyEvent', { type: extra.text ? 'keyDown' : 'rawKeyDown', ...base, ...extra }, `key ${p.key}`);
   await input('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, `key ${p.key}`);
@@ -387,6 +387,19 @@ function badNumbers(p) {
   return null;
 }
 
+// What's wrong with a key action's key, or null: checked before anything is sent, since key with a selector focuses
+// that element first, and an unknown key name or modifier would then fail after the focus had already moved
+function badKey(p) {
+  if (p.action !== 'key') return null;
+  if (!p.key) return 'key needs key (e.g. Enter, Tab, Escape, ArrowDown, Shift+Tab, Meta+a)';
+  try {
+    keyEvent(p.key);
+    return null;
+  } catch (e) {
+    return e.message;
+  }
+}
+
 async function activateTab(tabId, p, ctx) {
   const blocked = focusBlocked(p, ctx, 'activate');
   if (blocked) return blocked;
@@ -442,7 +455,7 @@ const REPORTED = [...INPUT_ACTIONS, ...NAVIGATIONS, 'dialog'];
 
 export async function doAction(tabId, p, ctx) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const bad = badNumbers(p);
+  const bad = badNumbers(p) || badKey(p);
   if (bad) return { error: bad };
   if (p.ref != null) {
     const selector = refSelector(p.ref);
