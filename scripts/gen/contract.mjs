@@ -170,14 +170,18 @@ export function clampNumber(v, lo, hi, dflt) {
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
 // One plusMs term's milliseconds for payload p: "key" (its value, 0 when not a number), { key, limit } (clamped into the
-// limit's min..max, its value when not a number), { key, upTo } (clamped into 0..the limit, 0 when not a number);
-// `when: { k: v }` counts it only while every p[k] === v
+// limit's min..max, its value when not a number; nonPositive: "default" also counts a value <= 0 as the limit's value,
+// as script.js clamps timeoutMs), { key, upTo } (clamped into 0..the limit; when not a number 0, or the value of the
+// limit `default` names); `when: { k: v }` counts it only while every p[k] === v
 export function termMs(term, p, lim) {
   if (typeof term === 'string') return finite(p[term]) ? p[term] : 0;
   if (term.when && Object.entries(term.when).some(([k, v]) => p[k] !== v)) return 0;
   const v = p[term.key];
-  if (term.limit) return clampNumber(v, lim[term.limit].min, lim[term.limit].max, lim[term.limit].value);
-  if (term.upTo) return clampNumber(v, 0, lim[term.upTo].value, 0);
+  if (term.limit) {
+    const l = lim[term.limit];
+    return term.nonPositive === 'default' && !(finite(v) && v > 0) ? l.value : clampNumber(v, l.min, l.max, l.value);
+  }
+  if (term.upTo) return clampNumber(v, 0, lim[term.upTo].value, term.default ? lim[term.default].value : 0);
   return finite(v) ? v : 0;
 }
 
@@ -279,9 +283,11 @@ function checkTerms(where, terms, has, lim, bad) {
   for (const t of terms) {
     if (typeof t === 'string') { if (!has(t)) bad(where, `plusMs key ${t} is not a payload key`); continue; }
     if (!isPlainObject(t) || !has(t.key)) { bad(where, `plusMs term ${JSON.stringify(t)} needs a payload key`); continue; }
-    const extra = Object.keys(t).filter(k => !['key', 'limit', 'upTo', 'when'].includes(k));
+    const extra = Object.keys(t).filter(k => !['key', 'limit', 'upTo', 'when', 'nonPositive', 'default'].includes(k));
     if (extra.length) bad(where, `plusMs term ${t.key}: unknown keys ${extra.join(', ')}`);
     if (t.limit && t.upTo) bad(where, `plusMs term ${t.key}: limit or upTo, not both`);
+    if ('nonPositive' in t && !(t.limit && t.nonPositive === 'default')) bad(where, `plusMs term ${t.key}: nonPositive is "default", with limit only`);
+    if ('default' in t && !(t.upTo && lim && t.default in lim)) bad(where, `plusMs term ${t.key}: default is a limit, with upTo only`);
     if (t.limit && lim && !(t.limit in lim && 'min' in lim[t.limit] && 'max' in lim[t.limit])) {
       bad(where, `plusMs term ${t.key}: limit ${t.limit} must be a limit with min and max`);
     }
@@ -292,7 +298,7 @@ function checkTerms(where, terms, has, lim, bad) {
 
 function checkBudget(where, b, has, lim, bad, isBudget) {
   if (!isPlainObject(b)) { bad(where, 'must be an object'); return; }
-  const allowed = isBudget ? ['base', 'plusMs', 'plusS', 'transferIf', 'perItem', 'maxS'] : ['s', 'plusMs', 'plusS', 'note'];
+  const allowed = isBudget ? ['base', 'plusMs', 'plusS', 'transferIf', 'perItem', 'maxS'] : ['s', 'plusMs', 'plusS', 'slackS', 'note'];
   const extra = Object.keys(b).filter(k => !allowed.includes(k));
   if (extra.length) bad(where, `unknown keys ${extra.join(', ')} (${allowed.join(', ')})`);
   const isLimit = n => !lim || n in lim;
@@ -308,6 +314,10 @@ function checkBudget(where, b, has, lim, bad, isBudget) {
   }
   if ('maxS' in b && !(typeof b.maxS === 'string' && isLimit(b.maxS))) bad(where, 'maxS must be a limit');
   if ('note' in b && typeof b.note !== 'string') bad(where, 'note must be text');
+  // A BU1 exception: less slack than SLACK_S, only with a note saying why
+  if ('slackS' in b && !(finite(b.slackS) && b.slackS >= 0 && b.slackS < SLACK_S && typeof b.note === 'string' && b.note.trim())) {
+    bad(where, `slackS (a BU1 exception) must be a number in 0..${SLACK_S} with a note saying why`);
+  }
 }
 
 function checkReply(where, r, bad) {
@@ -398,7 +408,7 @@ function samplePayloads(a, lim) {
     for (const t of b.plusMs || []) {
       const key = typeof t === 'string' ? t : t.key;
       const ref = typeof t === 'string' ? null : lim[t.limit || t.upTo];
-      add(key, [0, 1e9, ...(ref ? [ref.value, ref.max ?? ref.value] : [])]);
+      add(key, [0, -1, 1e9, ...(ref ? [ref.value, ref.max ?? ref.value] : [])]);
       for (const [k, v] of Object.entries((typeof t === 'object' && t.when) || {})) add(k, [v, `not-${v}`]);
     }
     if (typeof b.transferIf === 'string') add(b.transferIf, [true]);
@@ -417,12 +427,14 @@ function checkInvariants(c, lim, bad) {
   const missing = need.filter(n => !(n in lim));
   if (missing.length) { bad(SOURCES.limits, `the invariants need ${missing.join(', ')}`); return; }
   const v = n => lim[n].value;
-  // BU1: every action's IPC wait outlasts its extension worst case (plus the load wait when in the page) by SLACK_S
+  // BU1: every action's IPC wait outlasts its extension worst case (plus the load wait when in the page) by SLACK_S, or by
+  // the worst case's own slackS (a documented exception)
   for (const [name, a] of Object.entries(c.actions)) {
     const load = a.inPage === false ? 0 : v('LOAD_WAIT_S');
+    const slack = a.worstCase.slackS ?? SLACK_S;
     for (const p of samplePayloads(a, lim)) {
-      const wait = budgetS(c, lim, name, p), worst = ownSeconds(a.worstCase, p, lim) + load + SLACK_S;
-      if (wait < worst) bad(`${SOURCES.actions}: ${name}`, `BU1: budget ${wait}s < worst case + ${SLACK_S}s = ${worst}s for payload ${JSON.stringify(p)}`);
+      const wait = budgetS(c, lim, name, p), worst = ownSeconds(a.worstCase, p, lim) + load + slack;
+      if (wait < worst) bad(`${SOURCES.actions}: ${name}`, `BU1: budget ${wait}s < worst case + ${slack}s = ${worst}s for payload ${JSON.stringify(p)}`);
     }
   }
   // BU2: the host keeps a request's bookkeeping longer than any client waits

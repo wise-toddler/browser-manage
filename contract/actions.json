@@ -34,7 +34,7 @@
   "action": {
     "source": "native", "inPage": {"subAction": "notTabLevel"}, "resend": "unsafe", "focus": null,
     "budget": {"base": "ACTION_S", "plusMs": [{"key": "timeoutMs", "limit": "ACTION_TIMEOUT_MS"}, {"key": "wait", "upTo": "MAX_WAIT_MS"}]},
-    "worstCase": {"s": ["CDP_S"], "plusMs": [{"key": "timeoutMs", "limit": "ACTION_TIMEOUT_MS"}, {"key": "wait", "upTo": "MAX_WAIT_MS"}]},
+    "worstCase": {"s": ["CDP_S"], "plusMs": [{"key": "timeoutMs", "limit": "ACTION_TIMEOUT_MS"}, {"key": "wait", "upTo": "MAX_WAIT_MS", "default": "SETTLE_MS"}]},
     "payload": {
       "tabId": "int", "action": "str", "x": "num?", "y": "num?", "selector": "str?", "ref": "str|int?", "text": "str?",
       "clear": "bool?", "key": "str?", "url": "str?", "deltaX": "num?", "deltaY": "num?", "double": "bool?", "button": "str?",
@@ -49,7 +49,8 @@
   "screenshot": {
     "source": "native", "inPage": true, "resend": "safe", "focus": null,
     "budget": {"base": "SHOT_S"},
-    "worstCase": {"s": ["CDP_S", "OFFSCREEN_SHOT_S"]},
+    "worstCase": {"s": ["CDP_S", "CDP_S", "OFFSCREEN_SHOT_S"], "plusS": 4, "slackS": 0,
+      "note": "BU1 exception: BASE's SHOT_S is exactly this worst case (attach and emulation commands, an offscreen capture, ipc.py), so it keeps no 2 s slack"},
     "payload": {
       "tabId": "int", "fullPage": "bool?", "format": "str?", "quality": "int?", "selector": "str?", "ref": "str|int?",
       "clip": "obj?", "tileY": "num?"},
@@ -59,8 +60,8 @@
   },
   "runScript": {
     "source": "native", "inPage": true, "resend": "unsafe", "focus": null,
-    "budget": {"base": "CDP_S", "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS"}], "plusS": 2, "transferIf": "full"},
-    "worstCase": {"s": ["CDP_S"], "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS"}]},
+    "budget": {"base": "CDP_S", "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS", "nonPositive": "default"}], "plusS": 2, "transferIf": "full"},
+    "worstCase": {"s": ["CDP_S"], "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS", "nonPositive": "default"}]},
     "payload": {"tabId": "int", "code": "str", "timeoutMs": "int?", "full": "bool?"},
     "reply": {"is": "obj", "fields": {
       "result": "any?", "type": "str?", "truncated": "bool?", "length": "int?", "woke": "str?", "unserializable": "bool?",

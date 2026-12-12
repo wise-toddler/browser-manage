@@ -100,7 +100,7 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
             "s": ["CDP_S"],
             "plusMs": [
                 {"key": "timeoutMs", "limit": "ACTION_TIMEOUT_MS"},
-                {"key": "wait", "upTo": "MAX_WAIT_MS"},
+                {"key": "wait", "upTo": "MAX_WAIT_MS", "default": "SETTLE_MS"},
             ],
         },
         "payload": {
@@ -163,7 +163,12 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
         "resend": "safe",
         "focus": None,
         "budget": {"base": "SHOT_S"},
-        "worstCase": {"s": ["CDP_S", "OFFSCREEN_SHOT_S"]},
+        "worstCase": {
+            "s": ["CDP_S", "CDP_S", "OFFSCREEN_SHOT_S"],
+            "plusS": 4,
+            "slackS": 0,
+            "note": "BU1 exception: BASE's SHOT_S is exactly this worst case (attach and emulation commands, an offscreen capture, ipc.py), so it keeps no 2 s slack",
+        },
         "payload": {
             "tabId": "int",
             "fullPage": "bool?",
@@ -199,11 +204,14 @@ ACTIONS: Final[dict[str, dict[str, Any]]] = {
         "focus": None,
         "budget": {
             "base": "CDP_S",
-            "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS"}],
+            "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS", "nonPositive": "default"}],
             "plusS": 2,
             "transferIf": "full",
         },
-        "worstCase": {"s": ["CDP_S"], "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS"}]},
+        "worstCase": {
+            "s": ["CDP_S"],
+            "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS", "nonPositive": "default"}],
+        },
         "payload": {"tabId": "int", "code": "str", "timeoutMs": "int?", "full": "bool?"},
         "reply": {
             "is": "obj",

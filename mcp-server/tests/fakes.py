@@ -76,9 +76,11 @@ def _term_ms(term: Any, payload: dict[str, Any]) -> float:
     v = payload.get(term["key"])
     if "limit" in term:
         lim = _limit(term["limit"])
+        if term.get("nonPositive") == "default" and not (_finite(v) and v > 0):
+            return lim["value"]
         return _clamp(v, lim["min"], lim["max"], lim["value"])
     if "upTo" in term:
-        return _clamp(v, 0, _limit(term["upTo"])["value"], 0)
+        return _clamp(v, 0, _limit(term["upTo"])["value"], _limit(term["default"])["value"] if "default" in term else 0)
     return float(v) if _finite(v) else 0.0
 
 

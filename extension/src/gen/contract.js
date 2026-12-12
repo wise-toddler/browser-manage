@@ -93,7 +93,10 @@ export const ACTIONS = deepFreeze({
     },
     "worstCase": {
       "s": ["CDP_S"],
-      "plusMs": [{"key": "timeoutMs", "limit": "ACTION_TIMEOUT_MS"}, {"key": "wait", "upTo": "MAX_WAIT_MS"}],
+      "plusMs": [
+        {"key": "timeoutMs", "limit": "ACTION_TIMEOUT_MS"},
+        {"key": "wait", "upTo": "MAX_WAIT_MS", "default": "SETTLE_MS"},
+      ],
     },
     "payload": {
       "tabId": "int",
@@ -155,7 +158,12 @@ export const ACTIONS = deepFreeze({
     "resend": "safe",
     "focus": null,
     "budget": {"base": "SHOT_S"},
-    "worstCase": {"s": ["CDP_S", "OFFSCREEN_SHOT_S"]},
+    "worstCase": {
+      "s": ["CDP_S", "CDP_S", "OFFSCREEN_SHOT_S"],
+      "plusS": 4,
+      "slackS": 0,
+      "note": "BU1 exception: BASE's SHOT_S is exactly this worst case (attach and emulation commands, an offscreen capture, ipc.py), so it keeps no 2 s slack",
+    },
     "payload": {
       "tabId": "int",
       "fullPage": "bool?",
@@ -191,11 +199,14 @@ export const ACTIONS = deepFreeze({
     "focus": null,
     "budget": {
       "base": "CDP_S",
-      "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS"}],
+      "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS", "nonPositive": "default"}],
       "plusS": 2,
       "transferIf": "full",
     },
-    "worstCase": {"s": ["CDP_S"], "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS"}]},
+    "worstCase": {
+      "s": ["CDP_S"],
+      "plusMs": [{"key": "timeoutMs", "limit": "SCRIPT_TIMEOUT_MS", "nonPositive": "default"}],
+    },
     "payload": {"tabId": "int", "code": "str", "timeoutMs": "int?", "full": "bool?"},
     "reply": {
       "is": "obj",

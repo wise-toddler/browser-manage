@@ -32,16 +32,23 @@ any finite number; neither accepts a bool (FakeExtension's jsonschema also takes
 **Budget forms** (the spec's, made exact so every BASE call site is reproduced):
 - `base` ∈ DEFAULT_S, ACTION_S, SHOT_S, CDP_S (limit names).
 - `plusMs` terms: `"key"` (its value, 0 when not a number); `{"key", "limit": L}` (clamped into L's min..max, L's value
-  when missing: the extension's clamp); `{"key", "upTo": L}` (clamped into 0..L, 0 when missing: BASE's `wait`);
-  optional `"when": {k: v}` counts the term only while `payload[k] === v` (openTabs: `waitUntil == "load"`).
+  when missing: the extension's clamp; `"nonPositive": "default"` also counts a value ≤ 0 as L's value, as script.js
+  clamps `timeoutMs`); `{"key", "upTo": L}` (clamped into 0..L; when missing 0, BASE's `wait`, or the value of the limit
+  `"default"` names); optional `"when": {k: v}` counts the term only while `payload[k] === v` (openTabs: `waitUntil == "load"`).
 - `plusS` (number), `transferIf` (a payload key, or `true` = always: download), `perItem` `{"key", "s"}` (`s` a number or
   a limit), `maxS` (a limit capping the budget before the load wait: closeTabs' 120 s).
 - Effective wait = `min(base + terms + plusS + transfer + perItem [≤ maxS] + extra_s + (LOAD_WAIT_S unless inPage is
   false), MAX_TIMEOUT_S)`. `tests/fakes.contract_wait_s` and the generator's `budgetS` implement it; WS4's
   `transport/budget.budget_s` must equal them (TR3).
-- `worstCase`: `{"s": [limits], "plusMs": [terms], "plusS", "note"}`, the extension's own bounded waits after the load.
-  BU1 is checked on sample payloads (each term absent, 0, at its range ends, huge): budget ≥ worst case + load + 2 s.
-  `getTabsWithMemory` has no real bound (a whole-browser scan); its worst case is one round of attaches (see §6).
+- `worstCase`: `{"s": [limits], "plusMs": [terms], "plusS", "slackS", "note"}`, the extension's own bounded waits after
+  the load. BU1 is checked on sample payloads (each term absent, 0, −1, at its range ends, huge): budget ≥ worst case +
+  load + 2 s. Stated as BASE reasons about them, not lowered to pass:
+  - screenshot: 2·CDP_S + OFFSCREEN_SHOT_S + 4 = 40 s, exactly SHOT_S (ipc.py's own reasoning). This is the one BU1
+    exception: `"slackS": 0` with its note (the validator accepts a slackS under 2 s only with a note).
+  - action: an absent `wait` counts the extension's SETTLE_MS (`"default": "SETTLE_MS"`), while the budget keeps BASE's 0.
+  - runScript: `timeoutMs` ≤ 0 counts SCRIPT_TIMEOUT_MS in the budget too (`nonPositive`), as script.js waits; no BASE
+    caller sends one (tools/script.py clamps to ≥ 1000), so every recorded wait is unchanged.
+  - `getTabsWithMemory` has no real bound (a whole-browser scan); its worst case is one round of attaches (see §6).
 
 **BASE call sites against the formula** (all 638 tool goldens' calls checked): every wait matches with `extra_s = 0`,
 except `tools/sheets.py _act` (`action` with `timeout=2 * ACTION_TIMEOUT_S`): BASE 80 s, formula 65.2 s, so that
