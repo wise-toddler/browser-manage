@@ -20,6 +20,15 @@ assert.deepStrictEqual(ch, {
 });
 console.log('PASS navigation: url, title, appeared only');
 
+// An in-page anchor (only the #fragment changes) is the same document: the url change is reported, and only what
+// really changed on the page
+const docs = (hash, extra = {}) => page({ url: `https://x.example/docs#${hash}`, notes: ['heading "Intro"', 'heading "API"'], ...extra });
+ch = diffState(docs('intro'), docs('api'));
+assert.deepStrictEqual(ch, { url: { from: 'https://x.example/docs#intro', to: 'https://x.example/docs#api' } });
+ch = diffState(docs('intro'), docs('api', { notes: ['heading "API"'], elements: 12 }));
+assert.deepStrictEqual(ch, { url: { from: 'https://x.example/docs#intro', to: 'https://x.example/docs#api' }, disappeared: ['heading "Intro"'], elements: 2 });
+console.log('PASS hash-only url change: same document');
+
 // A click that opens a dialog, shows an alert, moves focus and adds elements
 ch = diffState(page(), page({ dialogs: ['Download statement'], notes: ['alert "Choose a format"', 'heading "Home"'], focus: 'button "PDF"', elements: 24, text: 530 }));
 assert.deepStrictEqual(ch, { dialog_opened: ['Download statement'], appeared: ['alert "Choose a format"'], focus: 'button "PDF"', elements: 14, text: 30 });

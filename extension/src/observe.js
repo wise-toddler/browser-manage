@@ -52,14 +52,17 @@ function targetChange(b, a) {
 // What changed between two snapshots (pageState results, or { url, title, failed } where one failed), plus what was
 // heard during the action: extras.jsDialog { type, message }, extras.newTabs [{ tab_id, url }], extras.closed (the
 // tab is gone). Pure. After a navigation the old page's items went as a matter of course, so only what the new page
-// shows counts (and an old snapshot that failed doesn't matter)
+// shows counts (and an old snapshot that failed doesn't matter). A change of the #fragment alone (an in-page anchor)
+// is the same document: its url change is reported, and the page is diffed as usual
 export function diffState(before, after, extras = {}) {
   const b = before || {}, a = after || {};
   const ch = {};
-  const newDoc = !!(b.url && a.url && b.url !== a.url);
+  const moved = !!(b.url && a.url && b.url !== a.url);
+  const doc = url => url.split('#')[0];
+  const newDoc = moved && doc(b.url) !== doc(a.url);
   const failed = extras.closed ? 'the tab closed during the action' : a.failed || (!newDoc && b.failed) || null;
   const page = !failed;
-  if (newDoc) ch.url = { from: b.url, to: a.url };
+  if (moved) ch.url = { from: b.url, to: a.url };
   if (b.title != null && a.title != null && b.title !== a.title) ch.title = { from: b.title, to: a.title };
   const bd = newDoc ? [] : b.dialogs, bn = newDoc ? [] : b.notes;
   if (page) {
