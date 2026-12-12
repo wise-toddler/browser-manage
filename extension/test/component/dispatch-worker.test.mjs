@@ -162,7 +162,8 @@ await check('[worker] a failing checkpoint alarm is caught: no unhandled rejecti
   fake.chrome.tabs.query = async () => { queried += 1; throw new Error('Browser is shutting down'); };
   fake.chrome.storage.local.set = async () => { throw new Error('QUOTA_BYTES quota exceeded'); };
   assert.strictEqual(fake.events.alarms.fns.length, 1, 'the worker listens for its alarms');
-  await Promise.allSettled(fake.events.alarms.fire({ name: 'checkpoint' }));
+  // As Chrome does: the listener's returned promise is not awaited or handled by the event
+  fake.events.alarms.fire({ name: 'checkpoint' });
   await sleep(100);
   assert.ok(queried >= 1, 'the checkpoint alarm ran no checkpoint (it lists the open tabs)');
   assert.deepStrictEqual(unhandled, []);
