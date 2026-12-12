@@ -1,17 +1,14 @@
 // --- Browser actions via CDP Input events (real mouse/keyboard, works on React-style apps) ---
-import {
-  withDebugger, inPage, getDialog, clearDialog, evalValue, onDebuggerEvent, sendDebuggerCommand,
-  isDebuggerUnavailable, unavailableReason, debuggerRefusal,
-} from './cdp.js';
+import { withDebugger, inPage, getDialog, evalValue, isDebuggerUnavailable, unavailableReason, debuggerRefusal } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
-import { sleep, focusBlocked, isTimeout, TimeoutError, stillLoading, clampNumber, tabUrl, isPainting } from './util.js';
+import { sleep, isTimeout, TimeoutError, tabUrl, isPainting } from './util.js';
 import { refSelector, notFound, targetSelector, waitFor, uploadFiles } from './read.js';
 import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
-import { pumpFrames, paintWhile, observeAround, waitLoaded } from './observe.js';
-import {
-  actionTimeout, MAX_COORD, MAX_WAIT_MS, SETTLE_MS, SCROLL_DELTA_Y, PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS, UPLOAD_PAUSE_MS,
-} from './limits.js';
+import { pumpFrames, observeAround, paintFor } from './observe.js';
+import { handleDialog, raceDialog, dialogQuote } from './dialog.js';
+import { followNavigation, activateTab, navigateTab, goHistory, reloadTab } from './navigation.js';
+import { actionTimeout, MAX_COORD, MAX_WAIT_MS, SETTLE_MS, SCROLL_DELTA_Y, UPLOAD_PAUSE_MS } from './limits.js';
 
 const HIDDEN_KEY_TIMEOUT_MS = 3000;
 // How long type waits for its target to exist, take focus and be editable (a slow app may still be booting)
@@ -60,28 +57,6 @@ async function settled(tabId, p, extra = {}) {
   return { ok: true, ...extra, ...many, url, ...(url === null ? { tabClosed: true } : {}) };
 }
 
-// After a navigation, wait_until=load (default): wait for the page to load, then for its DOM to settle (a hidden tab
-// gets screencast frames meanwhile unless paint=false), all within timeout_ms; wait_until=none returns at once. Says
-// where the tab ended up and whether it had finished loading (not finishing in time is a warning, not an error)
-async function afterNavigation(tabId, p) {
-  if (p.waitUntil === 'none') {
-    const t = await chrome.tabs.get(tabId).catch(() => null);
-    if (!t) return { ok: true, url: null, tabClosed: true };
-    return { ok: true, url: t.pendingUrl || t.url, ready: t.status === 'complete' ? 'complete' : 'loading' };
-  }
-  const timeoutMs = actionTimeout(p);
-  const end = Date.now() + timeoutMs;
-  // Right after the request the status can still read 'complete' for the page being left
-  await sleep(300);
-  const w = await waitLoaded(tabId, { timeoutMs: end - Date.now(), paint: p.paint });
-  const url = await tabUrl(tabId);
-  if (url === null) return { ok: true, url, tabClosed: true };
-  const out = {
-    ok: true, url, ready: w.loaded ? 'complete' : 'loading', ...(w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : {}),
-  };
-  return w.loaded ? out : { ...out, ...stillLoading(timeoutMs) };
-}
-
 // The DOM fallback's answer ('ok', { ok, hit } or a reason) as the action's result
 function domResult(tabId, p, r, mode) {
   if (r !== 'ok' && !r?.ok) return { error: r === 'no element' && p.selector ? notFound(p) : `${p.action} (${mode}): ${r}` };
@@ -94,30 +69,6 @@ async function isHidden(tabId, cmd) {
   const t = await chrome.tabs.get(tabId);
   const vis = await evalValue(cmd, 'document.visibilityState');
   return vis !== 'visible' || !(await isPainting(t));
-}
-
-// A JS dialog (alert/confirm/prompt) the input raises blocks the page, and with it the input command, until someone
-// answers it: the action ends as soon as one opens (the change report has it as js_dialog) instead of timing out
-// after 8s. stop.dialog makes the rest of the input (typing after an Enter) stop, rather than go on once it's answered
-async function cdpAction(tabId, p, cmd) {
-  const stop = { dialog: null };
-  let off;
-  const opened = new Promise(res => {
-    off = onDebuggerEvent(({ tabId: t }, method, params) => {
-      if (t === tabId && method === 'Page.javascriptDialogOpening') res(stop.dialog = { type: params.type, message: params.message || '' });
-    });
-  });
-  try {
-    const first = await Promise.race([cdpActionRun(tabId, p, cmd, stop).then(r => ({ r })), opened.then(d => ({ d }))]);
-    if (first.r) return first.r;
-    return {
-      ok: true,
-      warning: `the ${p.action} opened a ${first.d.type} dialog ("${first.d.message.slice(0, 120)}"), which blocks the page; `
-        + 'answer it with action=dialog accept=true|false',
-    };
-  } finally {
-    off();
-  }
 }
 
 // With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
@@ -315,84 +266,6 @@ async function pressKey(tabId, p, hidden, input) {
   return settled(tabId, p, hidden ? { mode: 'cdp (tab hidden)' } : {});
 }
 
-// Reload through CDP. A beforeunload "Reload site?" prompt is accepted, the one this reload raises and one left
-// open by an earlier location.reload(): the caller asked for the reload. Other dialogs are left to action=dialog
-async function reloadTab(tabId, p) {
-  let accepted = false;
-  const onEvent = ({ tabId: t }, method, params) => {
-    if (t === tabId && method === 'Page.javascriptDialogOpening' && params.type === 'beforeunload') {
-      // acceptedBeforeunload is reported only for an accept that went through
-      sendDebuggerCommand(tabId, 'Page.handleJavaScriptDialog', { accept: true }).then(() => { accepted = true; }, () => {});
-    }
-  };
-  const unsubscribe = onDebuggerEvent(onEvent);
-  try {
-    const r = await withDebugger(tabId, async cmd => {
-      const open = getDialog(tabId);
-      if (open && open.type !== 'beforeunload') {
-        return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
-      }
-      if (open && await answerDialog(tabId, cmd, { accept: true })) { accepted = true; return {}; }
-      await cmd('Page.enable');
-      await cmd('Page.reload', { ignoreCache: !!p.hard });
-      return {};
-    }, { allowDialog: true });
-    if (r.error) return r;
-    const out = await afterNavigation(tabId, p);
-    return accepted ? { ...out, acceptedBeforeunload: true } : out;
-  } finally {
-    unsubscribe();
-  }
-}
-
-// Keep a hidden tab painting for ms (max 15s): its page thinks it's focused and gets frames all along, so a
-// multi-step flow that runs across frames and timers (an image editor, an upload pipeline) can finish.
-// method: 'screencast' (the browser streams frames; each is acknowledged; visible mode's own stream when that is
-// on) or 'pump' (a tiny capture every ~50ms)
-async function paintFor(tabId, p) {
-  const ms = clampNumber(Number(p.ms) || PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS, PAINT_MS);
-  return withDebugger(tabId, async cmd => {
-    await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    if (p.method === 'pump') {
-      const end = Date.now() + ms;
-      let frames = 0;
-      while (Date.now() < end) {
-        await pumpFrames(cmd, 1);
-        frames++;
-        await sleep(50);
-      }
-      return { ok: true, method: 'pump', ms, frames };
-    }
-    const r = await paintWhile(tabId, () => sleep(ms), { strict: true });
-    return { ok: true, method: r.method, ms, frames: r.frames };
-  });
-}
-
-// Answer the tab's open dialog: false when Chrome says none is showing (its close event was missed). The stale
-// record is dropped then, or every later call on the tab would keep failing with "showing a dialog"
-async function answerDialog(tabId, cmd, params) {
-  try {
-    await cmd('Page.handleJavaScriptDialog', params);
-    return true;
-  } catch (e) {
-    if (!/no dialog is showing/i.test(e?.message || '')) throw e;
-    clearDialog(tabId);
-    return false;
-  }
-}
-
-// Close the JS dialog open in the tab (accept=false cancels; text answers a prompt)
-async function handleDialog(tabId, p) {
-  return withDebugger(tabId, async cmd => {
-    const d = getDialog(tabId);
-    if (!d) return { error: 'no dialog is open in this tab (or it opened before browser-manage attached to it)' };
-    if (!(await answerDialog(tabId, cmd, { accept: p.accept !== false, ...(p.text != null ? { promptText: String(p.text) } : {}) }))) {
-      return { ok: true, dialog: d, alreadyClosed: true, note: 'the dialog had already closed; the tab is usable again' };
-    }
-    return { ok: true, dialog: d, accepted: p.accept !== false };
-  }, { allowDialog: true });
-}
-
 // What's wrong with the numbers an action was given, or null
 function badNumbers(p) {
   const num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi; // false for NaN too
@@ -415,39 +288,6 @@ function badKey(p) {
   } catch (e) {
     return e.message;
   }
-}
-
-async function activateTab(tabId, p, ctx) {
-  const blocked = focusBlocked(p, ctx, 'activate');
-  if (blocked) return blocked;
-  const t = await chrome.tabs.update(tabId, { active: true });
-  await chrome.windows.update(t.windowId, { focused: true });
-  return { ok: true };
-}
-
-async function navigateTab(tabId, p) {
-  if (!/^https?:\/\//.test(p.url || '')) return { error: 'navigate needs an http(s) url' };
-  await chrome.tabs.update(tabId, { url: p.url });
-  return afterNavigation(tabId, p);
-}
-
-// chrome.tabs.goBack/goForward act like the browser's back button, which skips entries the user never interacted
-// with (Chrome's history intervention): on a tab only an agent has driven, they say "Cannot find a next page in
-// history" although the page has history. The page's own history.go doesn't skip them
-async function goHistory(tabId, p) {
-  const step = p.action === 'back' ? -1 : 1;
-  try {
-    await (step < 0 ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
-  } catch (e) {
-    if (!/cannot find a (next|previous) page in history/i.test(e?.message || '')) throw e;
-    const [r] = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: n => ((n < 0 ? navigation.canGoBack : navigation.canGoForward) ? (history.go(n), true) : false),
-      args: [step],
-    }).catch(() => [null]);
-    if (!r?.result) throw e; // really nothing to go to (or a page that can't be scripted)
-  }
-  return afterNavigation(tabId, p);
 }
 
 // browser_action's sub-actions, each with all of its traits:
@@ -515,7 +355,7 @@ function expectation(p) {
 function expectError(what, e, w, ms, dialog) {
   const tail = `The ${what} was sent; don't repeat it blindly.`;
   if (dialog) {
-    return `${what} done, but it opened a ${dialog.type} dialog ("${String(dialog.message || '').slice(0, 120)}") that blocks the page, `
+    return `${what} done, but it opened a ${dialog.type} dialog ("${dialogQuote(dialog)}") that blocks the page, `
       + `so the expectation could not be checked; answer it with action=dialog. ${tail}`;
   }
   const last = w.last;
@@ -531,13 +371,6 @@ function expectError(what, e, w, ms, dialog) {
     e.urlContains && !last.url && `expect_url ${JSON.stringify(e.urlContains)} never matched the URL`,
   ].filter(Boolean);
   return `${what} done, but ${missed.join(' and ') || 'the expectation was not met'} within ${ms}ms. ${tail}`;
-}
-
-// A click, key, dialog answer or upload that started a navigation: out with that load waited for the way navigate
-// waits, until deadline (its ready, settle and paint keys; its warning added to out's)
-async function followNavigation(tabId, p, out, deadline) {
-  const { ok, url, warning, ...loaded } = await afterNavigation(tabId, { ...p, timeoutMs: deadline - Date.now() });
-  return { ...out, ...loaded, ...(warning ? { warning: out.warning ? `${out.warning}; ${warning}` : warning } : {}) };
 }
 
 // An action with its change report: the page before and after it (observe.js). A click, key, dialog answer or upload
@@ -625,7 +458,7 @@ async function clickByText(tabId, p) {
 async function inputAction(tabId, p) {
   let refused;
   try {
-    return await withDebugger(tabId, cmd => cdpAction(tabId, p, cmd));
+    return await withDebugger(tabId, cmd => raceDialog(tabId, p.action, stop => cdpActionRun(tabId, p, cmd, stop)));
   } catch (e) {
     if (!isDebuggerUnavailable(e)) return { error: e.message };
     refused = e;
