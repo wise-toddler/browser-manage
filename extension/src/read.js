@@ -76,21 +76,32 @@ export async function waitFor(tabId, p = {}) {
   const want = [selector && `selector ${selector}`, text && `text "${text}"`, urlContains && `url containing "${urlContains}"`].filter(Boolean).join(' and ');
   const t0 = Date.now();
   const pump = p.paint !== false && await needsFrames(tabId).catch(() => false);
-  let last = {}, painted = false, pumpFailures = 0;
+  // lastError: why the latest poll failed (null once one went through)
+  let last = {}, lastError = null, painted = false, pumpFailures = 0;
   for (;;) {
     try {
       const url = (await chrome.tabs.get(tabId)).url || '';
       const probe = selector || text ? await isolated(tabId, waitProbe, [{ selector, text }]) : {};
       if (probe?.error) return { error: probe.error };
       last = { ...(probe || {}), ...(urlContains ? { url: url.includes(urlContains) } : {}) };
+      lastError = null;
       // url is never inverted by `gone`: it's a "navigated there" condition
       const ok = (!selector || last.selector === !gone) && (!text || last.text === !gone) && (!urlContains || last.url);
       if (ok) return { ok: true, matched: `${gone ? 'gone: ' : ''}${want}`, elapsedMs: Date.now() - t0, url, painted };
     } catch (e) {
       if (/No tab with id/.test(e.message)) return { error: e.message };
-      // page mid-navigation (frame gone / not yet scriptable): keep polling
+      // page mid-navigation (frame gone / not yet scriptable): keep polling, but keep the reason: a page that never
+      // takes scripts (an error page) fails every poll, and the timeout must say so rather than "not found"
+      lastError = e.message;
     }
-    if (Date.now() - t0 >= timeout) return { error: `timed out after ${timeout}ms waiting for ${gone ? 'gone: ' : ''}${want}`, last, elapsedMs: Date.now() - t0, painted };
+    if (Date.now() - t0 >= timeout) {
+      // Nothing was checked at all: the reason, not just the timeout
+      const unchecked = lastError && !Object.keys(last).length ? `; the page could not be checked: ${lastError}` : '';
+      return {
+        error: `timed out after ${timeout}ms waiting for ${gone ? 'gone: ' : ''}${want}${unchecked}`, last, elapsedMs: Date.now() - t0, painted,
+        ...(lastError ? { lastError } : {}),
+      };
+    }
     // Three pumps in a row that failed (the debugger is refused here): stop asking
     if (pump && pumpFailures < 3) {
       if (await pumpOnce(tabId)) { painted = true; pumpFailures = 0; } else pumpFailures++;

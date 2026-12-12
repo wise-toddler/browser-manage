@@ -477,7 +477,9 @@ function expectError(what, e, w, ms, dialog) {
   const tail = `The ${what} was sent; don't repeat it blindly.`;
   if (dialog) return `${what} done, but it opened a ${dialog.type} dialog ("${String(dialog.message || '').slice(0, 120)}") that blocks the page, so the expectation could not be checked; answer it with action=dialog. ${tail}`;
   const last = w.last;
-  if (!last) return `${what} done, but the expectation could not be checked: ${String(w.error).replace(/No tab with id: \d+\.?/, 'the tab closed')}. ${tail}`;
+  // No answer at all (the tab closed), or every poll failed (a page that takes no scripts): nothing was compared
+  const unchecked = !last ? w.error : w.lastError && !Object.keys(last).length ? w.lastError : null;
+  if (unchecked) return `${what} done, but the expectation could not be checked: ${String(unchecked).replace(/No tab with id: \d+\.?/, 'the tab closed')}. ${tail}`;
   const missed = [
     e.text && last.text !== !e.gone && `expect_text ${JSON.stringify(e.text)} did not ${e.gone ? 'disappear' : 'appear'}`,
     e.selector && last.selector !== !e.gone && `expect_selector ${JSON.stringify(e.selector)} did not ${e.gone ? 'disappear' : 'match'}`,
