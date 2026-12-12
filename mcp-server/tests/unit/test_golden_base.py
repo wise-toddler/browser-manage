@@ -1,4 +1,4 @@
-"""The goldens recorded on BASE (§4.2) against the contract, and BASE replaying its own tool goldens (the extension goldens replay in extension/golden.test.mjs). Run: cd mcp-server && uv run python3 tests/test_golden_base.py"""
+"""The goldens recorded on BASE (§4.2) against the contract (the rewrite replays them: tests/component/test_tool_goldens.py, extension/test/component/dispatch-goldens.test.mjs). Run: cd mcp-server && uv run python3 tests/unit/test_golden_base.py"""
 
 import asyncio
 import base64
@@ -23,7 +23,7 @@ os.environ.setdefault("TAB_MANAGER_DIR", tempfile.mkdtemp(prefix="tm-golden-"))
 # The goldens were recorded in UTC: BASE prints console/network times in local time
 os.environ["TZ"] = "UTC"
 time.tzset()
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.dirname(HERE)
 ROOT = os.path.dirname(SERVER)
 sys.path.insert(0, SERVER)

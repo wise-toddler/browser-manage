@@ -1,4 +1,4 @@
-"""server.py over stdio with raw JSON-RPC, as mcp-call speaks it; never touches live hosts. Run: cd mcp-server && uv run python3 tests/test_protocol.py"""
+"""server.py over stdio with raw JSON-RPC, as mcp-call speaks it; never touches live hosts. Run: cd mcp-server && uv run python3 tests/integration/test_protocol.py"""
 
 import atexit
 import json
@@ -12,7 +12,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SERVER_DIR = os.path.dirname(HERE)
+SERVER_DIR = os.path.dirname(os.path.dirname(HERE))
 
 
 LISTED = {"browser_get_tabs_ext", "browser_open_tabs", "browser_close_by_ids", "browser_create_group", "browser_close_group", "browser_tab",

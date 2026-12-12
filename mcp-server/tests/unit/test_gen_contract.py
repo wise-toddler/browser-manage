@@ -1,4 +1,4 @@
-"""The generated Python contract (browser_manage/shared/contract.py, its native-host copy) and core/reply.py, against contract/*.json. Run: cd mcp-server && uv run python3 tests/test_gen_contract.py"""
+"""The generated Python contract (browser_manage/shared/contract.py, its native-host copy) and core/reply.py, against contract/*.json. Run: cd mcp-server && uv run python3 tests/unit/test_gen_contract.py"""
 
 import inspect
 import json
@@ -16,7 +16,7 @@ from typing import Any
 
 # Must be set before BASE's ipc/host import: they read it once
 os.environ.setdefault("TAB_MANAGER_DIR", tempfile.mkdtemp(prefix="tm-gencontract-"))
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.dirname(HERE)
 ROOT = os.path.dirname(SERVER)
 sys.path.insert(0, SERVER)

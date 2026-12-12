@@ -1,4 +1,4 @@
-"""native-host/install.sh run for real with a throwaway HOME: the manifest it writes, and what it refuses. Run: cd mcp-server && uv run python3 tests/test_install.py"""
+"""native-host/install.sh run for real with a throwaway HOME: the manifest it writes, and what it refuses. Run: cd mcp-server && uv run python3 tests/integration/test_install.py"""
 
 import json
 import os
@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NATIVE = os.path.join(os.path.dirname(os.path.dirname(HERE)), "native-host")
+NATIVE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "native-host")
 INSTALL, HOST = os.path.join(NATIVE, "install.sh"), os.path.join(NATIVE, "host.py")
 EXT_ID = "abcdefghijklmnopabcdefghijklmnop"
 
