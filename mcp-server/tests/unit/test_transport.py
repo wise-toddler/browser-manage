@@ -628,6 +628,39 @@ def check_budget_used() -> None:
     print("PASS [TR3] [BU6] the client waits budget_s (load wait, extra_s, MAX_TIMEOUT_S cap) and its timeout text names it")
 
 
+def check_ping_transfer_bound() -> None:
+    """[TR5] [TR1] a ping lasts at most PING_TIMEOUT_S even when its pong trickles in: no reply-transfer allowance for pings."""
+    old = NOW - C.STALE_ENTRY_S - 1
+    stale = entry("a1", "work", last_seen=old)
+    clock, net, c = world([stale])
+    net.host(stale["sock"], {"ping": [endless(at=1.0, gap=1.0)]})
+    assert c.profiles() == [], c.profiles()
+    assert len(net.exchanges) == 1 and abs(net.exchanges[0].elapsed - C.PING_TIMEOUT_S) < 1e-6, [x.elapsed for x in net.exchanges]
+    # After a timeout: every liveness ping is bounded the same way, so the whole call stays within AFTER_TIMEOUT_S
+    work = entry("a1", "work")
+    wait = budget.budget_s("getTabs", {})
+    clock, net, c = world([work])
+    net.host(work["sock"], {"getTabs": [HANG], "ping": [endless(at=1.0, gap=1.0)]})
+    start = clock.monotonic()
+    same(call(c, "getTabs"), unresponsive(wait + C.PING_TIMEOUT_S, work["pid"], None, True))
+    pings = [x for x in net.exchanges if x.action == "ping"]
+    assert pings and all(x.elapsed <= C.PING_TIMEOUT_S + 1e-6 for x in pings), [x.elapsed for x in pings]
+    assert clock.monotonic() - start <= wait + C.AFTER_TIMEOUT_S, clock.monotonic() - start
+    print("PASS [TR5] [TR1] a trickling pong can't stretch a ping past PING_TIMEOUT_S (stale check and after-timeout alike)")
+
+
+def check_huge_numbers() -> None:
+    """[TR4] a payload number too big for a float (10**400) never raises: it is waited for as the extension reads it (Infinity)."""
+    work = entry("a1", "work")
+    clock, net, c = world([work])
+    net.host(work["sock"], {"getPageText": [HANG], "ping": ["pong"]})
+    payload = {"tabId": 5, "timeoutMs": 10 ** 400}
+    wait = budget.budget_s("getPageText", {"tabId": 5, "timeoutMs": float("inf")})
+    same(call(c, "getPageText", payload), alive("getPageText", wait, True))
+    assert abs(net.exchanges[0].elapsed - wait) < 1e-6, (net.exchanges[0].elapsed, wait)
+    print("PASS [TR4] timeoutMs=10**400: no OverflowError; the call waits the Infinity (default) budget")
+
+
 def check_skew_hint() -> None:
     """[TR4] D11: an `Unknown action` failure from an extension whose registered ext_version isn't the server's says to reload it; nothing else changes."""
     hint = "the extension runs 3.5.0: reload it (browser_reload_extension)"
@@ -655,7 +688,8 @@ def main() -> None:
               check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner,
               check_request_too_large, check_one_deadline, check_reply_still_arriving, check_newline_in_chunks, check_os_errors,
               check_bad_replies, check_wire_goldens, check_unsafe_never_resent, check_safe_unless_clear,
-              check_resend_within_after_timeout, check_recovery_bounded, check_budget_used, check_skew_hint]
+              check_resend_within_after_timeout, check_recovery_bounded, check_budget_used, check_skew_hint,
+              check_ping_transfer_bound, check_huge_numbers]
     for check in checks:
         try:
             check()

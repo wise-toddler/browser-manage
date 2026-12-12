@@ -475,6 +475,42 @@ def check_log_privacy(w: World) -> None:
     print("PASS [H12] the host logged these messages by id and size, with no payload, result, bad line or bad frame bytes")
 
 
+def check_deep_reply(w: World) -> None:
+    """[H3] a reply nested deeper than json can recurse is skipped (logged); the host stays up and later replies still arrive."""
+    w.ext.held.clear()
+    s = connect(w.entry["sock"], timeout=1)
+    s.sendall(line("deep", "hold", {}))
+    assert wait_for(lambda: w.ext.held)
+    rid = next(iter(w.ext.held))
+    w.ext.held.clear()
+    depth = 100_000
+    w.ext.write(frame(b'{"id": "' + rid.encode() + b'", "result": ' + b"[" * depth + b"]" * depth + b"}"))
+    assert w.call("getTabs", {"after": "deep"}) == Ok({"after": "deep"})
+    assert w.ext.proc.poll() is None, (w.ext.proc.returncode, host_log(w.run)[-600:])
+    try:
+        got = s.recv(1 << 16)
+    except socket.timeout:
+        got = b""
+    s.close()
+    assert got == b"", got[:200]
+    print("PASS [H3] a reply nested 100000 deep is skipped; the host stays up and the next call is answered")
+
+
+def check_forged_log(w: World) -> None:
+    """[H12] a newline in an action (a client's refused request, or an extension message) can't forge a host log line."""
+    s = connect(w.entry["sock"])
+    try:
+        s.sendall(line("big", "evil\nFAKE CLIENT LINE", {"code": "x" * C.MAX_TO_EXTENSION_BYTES}))
+        assert read_line(s) == {"id": "big", "result": {"error": TOO_LARGE, "retryable": False}}
+    finally:
+        s.close()
+    w.ext.send({"action": "evil\nFAKE EXT LINE", "id": "e\nFAKE EXT ID", "payload": {}})
+    assert w.call("getTabs", {"n": "forge"}) == Ok({"n": "forge"})
+    forged = [ln for ln in host_log(w.run).splitlines() if ln.startswith("FAKE")]
+    assert not forged, forged
+    print("PASS [H12] newlines in a client's or the extension's action don't forge host log lines")
+
+
 def check_registry_unwritable(w: World) -> None:
     """[H10] a registry write that fails (the run dir turned read-only) is logged; the host keeps serving."""
     before = len(host_log(w.run).splitlines())
@@ -593,7 +629,7 @@ def main() -> None:
     w = World()
     checks: list[Any] = [check_start, check_round_trip, check_names, check_concurrent, check_big_reply, check_bad_requests,
                          check_split_frame, check_frames_behind_bad, check_oversized, check_long_line, check_stalled_reader,
-                         check_late_reply, check_log_privacy, check_registry_unwritable, check_old_extension, check_restart,
+                         check_late_reply, check_log_privacy, check_deep_reply, check_forged_log, check_registry_unwritable, check_old_extension, check_restart,
                          check_eof]
     for check in checks:
         try:

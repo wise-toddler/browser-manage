@@ -102,6 +102,27 @@ def check_link_frames() -> None:
     print("PASS [H1] [H3] [H12] frames split at 1/7/4096 bytes reassemble in order; bad ones logged and skipped; no frame bytes logged")
 
 
+# Valid JSON nested deeper than json can recurse (RecursionError, not ValueError, on 3.9 and later)
+DEEP = 100_000
+
+
+def deep_frame(rid: str) -> bytes:
+    """A reply whose result is nested DEEP levels."""
+    return frame(b'{"id": "' + rid.encode() + b'", "result": ' + b"[" * DEEP + b"]" * DEEP + b"}")
+
+
+def check_link_deep_nesting() -> None:
+    """[H3] a reply nested deeper than json can recurse is logged and skipped like any undecodable frame; frames behind it drain."""
+    lk, r, w = link()
+    before = len(log_text().splitlines())
+    lk.feed(deep_frame("s1-1") + frame({"id": "s1-2", "result": "after"}))
+    assert drain(lk) == [{"id": "s1-2", "result": "after"}]
+    assert len(log_text().splitlines()) > before, "the skipped frame is logged"
+    os.close(r)
+    os.close(w)
+    print(f"PASS [H3] a reply nested {DEEP} deep is logged and skipped; the frame behind it still comes out")
+
+
 def check_link_corrupt_length() -> None:
     """[H2] a frame length past 64 MiB exits 1 (a corrupt stream would stall every reply); exactly 64 MiB waits."""
     lk, r, w = link()
@@ -414,6 +435,66 @@ def check_listener() -> None:
     print("PASS [H11] Listener: 0600 socket; an old listener's close leaves a newer one's socket; the owner's close removes it")
 
 
+class OtherDevice:
+    """A stat result of the same inode number on another device."""
+
+    def __init__(self, st: Any) -> None:
+        """Wrap st."""
+        self._st = st
+
+    def __getattr__(self, name: str) -> Any:
+        """st_dev of another device; the rest as is."""
+        return self._st.st_dev + 1 if name == "st_dev" else getattr(self._st, name)
+
+    def __getitem__(self, i: int) -> Any:
+        """Indexing like a stat_result (index 2 is st_dev)."""
+        return self._st.st_dev + 1 if i == 2 else self._st[i]
+
+
+def check_listener_device() -> None:
+    """[H11] close removes the socket only when device and inode are both its own: the same inode number elsewhere is not ours."""
+    path = os.path.join(TMP, "m.sock")
+    lst = Listener()
+    lst.open(path)
+    ident = (os.stat(path).st_dev, os.stat(path).st_ino)
+    saved = os.stat, os.lstat, os.fstat
+
+    def wrap(fn: Any) -> Any:
+        def patched(*args: Any, **kwargs: Any) -> Any:
+            st = fn(*args, **kwargs)
+            return OtherDevice(st) if (st.st_dev, st.st_ino) == ident else st
+        return patched
+    # A freed inode number reused by a newer host's socket on another file system looks like this
+    os.stat, os.lstat, os.fstat = (wrap(f) for f in saved)  # type: ignore[assignment]
+    try:
+        lst.close()
+    finally:
+        os.stat, os.lstat, os.fstat = saved  # type: ignore[assignment]
+    assert os.path.exists(path), "close removed a socket whose device isn't the one it bound"
+    os.unlink(path)
+    print("PASS [H11] Listener.close leaves a socket with its inode number but another device")
+
+
+def check_log_no_forged_lines() -> None:
+    """[H12] an action or id holding a newline (a client's or the extension's) can't forge a log line: each event stays one line."""
+    path = os.path.join(TMP, "forge.log")
+    lg = Log(path)
+    lg.message("Received", "evil\nFAKE ACTION LINE", "x\r\nFAKE ID LINE", 5)
+    with open(path, newline="") as f:
+        text = f.read()
+    assert text.count("\n") == 1 and "\r" not in text and text.endswith("\n"), repr(text)
+    r, w = os.pipe()
+    lk = ExtensionLink(r, io.BytesIO(), Log(path))
+    lk.feed(frame({"action": "evil\nFAKE FRAME LINE", "id": "i\nFAKE FRAME ID", "payload": {}}))
+    assert drain(lk) == [{"action": "evil\nFAKE FRAME LINE", "id": "i\nFAKE FRAME ID", "payload": {}}]
+    os.close(r)
+    os.close(w)
+    with open(path, newline="") as f:
+        lines = f.read().split("\n")
+    assert not [ln for ln in lines if ln.startswith("FAKE")], lines
+    print("PASS [H12] newlines in an action or id are escaped: no forged log line")
+
+
 # ---------------------------------------------------------------- Host
 
 def host(run: str, now: Callable[[], float] = lambda: 1000.0) -> tuple[Host, io.BytesIO, int, int]:
@@ -552,9 +633,9 @@ def main() -> None:
     print(f"host classes under Python {sys.version.split()[0]}")
     cwd = os.getcwd()
     os.chdir(TMP)
-    checks = (check_link_frames, check_link_corrupt_length, check_link_send_cap, check_link_epipe_eof, check_hub_bad_lines,
+    checks = (check_link_frames, check_link_deep_nesting, check_link_corrupt_length, check_link_send_cap, check_link_epipe_eof, check_hub_bad_lines,
               check_hub_long_line, check_hub_slow_reader, check_hub_accept_failure, check_pending, check_registry,
-              check_registry_concurrent, check_listener, check_host_identify, check_host_fallback, check_host_late_and_heartbeat,
+              check_registry_concurrent, check_listener, check_listener_device, check_log_no_forged_lines, check_host_identify, check_host_fallback, check_host_late_and_heartbeat,
               check_log)
     try:
         for check in checks:

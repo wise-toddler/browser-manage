@@ -98,10 +98,23 @@ def check_load_wait() -> None:
     print(f"PASS [TR3] the load wait is added for the {len(in_page)} actions whose inPage isn't false, and only for them")
 
 
+def check_huge_numbers() -> None:
+    """[TR3] a payload number too big for a float (10**400) counts as the extension sees it (Infinity: not finite), never raises."""
+    n = 0
+    for action in C.ACTIONS:
+        for payload in samples(action):
+            for k in payload:
+                for big, inf in ((10 ** 400, math.inf), (-(10 ** 400), -math.inf)):
+                    got = budget_s(action, {**payload, k: big})
+                    assert close(got, budget_s(action, {**payload, k: inf})), (action, k, got)
+                    n += 1
+    print(f"PASS [TR3] payload ints too big for a float (+/-10**400) give the Infinity budget, no OverflowError ({n} cases)")
+
+
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_golden_calls, check_formula, check_load_wait):
+    for check in (check_golden_calls, check_formula, check_load_wait, check_huge_numbers):
         try:
             check()
         except Exception:
