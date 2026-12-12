@@ -9,7 +9,7 @@ from tools.files import out_path_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, Failed, as_json, ext_call, ext_result, fail, text
 from tools.schemas import TAB_ID, schema
-from tools.shapes import ScriptRun, b64_bytes
+from tools.shapes import ScriptRun, b64_bytes, typed_fields
 
 # Default and range of a script's run time; the extension clamps the same way (script.js)
 SCRIPT_TIMEOUT_MS = 20000
@@ -48,7 +48,7 @@ async def run_script(args: Args) -> Content:
                  timeout=timeout_ms / 1000 + CDP_S + 2 + (TRANSFER_S if out_path else 0))
     if isinstance(r, Failed):
         return r
-    result = cast(ScriptRun, r)
+    result = cast(ScriptRun, typed_fields(r, ScriptRun))
     if out_path:
         return _write_result(result, out_path, args.get("out_encoding") or "text", overwrite)
     if args.get("raw"):

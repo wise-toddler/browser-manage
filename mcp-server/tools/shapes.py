@@ -1,10 +1,12 @@
 """What the extension answers, as TypedDicts: the results the tools index (send_extension_command itself returns Any), and getTabs rows."""
 
 # Every field is what the extension sends (extension/src), but values that come from pages are still checked where the
-# code relies on them; a result is typed as one of these only after ext_error() found it a dict without {error}
+# code relies on them; a result is typed as one of these only after ext_error() found it a dict without {error}, and
+# typed_fields() dropped the fields of another type
 
 import base64
-from typing import Any, TypedDict, cast
+from types import UnionType
+from typing import Any, TypedDict, Union, cast, get_args, get_origin, get_type_hints, is_typeddict
 
 
 class GroupInfo(TypedDict, total=False):
@@ -77,6 +79,25 @@ class ScriptRun(TypedDict, total=False):
     woke: str
     unserializable: bool
     mode: str
+
+
+def _is(value: Any, hint: Any) -> bool:
+    """Whether value has a TypedDict field's declared type, shallowly (a float field takes an int; a bool is no number)."""
+    if hint is Any:
+        return True
+    if get_origin(hint) in (Union, UnionType):
+        return any(_is(value, h) for h in get_args(hint))
+    kind = get_origin(hint) or hint
+    kind = dict if is_typeddict(kind) else kind
+    if isinstance(value, bool) and kind is not bool:
+        return False
+    return isinstance(value, (int, float) if kind is float else kind)
+
+
+def typed_fields(answer: dict[str, Any], shape: Any) -> dict[str, Any]:
+    """answer without the fields whose value isn't of the type the TypedDict `shape` declares, so a cast to it holds."""
+    hints = get_type_hints(shape)
+    return {k: v for k, v in answer.items() if k not in hints or _is(v, hints[k])}
 
 
 def b64_bytes(value: str) -> bytes:

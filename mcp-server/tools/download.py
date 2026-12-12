@@ -15,7 +15,7 @@ from tools.files import out_path_error, path_policy_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, ext_error, fail, text
 from tools.schemas import REF_PROP, TAB_ID, schema
-from tools.shapes import Download, b64_bytes
+from tools.shapes import Download, b64_bytes, typed_fields
 
 # Default and range of the fetch's own time limit; the IPC wait adds a CDP call and the transfer (ipc.MAX_TIMEOUT_S caps it)
 DOWNLOAD_TIMEOUT_MS = 30000
@@ -132,9 +132,9 @@ async def browser_download(args: Args) -> Content:
                                     timeout=timeout_ms / 1000 + CDP_S + TRANSFER_S, profile=args.get("profile"))
     if (err := ext_error(answer, dict)):
         if isinstance(answer, dict) and isinstance(answer.get("status"), int) and answer["status"] >= 400:
-            return _http_error(cast(Download, answer), args.get("url"))
+            return _http_error(cast(Download, typed_fields(answer, Download)), args.get("url"))
         return fail(err, answer)
-    r = cast(Download, answer)
+    r = cast(Download, typed_fields(answer, Download))
     if isinstance(r.get("status"), int) and r["status"] >= 400:
         return _http_error(r, args.get("url"))
     b64 = r.get("b64")

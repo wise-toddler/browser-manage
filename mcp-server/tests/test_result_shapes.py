@@ -1,6 +1,7 @@
 """Every tool survives odd extension results (wrong type, missing or null fields): text back, never an exception. Run: cd mcp-server && uv run python3 tests/test_result_shapes.py"""
 
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -26,6 +27,7 @@ import tools.script  # noqa: E402
 import tools.sheets  # noqa: E402
 import tools.tabs  # noqa: E402
 from tools import REGISTRY, Failed, dispatch  # noqa: E402
+from tools.shapes import Download, ScriptRun, Shot, typed_fields  # noqa: E402
 
 ODD = [None, "oops", 5, [1, "x", None], [{"id": "a", "url": None, "title": None, "groupInfo": "g", "groupId": None}],
        {"ok": True}, {"error": "boom"},
@@ -243,8 +245,27 @@ def check_untyped_answers():
           "true, 0, a list, a string or a dict as success; an error stays an error")
 
 
+def check_typed_fields():
+    """Answer fields of the wrong type are dropped before the TypedDict cast: download and screenshot work on (no TypeError)."""
+    good = base64.b64encode(b"%PDF-1.7").decode()
+    d = tempfile.mkdtemp(prefix="tm-typed-")
+    current[0] = {"status": 200, "b64": good, "mime": 5, "url": 7, "disposition": 9, "mode": [1]}
+    out = asyncio.run(dispatch("browser_download", {"profile": "p", "tab_id": 1, "url": "https://example.com/a.pdf", "out_path": d}))
+    r = json.loads(out[0].text)
+    assert not isinstance(out, Failed) and r["path"] == os.path.join(d, "a.pdf") and r["mime"] == "" and r["mode"] is None, out
+    current[0] = {"data": base64.b64encode(b"\xff\xd8 jpeg").decode(), "format": "jpeg", "mode": 5, "warning": 1, "dpr": "2", "viewport": None}
+    out = asyncio.run(dispatch("browser_screenshot", {"profile": "p", "tab_id": 1}))
+    assert not isinstance(out, Failed) and out[1].text.endswith(" KB, viewport)"), out
+    current[0] = None
+    assert typed_fields({"result": [1], "type": 5, "truncated": "yes", "length": True, "woke": "w"}, ScriptRun) == {"result": [1], "woke": "w"}
+    assert typed_fields({"dpr": 2, "pageHeight": 9.5, "crop": {"x": 1}, "fullPage": 1}, Shot) == {"dpr": 2, "pageHeight": 9.5, "crop": {"x": 1}}
+    assert typed_fields({"disposition": None, "status": True}, Download) == {"disposition": None}
+    print("PASS typed fields: wrong-typed answer fields dropped before the cast (download into a folder, screenshot, script)")
+
+
 if __name__ == "__main__":
     main()
     check_tab_tools()
     check_tab_report()
     check_untyped_answers()
+    check_typed_fields()

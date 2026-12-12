@@ -22,7 +22,7 @@ from tools.files import new_tmp_file, out_path_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, Failed, ext_call, fail, text
 from tools.schemas import REF_PROP, TAB_ID, schema
-from tools.shapes import Shot
+from tools.shapes import Shot, typed_fields
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here
@@ -53,7 +53,7 @@ def _capture(tab_id: int, profile: str | None, payload: dict[str, Any]) -> Shot:
             base64.b64decode(result["data"], validate=True)
         except (binascii.Error, ValueError, TypeError):
             return {"error": "the extension sent image data that isn't valid base64"}
-    return cast(Shot, result)
+    return cast(Shot, result if "error" in result else typed_fields(result, Shot))
 
 
 def _other_server_owns(name: str) -> bool:
