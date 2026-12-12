@@ -3,7 +3,8 @@
 // mcp-server/browser_manage/gen/page_fns.py), called by name in a real page served from 127.0.0.1 (spec §2.1 page-src,
 // §4.4's PS fixtures): PS1 which element click text= marks, PS2 DOM type with clear, PS3 pageEval running code once,
 // W1 one matcher (lib/text.js): click text= and wait_for agree on lower-case needles and keep v3.5.0's case split on
-// capitals, every server function parsing in a page, and PV3 (no page function writes to the page's console).
+// capitals, every server function parsing in a page and the five Sheets functions behaving as BASE's snippets (D7,
+// called through page_fns.js_call), and PV3 (no page function writes to the page's console).
 // Never the user's browser: a throwaway headless Chrome.
 import assert from 'node:assert';
 import console from 'node:console';
@@ -36,6 +37,23 @@ const PAGES = {
   '/w1': HTML('W1', '<p id="w1"></p>'),
   // PS3: an HTML answer to code that expects JSON
   '/count': '<!doctype html><html><body><p>not json</p></body></html>',
+  // D7's Sheets functions: Sheets' name box, filter toggle and cell editor, dialogs put in by __dialog(html); clicks on
+  // dialog buttons and the text each paste carried are logged
+  '/sheets': HTML('Sheets', `<input id="t-name-box" value="B7"> <div id="t-autofilter-toggle" aria-pressed="false">filter</div>
+<div id="waffle-rich-text-editor" contenteditable>old</div> <div id="dialogs"></div>
+<script>
+  window.__clicks = []; window.__pastes = [];
+  document.getElementById('waffle-rich-text-editor').addEventListener('paste', e => {
+    e.preventDefault(); const t = e.clipboardData.getData('text/plain'); window.__pastes.push(t); document.execCommand('insertText', false, t);
+  });
+  window.__dialog = html => {
+    window.__clicks = [];
+    document.getElementById('dialogs').innerHTML = html;
+    for (const b of document.querySelectorAll('#dialogs button, #dialogs .modal-dialog-title-close')) {
+      for (const t of ['mousedown', 'mouseup', 'click']) b.addEventListener(t, () => window.__clicks.push((b.getAttribute('name') || 'close') + ':' + t));
+    }
+  };
+</script>`),
 };
 
 const failures = [];
@@ -50,10 +68,19 @@ async function check(title, fn) {
 }
 
 requireChrome('page_fns.test');
-const hits = {};
+const hits = {}, gvizAsks = [];
 const server = http.createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   hits[path] = (hits[path] || 0) + 1;
+  // Sheets' gviz CSV endpoint: answers what it was asked, so the test sees the range and gid that reached it
+  const gviz = path.match(/^\/spreadsheets\/d\/([\w-]+)\/gviz\/tq$/);
+  if (gviz) {
+    const q = new URL(req.url, 'http://x').searchParams;
+    gvizAsks.push({ sheet: gviz[1], tqx: q.get('tqx'), headers: q.get('headers'), gid: q.get('gid'), range: q.get('range'), t: q.get('t') });
+    res.writeHead(200, { 'content-type': 'text/csv' });
+    res.end(`"csv:${q.get('range')}:${q.get('gid') ?? '-'}"`);
+    return;
+  }
   if (!(path in PAGES)) { res.writeHead(404); res.end('not found'); return; }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
   res.end(PAGES[path]);
@@ -218,6 +245,81 @@ try {
       const name = src.match(/function\s*([\w$]+)/)[1];
       assert.strictEqual(await page.eval(`(${src}).name`), name, `${name} doesn't parse as a function in the page`);
     }
+  });
+
+  // D7: the five Sheets functions, called as the server calls them (page_fns.js_call's code, evaluated in the page as
+  // runScript evaluates it), against BASE's snippets' behaviour (tools/sheets.py at 3.5.0)
+  const jsCalls = calls => {
+    const py = 'import json, runpy, sys\ng = runpy.run_path(sys.argv[1])\n'
+      + 'print(json.dumps([g["js_call"](n, *a) for n, a in json.loads(sys.argv[2])]))';
+    const r = spawnSync(PYTHON, ['-I', '-c', py, PAGE_FNS, JSON.stringify(calls)], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, `js_call failed: ${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+  const sheets = async (name, ...args) => page.eval(jsCalls([[name, args]])[0]);
+  const dialog = async (html, accept) => {
+    await page.eval(`window.__dialog(${JSON.stringify(html)}), 1`);
+    return { result: await sheets('sheetsDialog', accept), clicks: await page.eval('window.__clicks') };
+  };
+  const WARN = "This range shouldn't be changed accidentally. Edit anyway?";
+  const box = (text, buttons) => `<div class="modal-dialog"><p>${text}</p>${buttons}</div>`;
+  const OK = '<button name="ok">OK</button>', CANCEL = '<button name="cancel">Cancel</button>';
+  const CLOSE = '<span class="modal-dialog-title-close">x</span>';
+  const pressed = who => ['mousedown', 'mouseup', 'click'].map(t => `${who}:${t}`);
+
+  await check('[D7] sheetsFilterOn: true only while the filter toggle is pressed', async () => {
+    await page.goto(`${base}/sheets`);
+    assert.strictEqual(await sheets('sheetsFilterOn'), false);
+    await page.eval(`document.getElementById('t-autofilter-toggle').setAttribute('aria-pressed', 'true'), 1`);
+    assert.strictEqual(await sheets('sheetsFilterOn'), true);
+    await page.eval(`document.getElementById('t-autofilter-toggle').remove(), 1`);
+    assert.strictEqual(await sheets('sheetsFilterOn'), false);
+  });
+  await check('[D7] sheetsNameBox: the name box\'s value as it stands', async () => {
+    await page.goto(`${base}/sheets`);
+    assert.strictEqual(await sheets('sheetsNameBox'), 'B7');
+    await page.eval(`document.getElementById('t-name-box').value = '$c$3', 1`);
+    assert.strictEqual(await sheets('sheetsNameBox'), '$c$3');
+  });
+  await check('[D7] sheetsDialog: no shown dialog → null; a warning is accepted (OK pressed) only when the caller allows it', async () => {
+    await page.goto(`${base}/sheets`);
+    assert.deepStrictEqual(await dialog(`<div class="modal-dialog" style="display:none">hidden ${OK}</div>`, true), { result: null, clicks: [] });
+    let d = await dialog(`<div class="modal-dialog" style="display:none">hidden ${OK}</div>${box(WARN, OK + CANCEL)}`, true);
+    assert.deepStrictEqual([d.result.warning, d.result.accepted, d.clicks], [true, true, pressed('ok')], JSON.stringify(d));
+    assert(d.result.text.startsWith(WARN) && !/\s{2}|^\s|\s$/.test(d.result.text), JSON.stringify(d.result.text));
+    d = await dialog(box(WARN, OK + CANCEL), false);
+    assert.deepStrictEqual([d.result.warning, d.result.accepted, d.clicks], [true, false, pressed('cancel')], JSON.stringify(d));
+    d = await dialog(box('THIS CELL IS PROTECTED. EDIT ANYWAY?', OK + CANCEL), true);
+    assert.deepStrictEqual([d.result.warning, d.result.accepted, d.clicks], [true, true, pressed('ok')], JSON.stringify(d));
+  });
+  await check('[D7] sheetsDialog: any other dialog is never accepted, even when the caller allows warnings: Cancel, else OK, else close', async () => {
+    await page.goto(`${base}/sheets`);
+    let d = await dialog(box('There was a problem: invalid input', OK + CANCEL), true);
+    assert.deepStrictEqual([d.result.warning, d.result.accepted, d.clicks], [false, false, pressed('cancel')], JSON.stringify(d));
+    d = await dialog(box('There was a problem', OK), false);
+    assert.deepStrictEqual([d.result.accepted, d.clicks], [false, pressed('ok')], JSON.stringify(d));
+    d = await dialog(box('There was a problem', CLOSE), true);
+    assert.deepStrictEqual([d.result.accepted, d.clicks], [false, pressed('close')], JSON.stringify(d));
+    d = await dialog(box(`${'word '.repeat(100)}end`, CANCEL), false);
+    assert.strictEqual(d.result.text.length, 300, JSON.stringify(d.result.text));
+  });
+  await check('[D7] sheetsPaste: the value goes into the cell editor as one paste (replacing what it held) and comes back as the editor holds it', async () => {
+    await page.goto(`${base}/sheets`);
+    const value = 'héllo — "x" </b> \\ ${y}';
+    assert.strictEqual(await sheets('sheetsPaste', value), value);
+    assert.deepStrictEqual(await page.eval('window.__pastes'), [value]);
+    await sheets('sheetsPaste', 'line one\nline two');
+    assert.deepStrictEqual((await page.eval('window.__pastes'))[1], 'line one\nline two');
+  });
+  await check('[D7] sheetsReadCells: each ref read from the gviz CSV endpoint (range, gid, a cache-busting t), as BASE\'s read-back', async () => {
+    await page.goto(`${base}/sheets`);
+    gvizAsks.length = 0;
+    assert.deepStrictEqual(await sheets('sheetsReadCells', 'Sheet_id-1', '7', ['A1', 'B$2']), { A1: '"csv:A1:7"', 'B$2': '"csv:B$2:7"' });
+    assert.deepStrictEqual(gvizAsks.map(({ t, ...a }) => (assert(/^\d+$/.test(t), `t=${t}`), a)), [
+      { sheet: 'Sheet_id-1', tqx: 'out:csv', headers: '0', gid: '7', range: 'A1' },
+      { sheet: 'Sheet_id-1', tqx: 'out:csv', headers: '0', gid: '7', range: 'B$2' }]);
+    assert.deepStrictEqual(await sheets('sheetsReadCells', 'Sheet_id-1', null, ['C3']), { C3: '"csv:C3:-"' });
+    assert.strictEqual(gvizAsks.at(-1).gid, null, 'no gid parameter without a gid');
   });
 
   await check('[PV3] no page function wrote to the page\'s console', () => {
