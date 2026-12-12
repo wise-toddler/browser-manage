@@ -4,7 +4,12 @@ import json
 
 from analysis import find_duplicates
 from ipc import DEFAULT_TIMEOUT_S, send_extension_command
-from tools import Args, Content, Failed, text_of, tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, tab_row, HANDLE_RE, TAB_IDS
+from tools.dispatch import dispatch
+from tools.handles import HANDLE_RE
+from tools.registry import tool
+from tools.results import Args, Content, Failed, as_json, ext_error, ext_result, fail, text, text_of
+from tools.schemas import TAB_IDS, schema
+from tools.shapes import as_list, tab_list, tab_row
 
 
 # Tabs not visited for this long are stale (the extension's getStaleTabs falls back to the same, main.js)

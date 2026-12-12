@@ -8,7 +8,10 @@ import re
 from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, Failed, ext_error, tab_id_error, tab_list, TAB_ID
+from tools.registry import tool
+from tools.results import Args, Content, Failed, ext_error, fail, tab_id_error, text
+from tools.schemas import TAB_ID, schema
+from tools.shapes import tab_list
 
 CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")

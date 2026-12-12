@@ -6,7 +6,10 @@ from typing import Any
 from analysis import (COLD_START_DECISIONS, DISPOSE_THRESHOLD, HIGH_CONFIDENCE_DECISIONS, categorize_tabs,
                       extract_features_server_side, predict_dispose_probability)
 from ipc import send_extension_command
-from tools import Args, Content, Failed, text_of, tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
+from tools.registry import tool
+from tools.results import Args, Content, Failed, as_json, ext_error, ext_result, fail, text_of, unwrap
+from tools.schemas import schema
+from tools.shapes import tab_list
 
 
 def learning_data(profile: str | None) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]] | Failed:

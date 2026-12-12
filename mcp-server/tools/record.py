@@ -17,8 +17,10 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 
 from ipc import BASE_DIR, private_dir, profile_key, resolve_profile
-from tools import Args, Content, tool, schema, text, fail, tab_id_error, TAB_ID
 from tools.files import new_tmp_file, out_path_error, write_out
+from tools.registry import tool
+from tools.results import Args, Content, fail, tab_id_error, text
+from tools.schemas import TAB_ID, schema
 from tools.shapes import Shot
 from tools import capture
 

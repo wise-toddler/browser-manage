@@ -7,8 +7,11 @@ import time
 from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, as_list, TAB_ID
 from tools.files import out_path_error, write_out
+from tools.registry import tool
+from tools.results import Args, Content, ext_error, fail, tab_id_error, text
+from tools.schemas import TAB_ID, schema
+from tools.shapes import as_list
 
 INFOBAR = "Shows the debugging infobar."
 # Console/network reads return this many of the most recent matches by default

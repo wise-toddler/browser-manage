@@ -5,8 +5,10 @@ import binascii
 import json
 
 from ipc import CDP_S, TRANSFER_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, as_json, ext_error, ext_result, TAB_ID
 from tools.files import out_path_error, write_out
+from tools.registry import tool
+from tools.results import Args, Content, as_json, ext_error, ext_result, fail, text
+from tools.schemas import TAB_ID, schema
 from tools.shapes import ScriptRun
 
 # Default and range of a script's run time; the extension clamps the same way (script.js)

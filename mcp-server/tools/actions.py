@@ -3,8 +3,10 @@
 import json
 
 from ipc import ACTION_TIMEOUT_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
 from tools.capture import screenshot
+from tools.registry import tool
+from tools.results import Args, Content, ext_error, fail, tab_id_error, text
+from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, schema
 
 
 @tool("browser_action", "Act in a tab (background tabs too, no focus change). click by ref, selector, text (visible text) or x,y "

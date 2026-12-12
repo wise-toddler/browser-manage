@@ -11,8 +11,10 @@ from typing import cast
 from urllib.parse import unquote, urlsplit
 
 from ipc import CDP_S, TRANSFER_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, TAB_ID, REF_PROP
 from tools.files import out_path_error, path_policy_error, write_out
+from tools.registry import tool
+from tools.results import Args, Content, ext_error, fail, tab_id_error, text
+from tools.schemas import REF_PROP, TAB_ID, schema
 from tools.shapes import Download
 
 # Default and range of the fetch's own time limit; the IPC wait adds a CDP call and the transfer (ipc.MAX_TIMEOUT_S caps it)

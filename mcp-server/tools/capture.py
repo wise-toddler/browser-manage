@@ -18,8 +18,10 @@ from typing import Any, cast
 from mcp.types import ImageContent
 
 from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, Failed, ext_error, tab_id_error, TAB_ID, REF_PROP
 from tools.files import new_tmp_file, out_path_error, write_out
+from tools.registry import tool
+from tools.results import Args, Content, Failed, ext_error, fail, tab_id_error, text
+from tools.schemas import REF_PROP, TAB_ID, schema
 from tools.shapes import Shot
 
 
