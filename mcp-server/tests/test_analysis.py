@@ -28,6 +28,10 @@ TABS = [
     {"id": 6, "url": "https://github.com/o/r/issues/9", "title": "Sign in fails on Safari · Issue #9", "groupId": -1},  # not a sign-in page
     {"id": 7, "url": "https://accounts.google.com/v3/signin/identifier", "title": "Sign in - Google Accounts", "groupId": -1},
     {"id": 14, "url": "https://app.example.com/oauth/callback?code=1", "title": "", "groupId": -1},
+    {"id": 15, "url": "https://app.example.com/signin?next=%2Fhome", "title": "Sign in", "groupId": -1},
+    # /signing... is a word, not the /signin page: never safe to close
+    {"id": 16, "url": "https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits", "title": "Signing commits", "groupId": -1},
+    {"id": 17, "url": "https://example.com/blog/signing-day", "title": "Signing day", "groupId": -1},
     {"id": 8, "url": "edge://newtab/", "title": "New tab", "groupId": -1},
     {"id": 9, "url": "about:newtab", "title": "", "groupId": -1},
     {"id": 10, "url": "https://github.com/o/r/pull/1", "title": "PR 1", "groupId": -1},
@@ -70,13 +74,14 @@ def main():
     assert js_list == analysis.NEW_TAB_URLS, f"NEW_TAB_URLS drifted: shared.js {js_list} vs analysis.py {analysis.NEW_TAB_URLS}"
     cats = analysis.categorize_tabs(copy.deepcopy(TABS))
     assert ids(cats, "duplicates") == [3], ids(cats, "duplicates")
-    assert ids(cats, "keep") == [1, 2, 4, 5, 6], ids(cats, "keep")
-    assert ids(cats, "new_tabs") == [8, 9] and ids(cats, "signin_pages") == [7, 14] and ids(cats, "search_results") == [13]
+    assert ids(cats, "keep") == [1, 2, 4, 5, 6, 16, 17], ids(cats, "keep")
+    assert ids(cats, "new_tabs") == [8, 9] and ids(cats, "signin_pages") == [7, 14, 15] and ids(cats, "search_results") == [13]
     assert ids(cats, "merged_prs") == [10] and ids(cats, "open_prs") == [11] and ids(cats, "grouped") == [12]
-    print("PASS categories: exact-URL duplicates only (other ?project= or #fragment is kept), sign-in by URL not title, new tabs, PRs, grouped")
+    print("PASS categories: exact-URL duplicates only (other ?project= or #fragment is kept), sign-in by URL path segment (not title, "
+          "not /signing-...), new tabs, PRs, grouped")
 
     report = json.loads(asyncio.run(dispatch("browser_smart_cleanup", {"profile": "p"}))[0].text)
-    assert sorted(report["safe_to_close_ids"]) == [3, 7, 8, 9, 10, 13, 14], report["safe_to_close_ids"]
+    assert sorted(report["safe_to_close_ids"]) == [3, 7, 8, 9, 10, 13, 14, 15], report["safe_to_close_ids"]
     print("PASS smart_cleanup: grouped tabs, open PRs, other GCP projects and a 'Sign in fails' issue are never safe to close")
 
     SENT.clear()
