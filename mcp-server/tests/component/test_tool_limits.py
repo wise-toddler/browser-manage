@@ -120,7 +120,8 @@ def check_coerce_object_and_mixed_list() -> None:
 
 def check_coercion_exception() -> None:
     """[PL1] an exception while coercing arguments (a 5000-digit int for a string) is an error result, traceback on stderr; nothing sent."""
-    want = "Error: ValueError: Exceeds the limit (4300 digits) for integer string conversion"
+    # Python's own text: 3.10 says "(4300)", later versions "(4300 digits)"
+    want = "Error: ValueError: Exceeds the limit (4300"
     args = {"tab_id": 1, "action": "type", "text": 10**5000, "profile": "work"}
     ext = kit.fake()
     with kit.stderr_text() as err:
