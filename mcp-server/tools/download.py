@@ -7,11 +7,13 @@ import json
 import mimetypes
 import os
 import re
+from typing import cast
 from urllib.parse import unquote, urlsplit
 
 from ipc import CDP_S, TRANSFER_S, send_extension_command
 from tools import tool, schema, text, fail, ext_error, tab_id_error, TAB_ID, REF_PROP
 from tools.files import out_path_error, path_policy_error, write_out
+from tools.shapes import Download
 
 # Default and range of the fetch's own time limit; the IPC wait adds a CDP call and the transfer (ipc.MAX_TIMEOUT_S caps it)
 DOWNLOAD_TIMEOUT_MS = 30000
@@ -81,7 +83,7 @@ def pick_name(disposition: str | None, url: str | None, mime: str) -> tuple[str,
     return name, source
 
 
-def _http_error(r: dict, url: str | None) -> list:
+def _http_error(r: Download, url: str | None) -> list:
     """An HTTP error answer (status >= 400) as 'Error: GET <url> returned <status>; nothing written' plus the start of a text body."""
     body = r.get("bodyStart")
     if not isinstance(body, str) and isinstance(r.get("b64"), str) and str(r.get("mime") or "").startswith(("text/", "application/json")):
@@ -126,12 +128,13 @@ async def browser_download(args: dict) -> list:
     lo, hi = DOWNLOAD_TIMEOUT_RANGE_MS
     timeout_ms = min(max(int(args.get("timeout_ms") or DOWNLOAD_TIMEOUT_MS), lo), hi)
     target = targets[0]
-    r = send_extension_command("download", {"tabId": args["tab_id"], **{target: args[target]}, "timeoutMs": timeout_ms},
-                               timeout=timeout_ms / 1000 + CDP_S + TRANSFER_S, profile=args.get("profile"))
-    if (err := ext_error(r, dict)):
-        if isinstance(r, dict) and isinstance(r.get("status"), int) and r["status"] >= 400:
-            return _http_error(r, args.get("url"))
-        return fail(err, r)
+    answer = send_extension_command("download", {"tabId": args["tab_id"], **{target: args[target]}, "timeoutMs": timeout_ms},
+                                    timeout=timeout_ms / 1000 + CDP_S + TRANSFER_S, profile=args.get("profile"))
+    if (err := ext_error(answer, dict)):
+        if isinstance(answer, dict) and isinstance(answer.get("status"), int) and answer["status"] >= 400:
+            return _http_error(cast(Download, answer), args.get("url"))
+        return fail(err, answer)
+    r = cast(Download, answer)
     if isinstance(r.get("status"), int) and r["status"] >= 400:
         return _http_error(r, args.get("url"))
     b64 = r.get("b64")
@@ -143,7 +146,7 @@ async def browser_download(args: dict) -> list:
         return fail(f"Error: the file data isn't valid base64: {e}; nothing written")
     if len(data) > DOWNLOAD_MAX_BYTES:
         return fail(f"Error: the file is over the {DOWNLOAD_MAX_MB} MB limit ({len(data)} bytes); nothing written")
-    mime = r.get("mime") if isinstance(r.get("mime"), str) else ""
+    mime = m if isinstance(m := r.get("mime"), str) else ""
     if into_dir:
         name, source = pick_name(r.get("disposition"), r.get("url") or args.get("url"), mime)
         path = os.path.join(out_path, name)

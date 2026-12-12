@@ -12,16 +12,18 @@ import time
 import traceback
 
 from collections.abc import Callable
+from typing import cast
 
 from mcp.types import ImageContent
 
 from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
 from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, TAB_ID, REF_PROP
 from tools.files import new_tmp_file, out_path_error, write_out
+from tools.shapes import Shot
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here
-FRAME_LISTENERS: list[Callable[[int, str | None, dict, str, dict | None], None]] = []
+FRAME_LISTENERS: list[Callable[[int, str | None, Shot, str, dict | None], None]] = []
 # Full-page tiles per call: 10 × 8000px covers 80k CSS px; anything taller is a feed, not a page
 MAX_TILES = 10
 # Default-path screenshots: <SHOT_DIR>/<SHOT_PREFIX><tab>-<ts>-<random>.<ext>, pruned after SHOT_TTL_S
@@ -34,7 +36,7 @@ REC_PREFIX = "tab-manager-rec-"
 KEEP_DIRS: set[str] = set()
 
 
-def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
+def _capture(tab_id: int, profile: str | None, payload: dict) -> Shot:
     """One screenshot call to the extension; returns its result dict (error included)."""
     result = send_extension_command("screenshot", {"tabId": tab_id, **payload}, timeout=SHOT_TIMEOUT_S, profile=profile)
     if not isinstance(result, dict):
@@ -46,7 +48,7 @@ def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
             base64.b64decode(result["data"], validate=True)
         except (binascii.Error, ValueError, TypeError):
             return {"error": "the extension sent image data that isn't valid base64"}
-    return result
+    return cast(Shot, result)
 
 
 def _prune_shots() -> None:
@@ -71,18 +73,18 @@ def _prune_shots() -> None:
             pass
 
 
-def _save(result: dict, path: str, overwrite: bool, own: bool) -> tuple[int, str | None]:
+def _save(result: Shot, path: str, overwrite: bool, own: bool) -> tuple[int, str | None]:
     """Write the image; (its size in KB, 'Error: ...' text or None)."""
     data = base64.b64decode(result["data"])
     return len(data) // 1024, write_out(path, data, overwrite, own)
 
 
-def _tile_fields(result: dict) -> bool:
+def _tile_fields(result: Shot) -> bool:
     """Whether a tile answer has the numbers the tiling loop steps by."""
     return all(isinstance(result.get(k), (int, float)) and not isinstance(result.get(k), bool) for k in ("pageHeight", "tileY", "tileHeight"))
 
 
-def _describe(result: dict) -> str:
+def _describe(result: Shot) -> str:
     """Short capture description for the saved-file line."""
     parts = ["full page" if result.get("fullPage") else ("crop " + json.dumps(result["crop"]) if result.get("crop") else "viewport")]
     if isinstance(v := result.get("viewport"), dict):

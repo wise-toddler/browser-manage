@@ -4,7 +4,8 @@ import math
 import re
 import subprocess
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
@@ -29,9 +30,9 @@ def duplicate_key(url: str) -> str:
     return url
 
 
-def find_duplicates(tabs: list[dict]) -> list[int]:
+def find_duplicates(tabs: Sequence[Mapping[str, Any]]) -> list[int]:
     """Ids to close for Close Duplicates: every new-tab page, plus each tab of a URL after its first (the popup's rule)."""
-    same_key: dict[str, list[dict]] = {}
+    same_key: dict[str, list[Mapping[str, Any]]] = {}
     for t in tabs:
         same_key.setdefault(duplicate_key(t.get('url') or ''), []).append(t)
     to_close: list[int] = []
@@ -191,7 +192,7 @@ def predict_dispose_probability(features: dict, decision_log: list, domain_stats
     }
 
 
-def extract_features_server_side(tab: dict, tracking: dict, all_tracking: dict) -> dict:
+def extract_features_server_side(tab: Mapping[str, Any], tracking: dict, all_tracking: dict) -> dict:
     """Extract features from tab + tracking data on server side."""
     now = time.time() * 1000
     created = _num(tracking.get('createdAt'), now)

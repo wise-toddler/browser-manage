@@ -7,6 +7,7 @@ import json
 from ipc import CDP_S, TRANSFER_S, send_extension_command
 from tools import tool, schema, text, fail, as_json, ext_error, ext_result, TAB_ID
 from tools.files import out_path_error, write_out
+from tools.shapes import ScriptRun
 
 # Default and range of a script's run time; the extension clamps the same way (script.js)
 SCRIPT_TIMEOUT_MS = 20000
@@ -66,7 +67,7 @@ def _cut_string(cut: str) -> str:
     return cut
 
 
-def _raw(result: dict) -> list:
+def _raw(result: ScriptRun) -> list:
     """raw=true: only the value (a string verbatim, others as compact JSON, undefined as empty); a cut one says so in a 2nd block."""
     value = result.get("result")
     if result.get("truncated"):
@@ -81,7 +82,7 @@ def _raw(result: dict) -> list:
     return [text(json.dumps(value, ensure_ascii=False, separators=(",", ":")))]
 
 
-def _write_result(result: dict, path: str, encoding: str, overwrite: bool) -> list:
+def _write_result(result: ScriptRun, path: str, encoding: str, overwrite: bool) -> list:
     """Write a run_script result to `path`; a one-line JSON summary back (or the error)."""
     value = result.get("result")
     if encoding == "base64":

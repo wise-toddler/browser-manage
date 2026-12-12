@@ -7,6 +7,7 @@ from analysis import (COLD_START_DECISIONS, DISPOSE_THRESHOLD, HIGH_CONFIDENCE_D
                       extract_features_server_side, predict_dispose_probability)
 from ipc import send_extension_command
 from tools import Failed, tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
+from tools.shapes import Tab
 
 
 def learning_data(profile: str | None) -> tuple[list[dict], dict, dict] | Failed:
@@ -24,7 +25,7 @@ def learning_data(profile: str | None) -> tuple[list[dict], dict, dict] | Failed
     return [d for d in decisions if isinstance(d, dict)], domain_stats, tab_tracking
 
 
-def predict_tabs(tabs: list[dict], decision_log: list[dict], domain_stats: dict, tab_tracking: dict) -> Iterator[tuple[dict, dict, dict]]:
+def predict_tabs(tabs: list[Tab], decision_log: list[dict], domain_stats: dict, tab_tracking: dict) -> Iterator[tuple[Tab, dict, dict]]:
     """Yield (tab, features, prediction) for each tab."""
     for t in tabs:
         tracking = tab_tracking.get(str(t.get('id')))

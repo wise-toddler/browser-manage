@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 from ipc import BASE_DIR, private_dir, profile_key, resolve_profile
 from tools import tool, schema, text, fail, tab_id_error, TAB_ID
 from tools.files import new_tmp_file, out_path_error, write_out
+from tools.shapes import Shot
 from tools import capture
 
 MAX_FRAMES = 300
@@ -37,7 +38,7 @@ def _key(profile: str | None, tab_id: int) -> tuple[str, int]:
     return (profile_key(entry) if entry else (profile or "").strip().lower(), tab_id)
 
 
-def on_capture(tab_id: int, profile: str | None, result: dict, label: str, at: dict | None) -> None:
+def on_capture(tab_id: int, profile: str | None, result: Shot, label: str, at: dict | None) -> None:
     """capture.screenshot listener: append the frame to an active recording of this tab."""
     key = _key(profile, tab_id)
     with _LOCK:

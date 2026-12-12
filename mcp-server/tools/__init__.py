@@ -7,13 +7,14 @@ import math
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from mcp.types import Tool, TextContent
 
 from ipc import send_extension_command
 # The file path policy lives in tools/files.py; re-exported so `from tools import write_out` keeps working
 from tools.files import guarded_dirs, new_tmp_file, out_path_error, path_policy_error, write_out  # noqa: F401
+from tools.shapes import Tab
 
 # profile param of extension-backed tools: not in `required`, but ipc refuses a call without it
 PROFILE_PROP = {
@@ -303,14 +304,15 @@ def as_list(value: Any) -> list:
     return value if isinstance(value, list) else []
 
 
-def tab_list(result: Any) -> list[dict]:
+def tab_list(result: Any) -> list[Tab]:
     """A getTabs answer as tab dicts with an int id, string url and title, and groupInfo a dict or None (others dropped)."""
-    return [{**t, "url": t.get("url") or "", "title": t.get("title") or "",
-             "groupInfo": t.get("groupInfo") if isinstance(t.get("groupInfo"), dict) else None}
+    # cast: the four fields Tab requires are set here; the rest pass through as the extension sent them
+    return [cast(Tab, {**t, "url": t.get("url") or "", "title": t.get("title") or "",
+                       "groupInfo": t.get("groupInfo") if isinstance(t.get("groupInfo"), dict) else None})
             for t in as_list(result) if isinstance(t, dict) and isinstance(t.get("id"), int)]
 
 
-def tab_row(t: dict) -> dict:
+def tab_row(t: Tab) -> dict[str, Any]:
     """A tab as the tools list it: tab_id first (id stays as an alias until v3.3), handle (its name or None) last."""
     return {"tab_id": t["id"], **{k: v for k, v in t.items() if k != "handle"}, "handle": t.get("handle")}
 
