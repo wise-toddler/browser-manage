@@ -1,9 +1,9 @@
-"""What the extension answers, as TypedDicts: the results the tools index (send_extension_command itself returns Any)."""
+"""What the extension answers, as TypedDicts: the results the tools index (send_extension_command itself returns Any), and getTabs rows."""
 
 # Every field is what the extension sends (extension/src), but values that come from pages are still checked where the
 # code relies on them; a result is typed as one of these only after ext_error() found it a dict without {error}
 
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 
 class GroupInfo(TypedDict, total=False):
@@ -76,3 +76,21 @@ class ScriptRun(TypedDict, total=False):
     woke: str
     unserializable: bool
     mode: str
+
+
+def as_list(value: Any) -> list[Any]:
+    """value when it is a list, else [] (extension fields that should hold a list)."""
+    return value if isinstance(value, list) else []
+
+
+def tab_list(result: Any) -> list[Tab]:
+    """A getTabs answer as tab dicts with an int id, string url and title, and groupInfo a dict or None (others dropped)."""
+    # cast: the four fields Tab requires are set here; the rest pass through as the extension sent them
+    return [cast(Tab, {**t, "url": t.get("url") or "", "title": t.get("title") or "",
+                       "groupInfo": t.get("groupInfo") if isinstance(t.get("groupInfo"), dict) else None})
+            for t in as_list(result) if isinstance(t, dict) and isinstance(t.get("id"), int)]
+
+
+def tab_row(t: Tab) -> dict[str, Any]:
+    """A tab as the tools list it: tab_id first (id stays as an alias until v3.3), handle (its name or None) last."""
+    return {"tab_id": t["id"], **{k: v for k, v in t.items() if k != "handle"}, "handle": t.get("handle")}

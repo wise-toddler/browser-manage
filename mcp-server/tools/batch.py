@@ -5,7 +5,11 @@ import traceback
 
 import jsonschema
 
-from tools import Args, Content, REGISTRY, Failed, tool, schema, text, fail, dispatch, prepare, unknown_tool_error
+from tools.args import prepare, unknown_tool_error
+from tools.dispatch import dispatch
+from tools.registry import REGISTRY, tool
+from tools.results import Args, Content, Failed, fail, text
+from tools.schemas import schema
 
 MAX_STEPS = 50
 

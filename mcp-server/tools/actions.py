@@ -3,8 +3,10 @@
 import json
 
 from ipc import ACTION_TIMEOUT_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
 from tools.capture import screenshot
+from tools.registry import tool
+from tools.results import Args, Content, Failed, ext_call, text
+from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, schema
 
 
 @tool("browser_action", "Act in a tab (background tabs too, no focus change). click by ref, selector, text (visible text) or x,y "
@@ -41,18 +43,16 @@ from tools.capture import screenshot
 }, ["tab_id", "action"]))
 async def browser_action(args: Args) -> Content:
     tab_id, profile = args.get("tab_id"), args.get("profile")
-    if (err := tab_id_error(args)):
-        return fail(err)
     payload = {k: v for k, v in args.items() if k not in ("tab_id", "profile", "screenshot", "allow_focus", "wait_until", *OBSERVE_PROPS)}
     payload["allowFocus"] = args.get("allow_focus", False)
     payload.update(observe_payload(args))
     # The extension may settle (wait), then wait up to timeoutMs for the load and the expected change
     wait_s = min(max(args["wait"], 0), 30000) / 1000 if isinstance(args.get("wait"), (int, float)) else 0
     # tabId last: a stray tabId in args must not override the validated tab_id
-    result = send_extension_command("action", {**payload, "tabId": tab_id}, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000 + wait_s, profile=profile)
+    result = ext_call(send_extension_command, "action", {**payload, "tabId": tab_id}, args, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000 + wait_s)
     # A failed expectation keeps its `changed`, `expect` (met: false, last), url and title in the second block
-    if (err := ext_error(result, dict)):
-        return fail(err, result)
+    if isinstance(result, Failed):
+        return result
     out: Content = [text(json.dumps(result))]
     if args.get("screenshot", False) and args["action"] != "activate":
         out = screenshot(args["tab_id"], profile, label=_label(args), at=result.get("at")) + out

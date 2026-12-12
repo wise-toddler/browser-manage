@@ -4,8 +4,10 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from tools import Args, Content, Failed, text_of, tool, schema, fail, as_json
 from tools.learning import cleanup_report, decisions_report, domains_report, predictions_report
+from tools.registry import tool
+from tools.results import Args, Content, Failed, as_json, fail, text_of
+from tools.schemas import schema
 from tools.tabs import STALE_HOURS, activity_report, memory_report, stale_report
 
 # kind -> the function that makes that report (its result is returned with tab rows keyed tab_id). The old hidden tools

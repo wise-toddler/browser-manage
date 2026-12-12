@@ -7,8 +7,11 @@ import time
 from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, as_list, TAB_ID
 from tools.files import out_path_error, write_out
+from tools.registry import tool
+from tools.results import Args, Content, Failed, ext_call, fail, text
+from tools.schemas import TAB_ID, schema
+from tools.shapes import as_list
 
 INFOBAR = "Shows the debugging infobar."
 # Console/network reads return this many of the most recent matches by default
@@ -50,13 +53,11 @@ def _header(r: dict[str, Any], noun: str) -> str:
 }, ["tab_id"]))
 async def browser_debug(args: Args) -> Content:
     tab_id = args.get("tab_id")
-    if (err := tab_id_error(args)):
-        return fail(err)
     duration_ms = max(0, min(int(args.get("duration_ms") or 0), DURATION_MAX_MS))
-    result = send_extension_command("debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
-                                                     "durationMs": duration_ms}, timeout=ACTION_TIMEOUT_S + duration_ms / 1000, profile=args.get("profile"))
-    if (err := ext_error(result, dict)):
-        return fail(err, result)
+    result = ext_call(send_extension_command, "debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
+                                                               "durationMs": duration_ms}, args, timeout=ACTION_TIMEOUT_S + duration_ms / 1000)
+    if isinstance(result, Failed):
+        return result
     return [text(json.dumps(result))]
 
 
@@ -71,13 +72,11 @@ async def browser_debug(args: Args) -> Content:
 }, ["tab_id"]))
 async def browser_read_console(args: Args) -> Content:
     tab_id = args.get("tab_id")
-    if (err := tab_id_error(args)):
-        return fail(err)
     payload = {"tabId": tab_id, "pattern": args.get("pattern"), "onlyErrors": args.get("only_errors", False),
                "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "pageOnly": args.get("page_only", True)}
-    r = send_extension_command("readConsole", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
-    if (err := ext_error(r, dict)):
-        return fail(err, r)
+    r = ext_call(send_extension_command, "readConsole", payload, args, timeout=ACTION_TIMEOUT_S)
+    if isinstance(r, Failed):
+        return r
     lines = [_header(r, "console messages")]
     for m in (m for m in as_list(r.get("messages")) if isinstance(m, dict)):
         where = f"  ({m['url']}:{m['line']})" if m.get("url") and m.get("line") else f"  ({m['url']})" if m.get("url") else ""
@@ -99,8 +98,6 @@ async def browser_read_console(args: Args) -> Content:
 }, ["tab_id"]))
 async def browser_read_network(args: Args) -> Content:
     tab_id = args.get("tab_id")
-    if (err := tab_id_error(args)):
-        return fail(err)
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
                "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "requestId": args.get("request_id")}
     out_path, overwrite = args.get("out_path"), bool(args.get("overwrite"))
@@ -108,9 +105,9 @@ async def browser_read_network(args: Args) -> Content:
         return fail("Error: out_path needs request_id (it writes one response body; list requests without out_path to find its id)")
     if out_path and (err := out_path_error(out_path, overwrite)):
         return fail(err)
-    r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=ACTION_TIMEOUT_S + (TRANSFER_S if out_path else 0), profile=args.get("profile"))
-    if (err := ext_error(r, dict)):
-        return fail(err, r)
+    r = ext_call(send_extension_command, "readNetwork", {**payload, "full": bool(out_path)}, args, timeout=ACTION_TIMEOUT_S + (TRANSFER_S if out_path else 0))
+    if isinstance(r, Failed):
+        return r
     if out_path:
         body = r.get("body") or ""
         if not isinstance(body, str):

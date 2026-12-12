@@ -3,10 +3,13 @@
 import base64
 import binascii
 import json
+from typing import cast
 
 from ipc import CDP_S, TRANSFER_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, as_json, ext_error, ext_result, TAB_ID
 from tools.files import out_path_error, write_out
+from tools.registry import tool
+from tools.results import Args, Content, Failed, as_json, ext_call, ext_result, fail, text
+from tools.schemas import TAB_ID, schema
 from tools.shapes import ScriptRun
 
 # Default and range of a script's run time; the extension clamps the same way (script.js)
@@ -42,10 +45,11 @@ async def run_script(args: Args) -> Content:
         return fail(err)
     # IPC wait outlives the script timeout (plus a debugger attach and the frozen-tab probe) so the extension's own
     # timeout/frozen error comes back, not ours; plus time to move a big result when it goes to a file
-    result = send_extension_command("runScript", {"tabId": tab_id, "code": code, "timeoutMs": timeout_ms, "full": bool(out_path)},
-                                    timeout=timeout_ms / 1000 + CDP_S + 2 + (TRANSFER_S if out_path else 0), profile=args.get("profile"))
-    if (err := ext_error(result, dict)):
-        return fail(err, result)
+    r = ext_call(send_extension_command, "runScript", {"tabId": tab_id, "code": code, "timeoutMs": timeout_ms, "full": bool(out_path)}, args,
+                 timeout=timeout_ms / 1000 + CDP_S + 2 + (TRANSFER_S if out_path else 0))
+    if isinstance(r, Failed):
+        return r
+    result = cast(ScriptRun, r)
     if out_path:
         return _write_result(result, out_path, args.get("out_encoding") or "text", overwrite)
     if args.get("raw"):

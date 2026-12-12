@@ -9,6 +9,9 @@ checks the manifest's version has a section here, and the release workflow check
 - In-page functions are written once: sources in `extension/page-src/` (entries by caller, shared helpers and
   snapshotPage's units in `lib/`), and `scripts/gen-page.mjs` generates the checked-in `extension/src/page.js` with each
   function's helpers copied in. `pageCall` (cdp.js) builds an in-page call expression. No behaviour change.
+- Server internals, no behaviour change: `tools/__init__.py` split into `results`, `schemas`, `registry`, `args`, `handles`
+  and `dispatch` (the package only re-exports them; tool modules import the submodules); `ext_call` replaces the
+  send → `ext_error` → `fail` pair at 25 call sites; `dispatch()` checks a required `tab_id` once instead of 14 handlers.
 
 ## 3.3.0 (2026-12-12)
 
