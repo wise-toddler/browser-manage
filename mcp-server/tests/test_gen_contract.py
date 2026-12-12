@@ -311,13 +311,21 @@ def check_tables() -> None:
 def check_limits_and_rules() -> None:
     """[CT1] contract.py holds every limit and rule with its value."""
     num = numbers(LIMITS)
+
+    def agrees(v: Any, name: str, entry: Any) -> bool:
+        """The number itself, or an entry whose value (and min/max) evaluate to the contract's."""
+        if same(v, num[name]) or same(v, entry):
+            return True
+        return isinstance(v, Mapping) and same(v.get("value"), num[name]) and all(
+            k not in entry or same(v.get(k), eval_expr(entry[k], num.__getitem__)) or same(v.get(k), entry[k]) for k in ("min", "max"))
+
+    # Every place the module holds a limit or rule agrees with the contract (a constant and its table entry alike)
     for name, entry in LIMITS.items():
         found = find_all(C, name)
-        assert any(same(v, num[name]) or same(v, entry) or (isinstance(v, Mapping) and same(v.get("value"), num[name]))
-                   for v in found), f"{name}: {num[name]} not in contract.py (found {found!r:.200})"
+        assert found and all(agrees(v, name, entry) for v in found), f"{name}: {num[name]}, contract.py has {found!r:.200}"
     for name, rule in RULES.items():
         found = find_all(C, name)
-        assert any(same(v, rule) or (isinstance(rule, str) and getattr(v, "pattern", None) == rule) for v in found), \
+        assert found and all(same(v, rule) or (isinstance(rule, str) and getattr(v, "pattern", None) == rule) for v in found), \
             f"rule {name} not in contract.py as written (found {found!r:.200})"
     print(f"PASS [CT1] contract.py holds all {len(LIMITS)} limits and {len(RULES)} rules with their values")
 
@@ -390,7 +398,7 @@ def check_regenerated_value() -> None:
 
 def check_inequalities() -> None:
     """BU2–BU5 on the generated Python constants (what the server and host import), not the JSON."""
-    gen = {name: v for name in LIMITS for v in find_all(C, name)[:1]}
+    gen = {name: v for name in LIMITS for v in find_all(C, name)[:1]}  # the first place: check_limits_and_rules makes all agree
     values = {k: v.get("value") if isinstance(v, Mapping) else v for k, v in gen.items()}
     assert all(isinstance(v, (int, float)) for v in values.values()), {k: v for k, v in values.items() if not isinstance(v, (int, float))}
     assert lim(values, "PENDING_TTL_S") > lim(values, "MAX_TIMEOUT_S")
@@ -405,7 +413,7 @@ def check_inequalities() -> None:
 
 
 def base_numbers() -> tuple[dict[str, Any], dict[str, Any]]:
-    """BASE's numbers by the name §3.2 gives them (required), and others the contract may carry (optional), from its modules."""
+    """BASE's numbers by the name §3.2 gives them, and by the contract's name for the others it carries, from BASE's modules."""
     required = {"LOAD_WAIT_S": ipc.LOAD_WAIT_S, "CDP_S": ipc.CDP_S, "DEFAULT_S": ipc.DEFAULT_TIMEOUT_S, "ACTION_S": ipc.ACTION_TIMEOUT_S,
                 "SHOT_S": ipc.SHOT_TIMEOUT_S, "TRANSFER_S": ipc.TRANSFER_S, "MAX_TIMEOUT_S": ipc.MAX_TIMEOUT_S,
                 "PING_TIMEOUT_S": ipc.PING_TIMEOUT_S, "RECOVER_WAIT_S": ipc.RECOVER_WAIT_S, "RESEND_MAX_S": ipc.RESEND_MAX_S,
@@ -437,7 +445,8 @@ def check_base_numbers() -> None:
     required, optional = base_numbers()
     for name, want in required.items():
         assert lim(LIMITS, name) == want, f"{name}: contract {lim(LIMITS, name)}, BASE {want}"
-    seen = [n for n in optional if limit_key(LIMITS, n)]
+    # The contract carries these too (under these names): dropping or changing one is caught here
+    seen = list(optional)
     for name in seen:
         assert lim(LIMITS, name) == optional[name], f"{name}: contract {lim(LIMITS, name)}, BASE {optional[name]}"
     # The ranges BASE clamps these to, where the contract writes them

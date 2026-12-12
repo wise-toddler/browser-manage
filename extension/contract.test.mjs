@@ -304,9 +304,47 @@ if (baseFile('extension/src/limits.js') && baseFile('extension/src/shared.js') &
     const differ = urls.filter(u => ours(u) !== base.isBrowserPage(u));
     assert.deepStrictEqual(differ, [], `the contract's rule and BASE disagree on ${differ}`);
   });
+  if (baseFile('extension/contract.json')) {
+    await check('[CT2] actions.json keeps BASE\'s actions with their payload keys, inPage and resend (extension/contract.json)', () => {
+      const old = readJson(ROOT, 'extension/contract.json').actions;
+      assert.deepStrictEqual(Object.keys(actions).sort(), Object.keys(old).sort(), 'not the same actions');
+      for (const [name, t] of Object.entries(old)) {
+        const a = actions[name];
+        assert.deepStrictEqual(Object.keys(a.payload).sort(), [...t.keys].sort(), `${name}: payload keys`);
+        const inPage = t.inPage === 'payload' ? isObj(a.inPage) : a.inPage === t.inPage;
+        assert(inPage, `${name}: inPage ${JSON.stringify(a.inPage)}, BASE ${JSON.stringify(t.inPage)}`);
+        // readOnly (resent after a lost answer) is resend safe, or safe unless a key is set (readConsole clear=true)
+        assert.strictEqual(a.resend !== 'unsafe', t.readOnly, `${name}: resend ${JSON.stringify(a.resend)}, BASE readOnly ${t.readOnly}`);
+      }
+    });
+  }
+  // BASE's actions.js registers chrome listeners at import (through its imports): a do-nothing chrome for the import only
+  const noop = new Proxy(function () {}, { get: (_, k) => (k === 'then' ? undefined : noop), apply: () => noop });
+  globalThis.chrome = noop;
+  let baseSubs;
+  try {
+    ({ SUB_ACTIONS: baseSubs } = await import(pathToFileURL(join(ROOT, 'extension/src/actions.js')).href));
+  } catch (e) {
+    console.log(`note: BASE's actions.js did not load (${e.message})`);
+  } finally { delete globalThis.chrome; }
+  await check('[CT2] sub_actions.json keeps BASE\'s sub-actions and their input/tabLevel/navigation/reported traits', () => {
+    assert(baseSubs, 'BASE\'s src/actions.js SUB_ACTIONS did not load');
+    assert.deepStrictEqual(Object.keys(subActions).sort(), Object.keys(baseSubs).sort());
+    for (const [name, t] of Object.entries(baseSubs)) {
+      for (const trait of ['input', 'tabLevel', 'navigation', 'reported']) {
+        assert.strictEqual(subActions[name][trait], t[trait], `${name}.${trait}`);
+      }
+    }
+  });
 } else {
   console.log('SKIP [CT2] contract against BASE\'s extension modules: they are gone (after the swap the goldens hold them)');
 }
+
+await check('[CT2] the focus traits are exactly §3.6\'s: openTabs focuses when active, the sub-action activate always', () => {
+  const focusing = Object.entries(actions).filter(([, a]) => a.focus != null).map(([n, a]) => [n, a.focus]);
+  assert.deepStrictEqual(focusing, [['openTabs', { whenKey: 'active' }]]);
+  assert.deepStrictEqual(Object.entries(subActions).filter(([, s]) => s.focus !== false).map(([n, s]) => [n, s.focus]), [['activate', true]]);
+});
 
 // --- the generated modules ------------------------------------------------------------------------------------------------
 
@@ -344,9 +382,13 @@ await check('[CT1] contract.js holds every sub-action of contract/sub_actions.js
 await check('[CT1] contract.js holds every limit of contract/limits.json with its value', () => {
   assert(gen, 'contract.js did not load');
   const num = numbers(limits);
+  const bound = b => evalExpr(b, n => num[n]);
+  // Every place the module holds a limit agrees: the number itself, or an entry whose value (and min/max) evaluate to it
+  const agrees = (v, name, entry) => v === num[name] || deepEq(v, entry) || (isObj(v) && v.value === num[name] &&
+    ['min', 'max'].every(k => entry[k] === undefined || v[k] === bound(entry[k]) || v[k] === entry[k]));
   for (const [name, entry] of Object.entries(limits)) {
     const found = findAll(gen, name);
-    assert(found.some(v => v === num[name] || deepEq(v, entry)), `${name}: ${num[name]} not in contract.js (found ${JSON.stringify(found)})`);
+    assert(found.length && found.every(v => agrees(v, name, entry)), `${name}: ${num[name]}, contract.js has ${JSON.stringify(found)}`);
   }
 });
 await check('[CT1] contract.js holds every rule of contract/rules.json as written', () => {
@@ -355,7 +397,7 @@ await check('[CT1] contract.js holds every rule of contract/rules.json as writte
     const found = findAll(gen, name);
     // A pattern may be generated as the RegExp it describes
     const same = v => deepEq(v, rule) || (typeof rule === 'string' && v instanceof RegExp && v.source === rule);
-    assert(found.some(same), `${name} not in contract.js as written (found ${JSON.stringify(found).slice(0, 200)})`);
+    assert(found.length && found.every(same), `${name} not in contract.js as written (found ${JSON.stringify(found).slice(0, 200)})`);
   }
   assert(Array.isArray(rules.failureFields) && rules.failureFields.length > 0, 'rules.failureFields is not a list');
 });
@@ -552,6 +594,15 @@ if (plain) {
     only('actions', t => { t[plain].worstCase = { plusS: room }; }), true);
   await contractCase(`[BU1] ${plain}: a worst case 1.5 s under its budget is refused`,
     only('actions', t => { t[plain].worstCase = { plusS: room + 0.5 }; }), [plain]);
+}
+// The same on an in-page action: its budget gets LOAD_WAIT_S, and so does its worst case (the tab may load first)
+const inPagePlain = worst.find(n => actions[n].inPage === true && Object.keys(actions[n].budget).join() === 'base');
+if (inPagePlain) {
+  const room = lim(limits, actions[inPagePlain].budget.base) - 2;
+  await contractCase(`[BU1] ${inPagePlain} (in the page): own worst case 2 s under its base budget is accepted`,
+    only('actions', t => { t[inPagePlain].worstCase = { plusS: room }; }), true);
+  await contractCase(`[BU1] ${inPagePlain} (in the page): 1.5 s under is refused, the load wait counted on both sides`,
+    only('actions', t => { t[inPagePlain].worstCase = { plusS: room + 0.5 }; }), [inPagePlain]);
 }
 
 rmSync(WORK, { recursive: true, force: true });
