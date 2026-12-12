@@ -14,6 +14,7 @@ let tabUrl = 'https://example.com/';
 let pageHost = 'example.com'; // location.hostname in the page when the script is about to run
 let attachError = null;
 let frozenProbes = 0; // task probes a frozen page leaves unanswered before it runs tasks again
+let pageEvalSilent = false; // the page-eval fallback gets no answer at all (a page that takes no scripts)
 const ran = []; // scripts that reached the page: [path, code]
 const sentMethods = [];
 globalThis.chrome = {
@@ -39,7 +40,7 @@ globalThis.chrome = {
     executeScript: async ({ func, args }) => {
       if (func.name !== 'pageEval') return [{ result: pageHost }]; // the fallback's own hostname check
       ran.push(['page-eval', args[0]]);
-      return [{ result: { ok: true, s: '42', t: 'number' } }];
+      return [pageEvalSilent ? {} : { result: { ok: true, s: '42', t: 'number' } }];
     },
   },
 };
@@ -75,6 +76,10 @@ assert.deepStrictEqual(r, { error: 'tab navigated to a non-allowlisted domain', 
 assert.strictEqual(ran.length, 0);
 pageHost = 'app.other.example';
 assert.deepStrictEqual(await runScript(2, '6 * 7', 2000), { result: 42, type: 'number', mode: 'page-eval' });
+// No answer from the page at all: says so, not "Cannot read properties of undefined"
+pageEvalSilent = true;
+assert.deepStrictEqual(await runScript(2, '6 * 7', 2000), { error: 'page returned nothing (not scriptable: browser/extension page?)', mode: 'page-eval' });
+pageEvalSilent = false;
 attachError = null;
 console.log('PASS a tab that navigated off the list is refused at the run (debugger and page-eval paths)');
 

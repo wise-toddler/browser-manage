@@ -1,15 +1,13 @@
 // --- Page reading (read_page / find / page text), wait_for and file upload ---
 // Reading runs through chrome.scripting in the isolated world: no debugger needed, so it works on hidden
 // tabs, on tabs where another extension's frame blocks the debugger, and never flashes the infobar.
-import { withDebugger, inPage, pageCall, isDebuggerUnavailable, unavailableReason } from './cdp.js';
+import { withDebugger, inPage, pageCall, isDebuggerUnavailable, unavailableReason, NOT_SCRIPTABLE } from './cdp.js';
 import { snapshotPage, pageText, waitProbe, uploadTarget, describeUploadTarget, setInputFiles } from './page.js';
 import { needsFrames, pumpOnce } from './observe.js';
 import { sleep, clampNumber, isTimeout, CDP_TIMEOUT_MS } from './util.js';
 
 const WAIT_POLL_MS = 200;
 const WAIT_MAX_MS = 60000;
-// The isolated runner's empty answer: the page couldn't be scripted
-const NOT_SCRIPTABLE = 'page returned nothing (not scriptable: browser/extension page?)';
 
 // read_page refs are data-bm-ref attributes; accept "ref_12", "12" or 12
 export function refSelector(ref) {
