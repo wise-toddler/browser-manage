@@ -264,7 +264,14 @@ with tempfile.TemporaryDirectory() as d:
     assert write_out(new, b"abc") is None and read(new) == b"abc" and os.stat(new).st_mode & 0o777 == 0o600
     os.chmod(new, 0o644)
     assert write_out(new, b"x") == f"Error: {new} already exists; pass overwrite=true to replace it" and read(new) == b"abc"
-    assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # keeps the mode
+    # A replaced file ends up 0600 too: what a page sent is this user's only
+    assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o600
+    # Page bytes never replace a program or script: a file with any execute bit is refused, untouched
+    for mode in (0o755, 0o744, 0o601):
+        os.chmod(new, mode)
+        assert write_out(new, b"evil", overwrite=True) == f"Error: refusing to write {new}: it is executable", mode
+        assert read(new) == b"x" and os.stat(new).st_mode & 0o777 == mode, mode
+    os.chmod(new, 0o600)
     victim, link, hard, fifo = (os.path.join(d, n) for n in ("victim", "link", "hard", "fifo"))
     with open(victim, "wb") as f:
         f.write(b"keep")
@@ -279,7 +286,7 @@ with tempfile.TemporaryDirectory() as d:
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith(f"Error: {link} already exists; pass overwrite=true")
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link, "overwrite": True}).startswith("Error: refusing to write")
     assert read(victim) == b"keep"
-print("PASS write_out: 0600, no overwrite without overwrite=true, symlink/hard link/FIFO refused, errors as text")
+print("PASS write_out: 0600 (also a replaced file), no overwrite without overwrite=true, executable/symlink/hard link/FIFO refused, errors as text")
 
 # Path policy: hidden paths and ~/Library are never written or read; the server's own run-dir files are exempt
 with tempfile.TemporaryDirectory() as d:

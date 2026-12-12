@@ -64,8 +64,9 @@ def out_path_error(path: str, overwrite: bool = False) -> str | None:
 
 
 def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False) -> str | None:
-    """Write data to path (new files 0600); 'Error: ...' text or None. own: a file the server made in its run dir."""
-    # Caller-given paths: never hidden, ~/Library or an XDG config/data/state path, never over an existing file unless overwrite
+    """Write data to path (left 0600); 'Error: ...' text or None. own: a file the server made in its run dir."""
+    # Caller-given paths: never hidden, ~/Library or an XDG config/data/state path, never over an existing file unless
+    # overwrite, never over an executable one (below). The policy is a denylist: anywhere else this user may write is allowed
     if not own and (why := path_policy_error(path)):
         return f"Error: refusing to write {path}: {why}"
     # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them
@@ -79,6 +80,11 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
                 return f"Error: refusing to write {path}: not a regular file, or it has other hard links"
+            # Page bytes must not replace a program or script (~/bin, /opt/homebrew/bin, an app bundle): no execute bit
+            if st.st_mode & 0o111:
+                return f"Error: refusing to write {path}: it is executable"
+            # What a page sent is this user's only, also in a replaced file that others could read
+            os.fchmod(fd, 0o600)
             f.truncate()
             f.write(data)
     except FileExistsError:
