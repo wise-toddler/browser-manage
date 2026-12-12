@@ -2,6 +2,81 @@
  "tool": "browser_read_network",
  "cases": [
   {
+   "name": "explicit:network-body-to-file",
+   "source": "explicit",
+   "tool": "browser_read_network",
+   "args": {
+    "tab_id": 5,
+    "request_id": "r1",
+    "out_path": "<TMP>/body.json",
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "files": {
+    "<TMP>/body.json": {
+     "kind": "missing",
+     "parent": "dir"
+    }
+   },
+   "replies": [
+    {
+     "action": "readNetwork",
+     "reply": {
+      "requestId": "r1",
+      "url": "https://a.example.com/api",
+      "status": 200,
+      "mime": "application/json",
+      "base64": false,
+      "length": 2,
+      "truncated": false,
+      "body": "{}"
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "200 application/json https://a.example.com/api: wrote 2 bytes to <TMP>/body.json"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "readNetwork",
+      {
+       "tabId": 5,
+       "urlPattern": null,
+       "onlyFailed": false,
+       "limit": 100,
+       "clear": false,
+       "requestId": "r1",
+       "full": true
+      },
+      80
+     ]
+    ],
+    "files": {
+     "<TMP>/body.json": {
+      "kind": "file",
+      "mode": "0o600",
+      "size": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+     }
+    }
+   }
+  },
+  {
    "name": "test_args.py#1",
    "source": "test_args.py:58",
    "tool": "browser_read_network",

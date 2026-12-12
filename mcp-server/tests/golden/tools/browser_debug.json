@@ -2,6 +2,60 @@
  "tool": "browser_debug",
  "cases": [
   {
+   "name": "explicit:debug-one-shot",
+   "source": "explicit",
+   "tool": "browser_debug",
+   "args": {
+    "tab_id": 5,
+    "action": "start",
+    "duration_ms": 1500,
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "debugCapture",
+     "reply": {
+      "capturing": false,
+      "started": true,
+      "stopped": true,
+      "durationMs": 1500
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "{\"capturing\": false, \"started\": true, \"stopped\": true, \"durationMs\": 1500}"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "debugCapture",
+      {
+       "tabId": 5,
+       "mode": "start",
+       "reload": false,
+       "durationMs": 1500
+      },
+      51.5
+     ]
+    ]
+   }
+  },
+  {
    "name": "test_p2_tools.py#78",
    "source": "test_p2_tools.py:85",
    "tool": "browser_debug",

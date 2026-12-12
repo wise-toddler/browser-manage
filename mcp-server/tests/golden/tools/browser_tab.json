@@ -2,6 +2,69 @@
  "tool": "browser_tab",
  "cases": [
   {
+   "name": "explicit:handle-timeout",
+   "source": "explicit",
+   "tool": "browser_tab",
+   "args": {
+    "name": "docs",
+    "url": "https://docs.example.com/a",
+    "timeout_ms": 30000,
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "tabHandle",
+     "reply": {
+      "tab_id": 5,
+      "name": "docs",
+      "how": "opened",
+      "url": "https://docs.example.com/a",
+      "title": "Docs",
+      "group": null,
+      "ready": "complete"
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "{\"tab_id\": 5, \"name\": \"docs\", \"how\": \"opened\", \"url\": \"https://docs.example.com/a\", \"title\": \"Docs\", \"group\": null, \"ready\": \"complete\"}"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "tabHandle",
+      {
+       "op": "get",
+       "name": "docs",
+       "url": "https://docs.example.com/a",
+       "match": null,
+       "group": null,
+       "color": "blue",
+       "tabId": null,
+       "open": true,
+       "waitUntil": "load",
+       "timeoutMs": 30000
+      },
+      40.0
+     ]
+    ]
+   }
+  },
+  {
    "name": "test_page_tools.py#24",
    "source": "test_page_tools.py:46",
    "tool": "browser_tab",

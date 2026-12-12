@@ -54,12 +54,15 @@ HOST_DOWN = {"error": "native host for profile work (edge-" + WORK["profile"] + 
 
 
 def explicit(name: str, tool: str, args: dict[str, Any], replies: list[tuple[str, Any]] | None = None,
-             wire: list[tuple[str, Any]] | None = None, profiles: list[dict[str, Any]] | None = None, gh: dict[str, str] | None = None) -> dict[str, Any]:
+             wire: list[tuple[str, Any]] | None = None, profiles: list[dict[str, Any]] | None = None, gh: dict[str, str] | None = None,
+             files: dict[str, Any] | None = None) -> dict[str, Any]:
     """A case written here, for a path no BASE test reaches through the whole pipeline."""
     case: dict[str, Any] = {"name": f"explicit:{name}", "source": "explicit", "tool": tool, "args": args,
                             "profiles": profiles if profiles is not None else [WORK], "clock": CLOCK}
     if gh:
         case["gh"] = gh
+    if files:
+        case["files"] = files
     case["replies"] = [{"action": a, "reply": r} for a, r in replies or []]
     if wire:
         case["wire"] = [{"action": a, "reply": r} for a, r in wire]
@@ -139,6 +142,62 @@ EXPLICIT: list[dict[str, Any]] = [
              [("getTabs", PR_TABS), ("getDecisionLog", {"data": []}), ("getDomainStats", {"data": {}}), ("getTabTracking", {"data": {}})],
              gh={"o/r/pull/1": "merged", "o/r/pull/2": "open"}),
     _record_batch(),
+    # Focus-gated calls with allow_focus=true (and refused without it), as the server maps them
+    explicit("activate-allowed", "browser_action", {"tab_id": 5, "action": "activate", "allow_focus": True, "profile": "work"}, [("action", {"ok": True})]),
+    explicit("activate-refused", "browser_action", {"tab_id": 5, "action": "activate", "profile": "work"},
+             [("action", {"error": "activate would take focus of the user's browser window; pass allow_focus=true to do it anyway"})]),
+    explicit("open-active-allowed", "browser_open_tabs", {"urls": ["https://a.example.com/"], "active": True, "allow_focus": True, "profile": "work"},
+             [("openTabs", {"opened": 1, "tabIds": [21], "tabs": [{"tabId": 21, "url": "https://a.example.com/", "ready": "complete", "title": "A"}]})]),
+    explicit("open-active-refused", "browser_open_tabs", {"urls": ["https://a.example.com/"], "active": True, "profile": "work"},
+             [("openTabs", {"error": "open_tabs active=true would take focus of the user's browser window; pass allow_focus=true to do it anyway"})]),
+    # A request over native messaging's 1 MiB to the extension is refused before it is sent (BASE's own check)
+    explicit("request-too-large", "browser_run_script", {"tab_id": 5, "code": "x" * 1100000, "profile": "work"}),
+    # Budget terms: a one-shot capture, a body moved to a file, a handle's own load wait, closeTabs' cap, the longest wait
+    explicit("debug-one-shot", "browser_debug", {"tab_id": 5, "action": "start", "duration_ms": 1500, "profile": "work"},
+             [("debugCapture", {"capturing": False, "started": True, "stopped": True, "durationMs": 1500})]),
+    explicit("network-body-to-file", "browser_read_network", {"tab_id": 5, "request_id": "r1", "out_path": "<TMP>/body.json", "profile": "work"},
+             [("readNetwork", {"requestId": "r1", "url": "https://a.example.com/api", "status": 200, "mime": "application/json", "base64": False,
+                               "length": 2, "truncated": False, "body": "{}"})], files={"<TMP>/body.json": {"kind": "missing", "parent": "dir"}}),
+    explicit("handle-timeout", "browser_tab", {"name": "docs", "url": "https://docs.example.com/a", "timeout_ms": 30000, "profile": "work"},
+             [("tabHandle", {"tab_id": 5, "name": "docs", "how": "opened", "url": "https://docs.example.com/a", "title": "Docs", "group": None,
+                             "ready": "complete"})]),
+    explicit("close-many-capped", "browser_close_by_ids", {"tab_ids": list(range(1000, 1300)), "profile": "work"},
+             [("closeTabs", {"closed": 300, "alreadyClosed": []})]),
+    explicit("download-longest-wait", "browser_download", {"tab_id": 5, "url": "https://a.example.com/f.txt", "out_path": "<TMP>/f.txt",
+                                                           "timeout_ms": 90000, "profile": "work"},
+             [("download", {"status": 200, "mime": "text/plain", "url": "https://a.example.com/f.txt", "disposition": None, "bytes": 5,
+                            "b64": "aGVsbG8=", "mode": "page"})], files={"<TMP>/f.txt": {"kind": "missing", "parent": "dir"}}),
+    explicit("script-to-file-longest", "browser_run_script", {"tab_id": 5, "code": "1", "timeout_ms": 60000, "out_path": "<TMP>/r.json",
+                                                              "profile": "work"},
+             [("runScript", {"result": {"a": 1}, "type": "object"})], files={"<TMP>/r.json": {"kind": "missing", "parent": "dir"}}),
+    # Inputs the BASE tests gave only once (or only odd answers to)
+    explicit("viewport-report", "browser_set_viewport", {"tab_id": 5, "profile": "work"},
+             [("setViewport", {"viewport": None, "measured": {"width": 1280, "height": 800, "dpr": 2, "touch": False}})]),
+    explicit("viewport-mobile", "browser_set_viewport", {"tab_id": 5, "width": 390, "height": 844, "dpr": 3, "mobile": True, "profile": "work"},
+             [("setViewport", {"ok": True, "viewport": {"width": 390, "height": 844, "dpr": 3, "mobile": True},
+                               "measured": {"width": 390, "height": 844, "dpr": 3, "touch": True}, "note": "Override stays"})]),
+    explicit("viewport-reset", "browser_set_viewport", {"tab_id": 5, "reset": True, "profile": "work"},
+             [("setViewport", {"ok": True, "viewport": None, "note": "no override was set"})]),
+    explicit("viewport-one-side", "browser_set_viewport", {"tab_id": 5, "width": 390, "profile": "work"}),
+    explicit("viewport-refused", "browser_set_viewport", {"tab_id": 5, "width": 40000, "height": 800, "profile": "work"},
+             [("setViewport", {"error": "width and height must be whole CSS px in 100..7680"})]),
+    explicit("open-grouped", "browser_open_tabs", {"urls": ["https://a.example.com/", "https://b.example.com/"], "group": "research",
+                                                   "color": "green", "profile": "work"},
+             [("openTabs", {"opened": 2, "tabIds": [21, 22], "tabs": [{"tabId": 21, "url": "https://a.example.com/", "ready": "complete", "title": "A"},
+                                                                     {"tabId": 22, "url": "https://b.example.com/", "ready": "loading", "title": ""}]}),
+              ("getTabs", [TAB]), ("createGroup", {"groupId": 9, "name": "research", "tabIds": [21, 22], "success": True}),
+              ("getTabs", [{**TAB, "id": 21, "groupId": 9}, {**TAB, "id": 22, "groupId": 9}])]),
+    explicit("open-wait-none", "browser_open_tabs", {"urls": ["https://a.example.com/"], "wait_until": "none", "timeout_ms": 0, "profile": "work"},
+             [("openTabs", {"opened": 1, "tabIds": [21], "tabs": [{"tabId": 21, "url": "https://a.example.com/", "ready": "loading", "title": ""}]})]),
+    explicit("memory", "browser_get_memory", {"profile": "work"},
+             [("getTabsWithMemory", {"tabs": [{**TAB, "memory_mb": 120.5, "hog": True, "hog_reason": "High memory: 120.5MB"}], "total_memory_mb": 120.5,
+                                     "total_memory_gb": 0.12, "hog_count": 1})]),
+    explicit("memory-partial", "browser_get_memory", {"profile": "work"},
+             [("getTabsWithMemory", {"error": "Measuring tab memory needs the debugger, which this browser doesn't have", "unsupported": True,
+                                     "tabs": [{**TAB, "memory_mb": None, "hog": False, "hog_reason": None}], "hog_count": 0})]),
+    explicit("memory-fails", "browser_get_memory", {"profile": "work"}, [("getTabsWithMemory", {"error": "Browser is shutting down"})]),
+    explicit("reload", "browser_reload_extension", {"profile": "work"}, [("reloadExtension", {"reloading": True})]),
+    explicit("reload-fails", "browser_reload_extension", {"profile": "work"}, [("reloadExtension", HOST_DOWN)]),
 ]
 
 

@@ -34,6 +34,135 @@
    }
   },
   {
+   "name": "explicit:request-too-large",
+   "source": "explicit",
+   "tool": "browser_run_script",
+   "args": {
+    "tab_id": 5,
+    "code": {
+     "$repeat": "x",
+     "times": 1100000,
+     "tail": ""
+    },
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "runScript",
+     "reply": {
+      "error": "request too large (1074 KB): native messaging carries at most 1MB per message to the extension (send less code or smaller files)",
+      "retryable": false
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Error: request too large (1074 KB): native messaging carries at most 1MB per message to the extension (send less code or smaller files)",
+     "{\"retryable\": false}"
+    ],
+    "is_error": true,
+    "calls": [
+     [
+      "runScript",
+      {
+       "tabId": 5,
+       "code": {
+        "$repeat": "x",
+        "times": 1100000,
+        "tail": ""
+       },
+       "timeoutMs": 20000,
+       "full": false
+      },
+      50.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "explicit:script-to-file-longest",
+   "source": "explicit",
+   "tool": "browser_run_script",
+   "args": {
+    "tab_id": 5,
+    "code": "1",
+    "timeout_ms": 60000,
+    "out_path": "<TMP>/r.json",
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "files": {
+    "<TMP>/r.json": {
+     "kind": "missing",
+     "parent": "dir"
+    }
+   },
+   "replies": [
+    {
+     "action": "runScript",
+     "reply": {
+      "result": {
+       "a": 1
+      },
+      "type": "object"
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "{\"path\": \"<TMP>/r.json\", \"bytes\": 8, \"type\": \"object\"}"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "runScript",
+      {
+       "tabId": 5,
+       "code": "1",
+       "timeoutMs": 60000,
+       "full": true
+      },
+      120.0
+     ]
+    ],
+    "files": {
+     "<TMP>/r.json": {
+      "kind": "file",
+      "mode": "0o600",
+      "size": 8,
+      "sha256": "f9d86028c6e0d64e225186f96acb69338b2c59764df79162107f5c4bb34d1310"
+     }
+    }
+   }
+  },
+  {
    "name": "test_args.py#2",
    "source": "test_args.py:64",
    "tool": "browser_run_script",

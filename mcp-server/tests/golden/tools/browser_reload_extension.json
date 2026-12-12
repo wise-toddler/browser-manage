@@ -2,6 +2,94 @@
  "tool": "browser_reload_extension",
  "cases": [
   {
+   "name": "explicit:reload",
+   "source": "explicit",
+   "tool": "browser_reload_extension",
+   "args": {
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "reloadExtension",
+     "reply": {
+      "reloading": true
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "{\"reloading\": true}"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "reloadExtension",
+      {},
+      10
+     ]
+    ]
+   }
+  },
+  {
+   "name": "explicit:reload-fails",
+   "source": "explicit",
+   "tool": "browser_reload_extension",
+   "args": {
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "reloadExtension",
+     "reply": {
+      "error": "native host for profile work (edge-00e13ed7) isn't running (browser closed or extension reloading); retry in a few seconds",
+      "retryable": true
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Error: native host for profile work (edge-00e13ed7) isn't running (browser closed or extension reloading); retry in a few seconds",
+     "{\"retryable\": true}"
+    ],
+    "is_error": true,
+    "calls": [
+     [
+      "reloadExtension",
+      {},
+      10
+     ]
+    ]
+   }
+  },
+  {
    "name": "test_result_shapes.py#12",
    "source": "test_result_shapes.py:75",
    "tool": "browser_reload_extension",

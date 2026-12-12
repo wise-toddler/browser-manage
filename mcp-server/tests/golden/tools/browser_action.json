@@ -233,6 +233,115 @@
    }
   },
   {
+   "name": "explicit:activate-allowed",
+   "source": "explicit",
+   "tool": "browser_action",
+   "args": {
+    "tab_id": 5,
+    "action": "activate",
+    "allow_focus": true,
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "action",
+     "reply": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "{\"ok\": true}"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "action",
+      {
+       "action": "activate",
+       "allowFocus": true,
+       "timeoutMs": 15000,
+       "paint": true,
+       "report": true,
+       "expectGone": false,
+       "waitUntil": "load",
+       "tabId": 5
+      },
+      65.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "explicit:activate-refused",
+   "source": "explicit",
+   "tool": "browser_action",
+   "args": {
+    "tab_id": 5,
+    "action": "activate",
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "action",
+     "reply": {
+      "error": "activate would take focus of the user's browser window; pass allow_focus=true to do it anyway"
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Error: activate would take focus of the user's browser window; pass allow_focus=true to do it anyway"
+    ],
+    "is_error": true,
+    "calls": [
+     [
+      "action",
+      {
+       "action": "activate",
+       "allowFocus": false,
+       "timeoutMs": 15000,
+       "paint": true,
+       "report": true,
+       "expectGone": false,
+       "waitUntil": "load",
+       "tabId": 5
+      },
+      65.0
+     ]
+    ]
+   }
+  },
+  {
    "name": "test_args.py#0",
    "source": "test_args.py:56",
    "tool": "browser_action",
