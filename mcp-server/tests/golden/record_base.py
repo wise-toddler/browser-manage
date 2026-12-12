@@ -339,7 +339,7 @@ def record(work: str) -> int:
     print(f"contract check: {len(problems)} payload/budget difference(s)")
     for line in problems:
         print(f"  {line}")
-    return 0
+    return 1 if crashed else 0
 
 
 def verify(work: str) -> int:
