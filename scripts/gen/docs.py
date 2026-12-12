@@ -78,8 +78,10 @@ def py_summary(source: str) -> str:
 
 def test_listing(root: str = ROOT) -> list[tuple[str, str]]:
     """(target, path) for every test file, as `scripts/test.sh list` prints them."""
+    # LC_ALL=C: bash sorts glob matches by the locale's collation (macOS's en_US ignores punctuation, CI's C.UTF-8
+    # doesn't), so the table's order would depend on the machine
     out = subprocess.run(["bash", os.path.join(root, "scripts", "test.sh"), "list"], cwd=root, check=True,
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
     pairs = [line.split(" ", 1) for line in out.splitlines() if line.strip()]
     return [(target, path) for target, path in pairs]
 
