@@ -27,8 +27,9 @@ DOWNLOAD_MAX_BYTES = (64 * 1024 * 1024 - 64 * 1024) * 3 // 4
 # The cap in MB, rounded down, for the texts
 DOWNLOAD_MAX_MB = DOWNLOAD_MAX_BYTES * 10 // (1 << 20) / 10
 NAME_MAX = 120
-# Not allowed in a file name made from a server's or URL's name (path separators, Windows-reserved, control chars)
-UNSAFE_CHARS = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f]')
+# Not allowed in a file name made from a server's or URL's name (path separators, Windows-reserved, control chars, and
+# bidi controls, which can make "invoice<RLO>fdp.exe" display as "invoiceexe.pdf")
+UNSAFE_CHARS = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 # The built-in table only: every machine picks the same extension (system mime.types files differ)
 MIME_TYPES = mimetypes.MimeTypes()
 HTML_WARNING = "the server sent an HTML page; if you expected a file, the session may have expired"
