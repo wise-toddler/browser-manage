@@ -108,6 +108,17 @@ def check_tab_tools():
     assert rows == [{"handle": "stmt"}, {"handle": None}], rows
     out = asyncio.run(dispatch("browser_get_tabs_ext", {"profile": "p", "fields": "tab_id,colour"}))
     assert isinstance(out, Failed) and out[0].text.startswith("Error: unknown fields ['colour']"), out
+    # A url or title that isn't a string becomes '' (url_contains raised TypeError on url 5), here and in search_all_tabs
+    odd = [{"id": 3, "url": 5, "title": ["t"]}, {"id": 4, "url": "https://x.test/", "title": {"a": 1}}]
+    answers["getTabs"], saved = odd, answers["getTabs"]
+    rows = json.loads(asyncio.run(dispatch("browser_get_tabs_ext", {"profile": "p", "url_contains": "x.test", "title_contains": "", "fields": "tab_id,url,title"}))[0].text)
+    assert rows == [{"tab_id": 4, "url": "https://x.test/", "title": ""}], rows
+    assert tools.tabs.tab_list(odd)[0]["url"] == "" and tools.tabs.tab_list(odd)[0]["title"] == ""
+    tools.profiles.send_to_entry = lambda entry, action, payload, timeout=10: odd
+    found = json.loads(asyncio.run(dispatch("browser_search_all_tabs", {"query": "x.test"}))[0].text)
+    assert [t["tab_id"] for t in found] == [4], found
+    tools.profiles.send_to_entry = lambda entry, action, payload, timeout=10: current[0]
+    answers["getTabs"] = saved
 
     out = asyncio.run(dispatch("browser_open_tabs", {"profile": "p", "urls": ["https://a.test/", "https://b.test/", "bogus://x"], "timeout_ms": 5000}))
     assert not isinstance(out, Failed) and [c.text for c in out][0] == "Opened 2 tabs (1 refused)", out

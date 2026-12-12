@@ -93,10 +93,15 @@ def as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _str(value: Any) -> str:
+    """value when it is a string, else ''."""
+    return value if isinstance(value, str) else ""
+
+
 def tab_list(result: Any) -> list[Tab]:
     """A getTabs answer as tab dicts with an int id, string url and title, and groupInfo a dict or None (others dropped)."""
     # cast: the four fields Tab requires are set here; the rest pass through as the extension sent them
-    return [cast(Tab, {**t, "url": t.get("url") or "", "title": t.get("title") or "",
+    return [cast(Tab, {**t, "url": _str(t.get("url")), "title": _str(t.get("title")),
                        "groupInfo": t.get("groupInfo") if isinstance(t.get("groupInfo"), dict) else None})
             for t in as_list(result) if isinstance(t, dict) and isinstance(t.get("id"), int)]
 
