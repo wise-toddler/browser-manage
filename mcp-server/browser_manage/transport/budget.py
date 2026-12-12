@@ -34,9 +34,14 @@ def term_ms(term: str | dict[str, Any], payload: dict[str, Any]) -> float:
     v = payload.get(term["key"])
     if "limit" in term:
         lim = LIMITS[term["limit"]]
+        # nonPositive "default": a value <= 0 counts as the limit's value, as script.js clamps runScript's timeoutMs
+        if term.get("nonPositive") == "default" and not (_finite(v) and v > 0):
+            return lim["value"]
         return _clamp(v, lim["min"], lim["max"], lim["value"])
     if "upTo" in term:
-        return _clamp(v, 0, LIMITS[term["upTo"]]["value"], 0)
+        # Missing: 0 (BASE's `wait`), or the value of the limit `default` names
+        missing = LIMITS[term["default"]]["value"] if "default" in term else 0
+        return _clamp(v, 0, LIMITS[term["upTo"]]["value"], missing)
     return float(v) if _finite(v) else 0.0
 
 
