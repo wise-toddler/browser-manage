@@ -274,6 +274,7 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | tools package layout: import directions, a logic-free facade, dispatch's one tab_id check, ext_call results | `test_tools_layout.py` |
 | Rewrite contract sources (contract/*.json): generators, validator, timeout inequalities, generated JS/Python vs BASE | `extension/contract.test.mjs`, `test_gen_contract.py` |
 | Rewrite goldens recorded on 3.5.0: recorders replay every case, payloads and replies fit the contract | `test_golden_base.py` |
+| Rewrite extension goldens: BASE's dispatch on FakeChrome answers every one as recorded | `extension/golden.test.mjs` |
 | bm.py: every command once over the real tools, the extension faked | `test_bm.py` |
 | native-host/install.sh run with a throwaway HOME: the manifest it writes, a bad id and closed input refused | `test_install.py` |
 
