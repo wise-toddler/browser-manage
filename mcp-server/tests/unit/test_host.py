@@ -112,15 +112,18 @@ def deep_frame(rid: str) -> bytes:
 
 
 def check_link_deep_nesting() -> None:
-    """[H3] a reply nested deeper than json can recurse is logged and skipped like any undecodable frame; frames behind it drain."""
+    """[H3] a reply nested deeper than json can recurse never ends the drain: skipped and logged (3.9-3.13), or decoded whole (3.14+)."""
     lk, r, w = link()
     before = len(log_text().splitlines())
     lk.feed(deep_frame("s1-1") + frame({"id": "s1-2", "result": "after"}))
-    assert drain(lk) == [{"id": "s1-2", "result": "after"}]
-    assert len(log_text().splitlines()) > before, "the skipped frame is logged"
+    # Ids only: comparing a 100000-deep value would itself recurse
+    ids = [m.get("id") for m in drain(lk)]
+    assert ids in (["s1-2"], ["s1-1", "s1-2"]), ids
+    assert ids == ["s1-1", "s1-2"] or len(log_text().splitlines()) > before, "a skipped frame is logged"
     os.close(r)
     os.close(w)
-    print(f"PASS [H3] a reply nested {DEEP} deep is logged and skipped; the frame behind it still comes out")
+    how = "decoded" if ids[0] == "s1-1" else "logged and skipped"
+    print(f"PASS [H3] a reply nested {DEEP} deep is {how} under Python {sys.version.split()[0]}; the frame behind it still comes out")
 
 
 def check_link_corrupt_length() -> None:
