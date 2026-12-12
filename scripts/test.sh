@@ -5,13 +5,15 @@
 # process.env.CHROME is a Chrome test. Works with the stock macOS bash 3.2 and without GNU coreutils.
 # Env: CHROME=/path (else found), ALLOW_SKIP_CHROME=1 (no Chrome: skip that suite instead of failing),
 #      SKIP_TESTS="a.test.mjs ..." (basenames to skip, printed), PY39=/path (a Python 3.9 for py39),
-#      COVERAGE=1 (py under coverage.py, report + floor from mcp-server/.coveragerc)
+#      COVERAGE=1 (py under coverage.py, report + floor from mcp-server/.coveragerc; js/chrome: a c8 report of
+#      extension/src + preview.js from the node tests' V8 coverage, no floor)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 what="${1:-all}"
 RUFF_VERSION=0.17.7
 MYPY_VERSION=2.4.1
 TYPES_JSONSCHEMA_VERSION=4.26.0.20261006
+C8_VERSION=12.0.0
 run() { echo "== $*"; "$@"; }
 # run_in DIR CMD...: run CMD in DIR (a subshell, so the caller's directory stays)
 run_in() { (cd "$1" && shift && run "$@"); }
@@ -37,6 +39,25 @@ bounded() {
   fi
 }
 
+# One private dir for this run's temp files (the Python tests' TMPDIR, V8 coverage), removed when the run ends
+tmp_root=""
+scratch() {
+  # Under TMPDIR when set (macOS mktemp ignores it without a template)
+  if [[ -z $tmp_root ]]; then tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/bm-test.XXXXXX"); trap 'rm -rf "$tmp_root"' EXIT; fi
+  mkdir -p "$tmp_root/$1"
+}
+# COVERAGE=1 for node tests: each writes V8 coverage (child processes too), and c8 reports the extension's share
+node_coverage() {
+  [[ ${COVERAGE:-} == 1 ]] || return 0
+  scratch "v8-$1"
+  export NODE_V8_COVERAGE="$tmp_root/v8-$1"
+}
+node_coverage_report() {
+  [[ ${COVERAGE:-} == 1 ]] || return 0
+  unset NODE_V8_COVERAGE
+  check run npx --yes "c8@$C8_VERSION" report --temp-directory "$tmp_root/v8-$1" --include 'extension/src/**' --include extension/preview.js --reporter text
+}
+
 skipped() { [[ " ${SKIP_TESTS:-} " == *" $(basename "$1") "* ]] && echo "== SKIP $1 (SKIP_TESTS)"; }
 is_chrome_test() { grep -q 'process\.env\.CHROME' "$1"; }
 
@@ -51,6 +72,7 @@ if want lint; then
   else echo "== shellcheck not installed: skipped (CI runs it)"; fi
 fi
 if want js; then
+  node_coverage js
   n=0
   for t in extension/*.test.mjs extension/*.test.js; do
     is_chrome_test "$t" && continue
@@ -58,6 +80,7 @@ if want js; then
     check run bounded 60 node "$t"; n=$((n + 1))
   done
   ((n > 0)) || fail "no browserless node tests found"
+  node_coverage_report js
 fi
 if want chrome; then
   # Real headless Chrome; each test cleans up its own Chrome and temp profile (also on SIGTERM)
@@ -69,6 +92,7 @@ if want chrome; then
   if [[ -n ${CHROME:-} && -x $CHROME ]]; then
     export CHROME
     run "$CHROME" --version
+    node_coverage chrome
     n=0
     for t in extension/*.test.mjs extension/*.test.js; do
       is_chrome_test "$t" || continue
@@ -76,21 +100,15 @@ if want chrome; then
       check run bounded 180 node "$t"; n=$((n + 1))
     done
     ((n > 0)) || [[ -n ${SKIP_TESTS:-} ]] || fail "no Chrome tests found"
+    node_coverage_report chrome
   elif [[ ${ALLOW_SKIP_CHROME:-} == 1 ]]; then
     echo "== SKIP chrome suite: no Chrome found (ALLOW_SKIP_CHROME=1)"
   else
     fail "Chrome not found${CHROME:+ at $CHROME}: set CHROME=/path/to/chrome, or ALLOW_SKIP_CHROME=1 to skip the Chrome tests"
   fi
 fi
-# The Python tests' temp dirs (and a default TAB_MANAGER_DIR) go in one private dir, removed when the run ends
-py_tmp=""
-py_scratch() {
-  [[ -n $py_tmp ]] && return
-  # Under TMPDIR when set (macOS mktemp ignores it without a template)
-  py_tmp=$(mktemp -d "${TMPDIR:-/tmp}/bm-test.XXXXXX")
-  trap 'rm -rf "$py_tmp"' EXIT
-  export TMPDIR="$py_tmp"
-}
+# The Python tests' temp dirs (and a default TAB_MANAGER_DIR) go in the run's private dir
+py_scratch() { scratch py; export TMPDIR="$tmp_root/py"; }
 if want py; then
   py_scratch
   # TAB_MANAGER_DIR keeps the tests away from the live hosts' sockets and registry
