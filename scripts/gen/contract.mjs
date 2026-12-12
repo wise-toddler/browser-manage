@@ -235,7 +235,8 @@ function checkLimits(raw, lim, bad) {
     if (!/^[A-Z][A-Z0-9_]*$/.test(name)) bad(where, 'the name must be UPPER_SNAKE_CASE');
     const extra = Object.keys(entry).filter(k => !['value', 'min', 'max', 'doc'].includes(k));
     if (extra.length) bad(where, `unknown keys ${extra.join(', ')} (value, min, max, doc)`);
-    if (typeof entry.doc !== 'string' || !entry.doc.trim()) bad(where, 'needs a doc');
+    // One line: it becomes a // and # comment in the generated files
+    if (typeof entry.doc !== 'string' || !entry.doc.trim() || /[\r\n]/.test(entry.doc)) bad(where, 'needs a doc of one line');
     const r = lim[name];
     if ('min' in r && r.min > r.value) bad(where, `min ${r.min} is above value ${r.value}`);
     if ('max' in r && r.max < r.value) bad(where, `max ${r.max} is below value ${r.value}`);
