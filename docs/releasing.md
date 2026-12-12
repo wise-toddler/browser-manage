@@ -1,0 +1,25 @@
+# Releasing, and how a release is verified
+
+## Steps
+
+1. On a branch: bump `extension/manifest.json` (the only place the version lives) and rename "Unreleased" in
+   CHANGELOG.md to `## <version> (<date>)`. Open the PR; merge it once every CI job is green.
+2. Optional: write the release notes by hand as a draft first. A draft starts nothing, and the workflow keeps its notes:
+   `gh release create v<version> --draft --title v<version> --notes-file notes.md`. Without one, the workflow drafts
+   the release with that version's CHANGELOG.md section as its notes.
+3. Tag the merge commit on main and push the tag: `git tag v<version> <sha> && git push origin v<version>`.
+4. The Release workflow (`.github/workflows/release.yml`) runs on the tag push, in this order, and stops at the first
+   failure:
+   - the tag is `v` + the manifest's version, and CHANGELOG.md has that version's section;
+   - `scripts/test.sh all` on the tagged commit (lint, browserless JS, headless Chrome, the smoke test, Python, host.py
+     under Python 3.9);
+   - the extension zip is built, unzipped, and loaded into Chrome for Testing with the real native host
+     (`EXT_DIR=<unzipped>/extension scripts/test.sh smoke`): the files a user installs, not the source tree;
+   - the draft release gets the zip; the zip GitHub then serves is downloaded and compared byte for byte with the tested
+     one;
+   - only then is the draft published.
+
+A failed run leaves at most a draft, never a public release. Fix the cause on main, then move the tag
+(`git push --delete origin v<version>`, tag the fixed commit, push again) or re-run the job if the failure was not in
+the code. Never publish a release by hand: one published before its checks still gets the zip, with a warning in the
+run, but it was public before anything was checked.

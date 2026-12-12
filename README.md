@@ -267,8 +267,9 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 To add a tool: register the handler in `ACTIONS` (`extension/src/main.js`), add the `@tool` in `mcp-server/tools/`, add it to the
 table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `send_extension_command`
 the way `test_page_tools.py` does. A new test file goes in the table above too (test_contract.py checks every one is named).
-A release bumps `extension/manifest.json` and gives that version its CHANGELOG.md section; publishing the GitHub release runs
-every check and attaches the extension zip.
+A release bumps `extension/manifest.json` and gives that version its CHANGELOG.md section; pushing the tag `v<version>` runs
+every check, loads the unzipped extension zip with the native host, and only then drafts and publishes the GitHub release
+with the zip ([docs/releasing.md](docs/releasing.md)).
 
 ## License
 

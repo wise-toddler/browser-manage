@@ -87,7 +87,8 @@ browser-manage/
 ├── scripts/gen-page.mjs       # dev-only: writes extension/src/page.js from extension/page-src (--check: is it current?)
 ├── scripts/lint/              # pinned ESLint + config (no suppressed findings)
 ├── CHANGELOG.md               # one section per release; "Unreleased" on top
-└── .github/workflows/         # ci.yml (PRs, main, weekly), release.yml (on a published release: checks + extension zip)
+├── docs/releasing.md          # release steps and how a release is verified
+└── .github/workflows/         # ci.yml (PRs, main, weekly), release.yml (on a v* tag: checks, zip smoke-tested, draft, then publish)
 ```
 
 ### Adding New Features
@@ -111,7 +112,7 @@ browser-manage/
    `send_extension_command`, so tests that patch it there reach the call). Keep descriptions short: test_protocol caps all of tools/list at 18k chars. Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
 3. A default, range or timeout that both sides apply (a JS clamp and the Python schema/clamp) gets a check in
    `tests/test_extension_drift.py` (`check_defaults`/`check_clamps`)
-4. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|smoke|py|py39`; lint is ruff, mypy, ESLint and shellcheck). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself; name it in README's test table (test_contract checks). Waits in tests: a virtual clock in browserless JS tests, `time.monotonic()` with generous upper bounds in Python, never a bare sleep as synchronization. Note the change under "Unreleased" in CHANGELOG.md. Releases bump only `extension/manifest.json` (pyproject reads its version from there) and rename "Unreleased" to that version
+4. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|smoke|py|py39`; lint is ruff, mypy, ESLint and shellcheck). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself; name it in README's test table (test_contract checks). Waits in tests: a virtual clock in browserless JS tests, `time.monotonic()` with generous upper bounds in Python, never a bare sleep as synchronization. Note the change under "Unreleased" in CHANGELOG.md. Releases bump only `extension/manifest.json` (pyproject reads its version from there) and rename "Unreleased" to that version; then the pushed tag `v<version>` runs the release workflow, which publishes only after every check passed (docs/releasing.md; never publish by hand)
 5. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
 6. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate
 
