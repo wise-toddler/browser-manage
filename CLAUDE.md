@@ -60,7 +60,8 @@ browser-manage/
 │   ├── src/cdp.js             # the only module touching chrome.debugger: shared sessions (refcounted, idle detach, pin) + adapter
 │   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
 │   ├── src/keys.js            # pure key tables for CDP keyboard input
-│   ├── src/page.js            # self-contained in-page functions (serialized into tabs)
+│   ├── src/page.js            # GENERATED from page-src by scripts/gen-page.mjs (checked in, never edited by hand)
+│   ├── page-src/              # in-page functions (serialized into tabs) by caller; lib/: their shared helpers, written once
 │   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits
 │   ├── src/handles.js         # named tab handles (browser_tab); src/download.js: fetch with the page's session
 │   ├── src/{actions,capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
@@ -78,6 +79,7 @@ browser-manage/
 │   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all
 ├── scripts/test.sh            # every check, by target; CI runs the same targets
+├── scripts/gen-page.mjs       # dev-only: writes extension/src/page.js from extension/page-src (--check: is it current?)
 ├── scripts/lint/              # pinned ESLint + config (no suppressed findings)
 ├── CHANGELOG.md               # one section per release; "Unreleased" on top
 └── .github/workflows/         # ci.yml (PRs, main, weekly), release.yml (on a published release: checks + extension zip)
@@ -91,7 +93,9 @@ browser-manage/
    reads in `keys` (test_contract compares Python's payload keys with it). A new `browser_action` sub-action goes in
    `SUB_ACTIONS` (`src/actions.js`) with its traits on the entry: `input` (real CDP input), `tabLevel` (true only when it
    acts through `chrome.tabs` and needs no page), `navigation` (waits for the load) and `reported` (gets a change report);
-   registry.test checks every entry has them. Add it to the schema enum in `tools/actions.py` too (registry.test compares the two)
+   registry.test checks every entry has them. Add it to the schema enum in `tools/actions.py` too (registry.test compares the two).
+   Code that runs inside the page goes in `extension/page-src/` (a helper several functions share in `page-src/lib/`), then
+   `node scripts/gen-page.mjs` regenerates `extension/src/page.js`; call it with `pageCall(fn, ...args)` (cdp.js) or `inPage`
 2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). `schema()` refuses
    unknown arguments, `tools.prepare()` coerces shell-typed values by the schema, and `dispatch()` resolves handle names in `tab_id`/`tab_ids`, so
    handlers see ints. Keep descriptions short: test_protocol caps all of tools/list at 18k chars. Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)

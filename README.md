@@ -132,7 +132,9 @@ browser-manage/
 │   ├── manifest.json          # the only place the version lives (pyproject reads it from here)
 │   ├── src/main.js            # native port + the single action registry, ACTIONS (native + popup)
 │   ├── src/cdp.js             # the only module touching chrome.debugger: shared sessions (refcounted, idle detach, pin)
-│   ├── src/page.js            # self-contained in-page functions (serialized into tabs)
+│   ├── src/page.js            # GENERATED from page-src by scripts/gen-page.mjs (checked in): the in-page functions
+│   ├── page-src/              # the in-page functions' sources (serialized into tabs), one file per caller module;
+│   │                          #   lib/: the helpers they share (dom.js) and snapshotPage's units (snapshot.js)
 │   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
 │   ├── src/keys.js            # pure key tables for CDP keyboard input
 │   ├── src/actions.js         # click/type/key/scroll/navigate with real CDP input, the focus gate
@@ -168,6 +170,7 @@ browser-manage/
 │   │                          #   profile aliases are hard-coded at the top, untested
 │   └── tests/                 # plain scripts, one per area (see Development)
 ├── scripts/test.sh            # every check; CI runs the same targets
+├── scripts/gen-page.mjs       # dev-only: writes extension/src/page.js from extension/page-src (--check: is it current?)
 ├── scripts/lint/              # pinned ESLint (package-lock.json) and its config
 ├── CHANGELOG.md               # one section per release
 └── .github/workflows/         # ci.yml (every PR and push to main), release.yml (checks + extension zip on a release)
@@ -213,6 +216,12 @@ under `$TMPDIR`, removed at the end. No GNU coreutils needed: without `timeout` 
 subprocesses included) and prints the report; CI does this on Python 3.13, with the floor in `mcp-server/.coveragerc`.
 `COVERAGE=1` with `js` or `chrome` prints a c8 report of `extension/src` and the popup (no floor; page.js runs inside
 Chrome, so node doesn't see it). Every ESLint finding fails the lint target: none is suppressed.
+
+In-page functions (the ones serialized into tabs) are written in `extension/page-src/`, shared helpers once in
+`page-src/lib/`. `node scripts/gen-page.mjs` writes `extension/src/page.js` from them, each function with the helpers it
+uses copied into its body (executeScript and Runtime.evaluate send only a function's own source); the generated file is
+checked in, so the unpacked extension needs no build step, and `--check` (or page_gen.test) says when it is stale. Read and
+measure page-src: page.js repeats the helpers on purpose.
 
 Waits in browserless JS tests run on a virtual clock: call `useVirtualClock()` from `extension/virtual-clock.mjs` before
 importing the modules, and timers and `Date` advance 1ms per event-loop turn, so a 1s wait is measured exactly and takes no
