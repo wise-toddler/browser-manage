@@ -93,6 +93,18 @@ def check_search_names_failed_profiles() -> None:
     print("PASS [tool] search_all_tabs lists the profiles that failed (a success with errors), fails only when all did")
 
 
+def check_list_profiles_hides_wire_fields() -> None:
+    """[tool] list_profiles prints registry entries as BASE did: the D2 fields a new extension adds (ext_version, protocol) left out."""
+    base = [{"browser": "edge", "profile": "a1", "name": "work", "sock": "/x/a1.sock", "pid": 1, "last_seen": kit.CLOCK_TIME},
+            {"browser": "chrome", "profile": "b2", "name": None, "sock": "/x/b2.sock", "pid": 2, "last_seen": kit.CLOCK_TIME}]
+    entries = [{**base[0], "ext_version": "4.0.0", "protocol": 1}, base[1]]
+    content, failed = kit.run("browser_list_profiles", {}, kit.fake(profiles=entries))
+    assert not failed and content == [json.dumps(base, indent=2)], content
+    content, failed = kit.run("browser_list_profiles", {"profile": "work"}, kit.fake(profiles=entries))
+    assert not failed and json.loads(content[0]) == [base[0]], content
+    print("PASS [tool] list_profiles: entries as BASE printed them, without ext_version/protocol (also filtered by profile)")
+
+
 class Sheet:
     """A Google Sheet tab answering browser_sheets_write's steps: name box, Enter, editor, paste, read-back (by sheets.js function name)."""
 
@@ -271,6 +283,7 @@ def check_data_url_without_comma() -> None:
 def main() -> None:
     """Run every check."""
     kit.checks(check_grouped_kept, check_signin_by_segment, check_pr_status_via_gh, check_search_names_failed_profiles,
+               check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma)
 
