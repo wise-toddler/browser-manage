@@ -709,6 +709,20 @@ console.log('PASS expect: failure shape and key order, budget after the action, 
   assert.strictEqual(r.warning, `the click opened a alert dialog ("${'x'.repeat(120)}"), which blocks the page; answer it with action=dialog accept=true|false`);
   assert.deepStrictEqual(r.changed.js_dialog, { type: 'alert', message: `${'x'.repeat(79)}…` });
   emit(id, 'Page.javascriptDialogClosed');
+  // Once that dialog is answered (the press returns), the rest of the click isn't sent after it
+  id = newTab({ active: true });
+  let pressed;
+  tab(id).onCommand = (m, p) => {
+    if (m !== 'Input.dispatchMouseEvent' || p.type !== 'mousePressed') return undefined;
+    emit(id, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Go?' });
+    return new Promise(res => { pressed = () => res({}); });
+  };
+  r = await act(id, { action: 'click', selector: '#b' });
+  assert.match(r.warning, /^the click opened a confirm dialog/, show(r));
+  emit(id, 'Page.javascriptDialogClosed');
+  pressed();
+  await sleep(50);
+  assert.deepStrictEqual(mouse(id), ['mouseMoved', 'mousePressed'], 'the release went out after the dialog');
   // Typing stops at the key that raised it
   id = newTab({ active: true });
   tab(id).onCommand = (m, p) => {
