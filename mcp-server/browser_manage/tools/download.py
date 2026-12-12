@@ -30,7 +30,7 @@ NAME_MAX_BYTES = 255
 EXT_MAX = 16
 # Not allowed in a file name made from a server's or URL's name (path separators, Windows-reserved, control chars, and
 # bidi controls, which can make "invoice<RLO>fdp.exe" display as "invoiceexe.pdf")
-UNSAFE_CHARS = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f؜‎‏‪-‮⁦-⁩]')
+UNSAFE_CHARS = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 STAR_RE = re.compile(r"(?:^|;)\s*filename\*\s*=\s*([^;]+)", re.I)
 PLAIN_RE = re.compile(r'(?:^|;)\s*filename\s*=\s*("(?:[^"\\]|\\.)*"|[^;]*)', re.I)
 # The built-in table only: every machine picks the same extension (system mime.types files differ)
