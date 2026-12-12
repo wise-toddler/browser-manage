@@ -1,7 +1,10 @@
 // --- browser_action's input sub-actions (click, type, key, scroll): real CDP mouse/keyboard input through the
 // debugger (works on React-style apps), or synthetic DOM events where it can't run ---
-import { withDebugger, inPage, evalValue, isDebuggerUnavailable, unavailableReason } from './cdp.js';
-import { domAction, selectorCenter, focusForTyping, describePoint } from './page.js';
+import { withDebugger, inPage, evalValue, pageCall, isDebuggerUnavailable, unavailableReason } from './cdp.js';
+import {
+  domAction, selectorCenter, focusForTyping, describePoint, activeEditable, markEditor, inEditor, clearEditorMark, resetInputCounter,
+  inputCount,
+} from './page.js';
 import { sleep, isTimeout, TimeoutError, tabUrl, isPainting } from './util.js';
 import { notFound } from './read.js';
 import { isVisibleMode } from './visible.js';
@@ -17,29 +20,6 @@ const REFOCUS_TRIES = 6, REFOCUS_POLL_MS = 100;
 // Where a scroll without x/y or selector turns the wheel (viewport CSS px)
 const WHEEL_X = 400, WHEEL_Y = 300;
 const MS_PER_S = 1000;
-
-// In-page snippets, evaluated as strings: built here from shared parts, each still one self-contained expression
-// The focused element, followed into open shadow roots, as `a`
-const DEEP_ACTIVE = 'let a = document.activeElement; '
-  + 'while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;';
-// `a` takes text. An iframe counts: its document can't be inspected from here
-const A_EDITABLE = "!!a && (a.tagName === 'IFRAME' || a.isContentEditable "
-  + "|| (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled))";
-const CLEAR_EDITOR_MARK = "document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));";
-// Counts trusted input events reaching the page, so type can tell when its text went nowhere
-const INPUT_COUNTER = `(() => { if (!window.__bmInputs) { window.__bmInputs = { n: 0 }; `
-  + "addEventListener('input', e => { if (e.isTrusted) window.__bmInputs.n++; }, true); } window.__bmInputs.n = 0; return 0; })()";
-const INPUT_COUNT = 'window.__bmInputs ? window.__bmInputs.n : -1';
-// Whether the focused element takes text
-const ACTIVE_EDITABLE = `(() => { ${DEEP_ACTIVE} return ${A_EDITABLE}; })()`;
-// Marks the editor that typing starts in; IN_EDITOR: focus is inside it, or on any other editable field
-const MARK_EDITOR = `(() => { ${CLEAR_EDITOR_MARK} ${DEEP_ACTIVE}
-  if (!a) return false; let root = a; for (let e = a; e; e = e.parentElement) if (e.isContentEditable) root = e;
-  root.setAttribute('data-bm-typing', '1'); return true; })()`;
-const IN_EDITOR = `(() => { ${DEEP_ACTIVE}
-  const root = document.querySelector('[data-bm-typing]');
-  if (root && a && (root === a || root.contains(a))) return true;
-  return ${A_EDITABLE}; })()`;
 
 const SHORTCUT_RISK = 'typing would press keys on the page itself, and many sites map single keys to shortcuts '
   + '(Gmail: e archives, # deletes). Pass selector/ref for the field, or use key for a deliberate shortcut';
@@ -112,7 +92,7 @@ async function viaDebugger(tabId, q, cmd, stop) {
   // guarded like hidden keys and gets frames pumped around it.
   // Visible mode streams frames for the tab, so its clicks and scrolls go in as real input (isTrusted) instead.
   if (hidden && !isVisibleMode(tabId) && driver.domWhenHidden(q)) {
-    const r = await evalValue(cmd, `(${domAction})(${JSON.stringify(q)})`, { userGesture: true });
+    const r = await evalValue(cmd, pageCall(domAction, q), { userGesture: true });
     return domResult(tabId, q, r, 'dom-fallback (tab hidden)');
   }
   // Editors check that their document has focus before taking input; a hidden tab's document doesn't. It stays
@@ -148,7 +128,7 @@ export function guardedInput(cmd, hidden, stop) {
 // something else is on top there
 async function aimPoint({ q, cmd }, onTop = false) {
   if (!q.selector) return { x: q.x, y: q.y };
-  const c = await evalValue(cmd, `(${selectorCenter})(${JSON.stringify(q.selector)})`);
+  const c = await evalValue(cmd, pageCall(selectorCenter, q.selector));
   if (!c) return { error: notFound(q) };
   // A real click goes to whatever is on top at that point: when that isn't the target (a modal not open yet, an
   // overlay, the target off-screen) it would land on something else, on X a feed post. Refuse instead
@@ -169,7 +149,7 @@ async function aimTyping({ q, cmd, hidden }) {
   if (!q.selector) return {};
   const end = Date.now() + TYPE_READY_MS;
   for (;;) {
-    const f = await evalValue(cmd, `(${focusForTyping})(${JSON.stringify(q.selector)})`);
+    const f = await evalValue(cmd, pageCall(focusForTyping, q.selector));
     if (f.found && f.focused && f.editable) return {};
     if (Date.now() > end) {
       if (!f.found) return { error: notFound(q) };
@@ -184,7 +164,7 @@ async function aimTyping({ q, cmd, hidden }) {
 // key goes to the focused element too: a target given by selector/ref is focused first
 async function aimKey({ q, cmd }) {
   if (!q.selector) return {};
-  const f = await evalValue(cmd, `(${domAction})(${JSON.stringify({ action: 'focus', selector: q.selector })})`);
+  const f = await evalValue(cmd, pageCall(domAction, { action: 'focus', selector: q.selector }));
   return f === 'ok' ? {} : { error: notFound(q) };
 }
 
@@ -200,7 +180,7 @@ async function clickAt({ tabId, q, cmd, hidden, input }, { x, y }) {
     return settled(tabId, q, { at });
   }
   // What's under the point in this tab's own layout: x,y read off another view can land beside the target
-  const hit = await evalValue(cmd, `(${describePoint})(${JSON.stringify(x)}, ${JSON.stringify(y)})`);
+  const hit = await evalValue(cmd, pageCall(describePoint, x, y));
   // real=true on a hidden tab: hit-testing needs a frame, so pump one first (guarded, no retry). Press and
   // release go back to back: a pump in between re-lays-out the page (the capture), and on X the release then
   // hit another element, so the click went to their common ancestor instead of the button
@@ -217,10 +197,10 @@ async function wheel({ tabId, q, cmd }, { x, y }) {
 
 // q.text was checked by validateAction (actions.js) before anything was sent
 async function typeText({ tabId, q, cmd, hidden, input }) {
-  if (!(await evalValue(cmd, ACTIVE_EDITABLE))) return { error: `type: no editable field has focus; ${SHORTCUT_RISK}. Nothing was typed` };
+  if (!(await evalValue(cmd, pageCall(activeEditable)))) return { error: `type: no editable field has focus; ${SHORTCUT_RISK}. Nothing was typed` };
   // The editor typing starts in (outermost contenteditable around the focus, else the field): rich editors
   // (X's Draft.js) re-render on Enter, so focus inside it again counts as still in the field
-  await evalValue(cmd, MARK_EDITOR);
+  await evalValue(cmd, pageCall(markEditor));
   try {
     if (q.clear) {
       // Select what's in the field first so the text replaces it (Cmd/Ctrl+A, with the editing command spelled out)
@@ -228,17 +208,17 @@ async function typeText({ tabId, q, cmd, hidden, input }) {
       await input('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...sel, commands: ['selectAll'] }, 'type');
       await input('Input.dispatchKeyEvent', { type: 'keyUp', ...sel }, 'type');
     }
-    await evalValue(cmd, INPUT_COUNTER);
+    await evalValue(cmd, pageCall(resetInputCounter));
     // Let a hidden app run what it queued for the next frame before the first keystroke
     if (hidden) await pumpFrames(cmd, 1);
     const stopped = await typeChars(cmd, hidden, input, [...q.text]);
     if (stopped) return stopped;
     const mode = hidden ? { mode: 'cdp (tab hidden)' } : {};
-    if (/[^\n]/.test(q.text) && (await evalValue(cmd, INPUT_COUNT)) === 0) return settled(tabId, q, { ...mode, warning: NO_INPUT_WARNING });
+    if (/[^\n]/.test(q.text) && (await evalValue(cmd, pageCall(inputCount))) === 0) return settled(tabId, q, { ...mode, warning: NO_INPUT_WARNING });
     return settled(tabId, q, mode);
   } finally {
     // Every way out, errors included: the editor mark must not stay on the page (short: the tab may be stuck)
-    await cmd('Runtime.evaluate', { expression: CLEAR_EDITOR_MARK }, HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
+    await cmd('Runtime.evaluate', { expression: pageCall(clearEditorMark) }, HIDDEN_KEY_TIMEOUT_MS).catch(() => {});
   }
 }
 
@@ -278,7 +258,7 @@ async function typeChar(input, ch) {
 // and refocus a moment later, so this waits a little
 async function backInField(cmd, hidden) {
   for (let i = 0; i < REFOCUS_TRIES; i++) {
-    if (await evalValue(cmd, IN_EDITOR)) return true;
+    if (await evalValue(cmd, pageCall(inEditor))) return true;
     if (hidden) await pumpFrames(cmd, 1);
     await sleep(REFOCUS_POLL_MS);
   }

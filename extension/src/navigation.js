@@ -5,6 +5,7 @@ import { sleep, focusBlocked, stillLoading, tabUrl } from './util.js';
 import { waitLoaded } from './observe.js';
 import { answerDialog } from './dialog.js';
 import { actionTimeout } from './limits.js';
+import { historyGo } from './page.js';
 
 // Right after the request the status can still read 'complete' for the page being left
 const NAV_COMMIT_MS = 300;
@@ -62,7 +63,7 @@ export async function goHistory(tabId, p) {
     if (!/cannot find a (next|previous) page in history/i.test(e?.message || '')) throw e;
     const [r] = await chrome.scripting.executeScript({
       target: { tabId },
-      func: n => ((n < 0 ? navigation.canGoBack : navigation.canGoForward) ? (history.go(n), true) : false),
+      func: historyGo,
       args: [step],
     }).catch(() => [null]);
     if (!r?.result) throw e; // really nothing to go to (or a page that can't be scripted)
