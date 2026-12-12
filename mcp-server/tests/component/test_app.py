@@ -14,6 +14,8 @@ from typing import Any
 import kit
 
 from browser_manage import app  # noqa: E402
+from browser_manage.core.clock import SYSTEM  # noqa: E402
+from browser_manage.transport.client import ExtensionClient  # noqa: E402
 
 BASE_LIST = os.path.join(kit.HERE, "tools_list.base.json")
 TAB = {"id": 5, "windowId": 1, "title": "Docs", "url": "https://docs.example.com/a", "groupId": -1}
@@ -94,6 +96,17 @@ def check_is_error_from_failed() -> None:
     print("PASS [AP] isError exactly for Failed content: extension errors (flags kept) and unknown tools")
 
 
+async def refused_now(server: Any) -> tuple[list[Any], bool] | None:
+    """One more call's result when it came back at once (a refusal does), None when it was taken (it would block)."""
+    task = asyncio.create_task(call(server, "browser_get_tabs_ext", {"profile": "work"}))
+    for _ in range(3):
+        await asyncio.sleep(0)
+    if task.done():
+        return task.result()
+    task.cancel()
+    return None
+
+
 async def fill(server: Any, n: int) -> list[asyncio.Task[Any]]:
     """n calls started, each holding a slot once it has run to its first await."""
     tasks = [asyncio.create_task(call(server, "browser_get_tabs_ext", {"profile": "work"})) for _ in range(n)]
@@ -102,15 +115,17 @@ async def fill(server: Any, n: int) -> list[asyncio.Task[Any]]:
     return tasks
 
 
-async def over_capacity() -> None:
+async def over_capacity(blocker: Blocker) -> None:
     """Fill every slot, then one more is refused at once; all finish once released."""
-    blocker = Blocker()
     server = served(kit.fake(("getTabs", blocker)))
     tasks = await fill(server, SLOTS)
-    assert await asyncio.to_thread(blocker.all_in.wait, 120), "the workers never started"
-    extra = await call(server, "browser_get_tabs_ext", {"profile": "work"})
-    assert extra == (REFUSAL, True), extra
-    blocker.gate.set()
+    try:
+        assert await asyncio.to_thread(blocker.all_in.wait, 120), "the workers never started"
+        extra = await refused_now(server)
+        assert extra == (REFUSAL, True), extra
+    finally:
+        # A failed check must not leave the pool's threads waiting at the gate
+        blocker.gate.set()
     done = await asyncio.gather(*tasks)
     assert all(not failed for _, failed in done), done[:2]
     assert (await call(server, "browser_get_tabs_ext", {"profile": "work"}))[1] is False
@@ -118,13 +133,12 @@ async def over_capacity() -> None:
 
 def check_over_capacity() -> None:
     """[AP1] past TOOL_WORKERS running + TOOL_QUEUE waiting, a call is refused at once with BASE's retryable text; the rest complete."""
-    asyncio.run(over_capacity())
+    asyncio.run(over_capacity(Blocker()))
     print(f"PASS [AP1] {app.TOOL_WORKERS} running + {app.TOOL_QUEUE} waiting: the next call is refused at once (retryable), the others complete")
 
 
-async def cancelled_slot() -> None:
+async def cancelled_slot(blocker: Blocker) -> None:
     """A cancelled waiting call gives its slot back at once; once a cancelled running one ends, the whole capacity is back."""
-    blocker = Blocker()
     server = served(kit.fake(("getTabs", blocker)))
     tasks = await fill(server, SLOTS)
     assert await asyncio.to_thread(blocker.all_in.wait, 120), "the workers never started"
@@ -139,7 +153,7 @@ async def cancelled_slot() -> None:
         await asyncio.sleep(0)
     assert not again.done(), f"refused although a cancelled waiting call had freed its slot: {again.result()}"
     # The cancelled running call still holds its thread, so its slot too: the pool is full again
-    assert await call(server, "browser_get_tabs_ext", {"profile": "work"}) == (REFUSAL, True)
+    assert await refused_now(server) == (REFUSAL, True), "a cancelled call still running gave its slot back early"
     blocker.gate.set()
     rest = await asyncio.gather(*tasks[1:-1], again)
     assert all(not failed for _, failed in rest) and tasks[0].cancelled() and tasks[-1].cancelled(), rest[:2]
@@ -152,20 +166,33 @@ async def cancelled_slot() -> None:
         blocker.inside = blocker.left = 0
     tasks = await fill(server, SLOTS)
     assert all(not t.done() for t in tasks), [t.result() for t in tasks if t.done()][:1]
-    assert await call(server, "browser_get_tabs_ext", {"profile": "work"}) == (REFUSAL, True)
+    assert await refused_now(server) == (REFUSAL, True), "more calls taken than the pool's capacity"
     blocker.gate.set()
     await asyncio.gather(*tasks)
 
 
 def check_cancel_returns_slot() -> None:
     """[AP2] a cancelled call returns its slot (at once when it was waiting, when its thread ends when it ran): no slot leaks."""
-    asyncio.run(cancelled_slot())
+    blocker = Blocker()
+    try:
+        asyncio.run(cancelled_slot(blocker))
+    finally:
+        # A failed check must not leave the pool's threads waiting at the gate
+        blocker.gate.set()
     print("PASS [AP2] cancelled calls give their slots back (a waiting one at once, a running one when its thread ends); capacity restored")
+
+
+def check_real_wiring() -> None:
+    """[AP] [D11] app's own context: the real ExtensionClient on this run dir with the server's version (the skew hint on), the system clock."""
+    ctx = app.make_context("9.9.9")
+    assert isinstance(ctx.ext, ExtensionClient) and ctx.ext.server_version == "9.9.9", vars(ctx.ext)
+    assert ctx.ext.run_dir == kit.RUN and ctx.files.run_dir == kit.RUN and ctx.clock is SYSTEM, (ctx.ext.run_dir, ctx.files.run_dir)
+    print("PASS [AP] [D11] make_context wires ExtensionClient (server version set: D11's hint), the run dir and the system clock")
 
 
 def main() -> None:
     """Run every check."""
-    kit.checks(check_tools_list, check_is_error_from_failed, check_over_capacity, check_cancel_returns_slot)
+    kit.checks(check_tools_list, check_is_error_from_failed, check_over_capacity, check_cancel_returns_slot, check_real_wiring)
 
 
 if __name__ == "__main__":

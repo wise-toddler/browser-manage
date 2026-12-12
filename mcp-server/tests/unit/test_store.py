@@ -120,7 +120,7 @@ def check_no_overwrite_without_flag() -> None:
 
 
 def check_fifo_never_hangs() -> None:
-    """[F5/F6] a FIFO at the path is refused at once (O_NONBLOCK: no reader needed), never waited on."""
+    """[F5] [F6] a FIFO at the path is refused at once (O_NONBLOCK: no reader needed), never waited on."""
     d = tempfile.mkdtemp()
     fifo = os.path.join(d, "fifo")
     os.mkfifo(fifo)
@@ -130,7 +130,7 @@ def check_fifo_never_hangs() -> None:
     # A ceiling far past the failure mode (a blocking open never returns), not a timing assertion
     t.join(30)
     assert out and (out[0] or "").startswith("Error:"), f"write_out on a FIFO without a reader {'blocked' if not out else out}"
-    print("PASS [F5/F6] a FIFO is refused without waiting for a reader")
+    print("PASS [F5] [F6] a FIFO is refused without waiting for a reader")
 
 
 def check_irregular_and_hard_links() -> None:
@@ -272,14 +272,14 @@ def check_prune() -> None:
 
 
 def check_new_tmp_file() -> None:
-    """[F7/F9] new_tmp_file makes an empty 0600 file named prefix<random>suffix in the private run dir."""
+    """[F7] [F9] new_tmp_file makes an empty 0600 file named prefix<random>suffix in the private run dir."""
     files = RunDirFiles(kit.RUN, clock=fakes.FakeClock())
     a, b = files.new_tmp_file("tab-manager-shot-5-1-", ".jpg"), files.new_tmp_file("tab-manager-shot-5-1-", ".jpg")
     for p in (a, b):
         assert os.path.dirname(p) == kit.RUN and os.path.basename(p).startswith("tab-manager-shot-5-1-") and p.endswith(".jpg"), p
         assert os.path.getsize(p) == 0 and mode(p) == 0o600 and stat.S_ISREG(os.lstat(p).st_mode), p
     assert a != b
-    print("PASS [F7/F9] new_tmp_file: distinct empty 0600 files in the run dir, named prefix<random>suffix")
+    print("PASS [F7] [F9] new_tmp_file: distinct empty 0600 files in the run dir, named prefix<random>suffix")
 
 
 def main() -> None:

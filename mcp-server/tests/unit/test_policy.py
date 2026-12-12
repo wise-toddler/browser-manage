@@ -148,7 +148,7 @@ def check_inode_walk() -> None:
 
 
 def check_out_path_error() -> None:
-    """[F1-F3] out_path_error: relative or missing folder, an existing file without overwrite, and the policy, as BASE's texts."""
+    """[F1] [F2] [F3] out_path_error: relative or missing folder, an existing file without overwrite, and the policy, as BASE's texts."""
     d = tempfile.mkdtemp()
     existing = os.path.join(d, "have.json")
     with open(existing, "w", encoding="utf-8") as f:
@@ -161,7 +161,7 @@ def check_out_path_error() -> None:
         assert out_path_error(existing, kit.RUN, True) is None and out_path_error(os.path.join(d, "new.json"), kit.RUN) is None
         hidden = os.path.join(d, ".x.json")
         assert out_path_error(hidden, kit.RUN, True) == f"Error: refusing to write {hidden}: it is hidden or inside a hidden folder (a path part starts with '.')"
-    print("PASS [F1-F3] out_path_error: BASE's texts for relative, missing folder, existing without overwrite, refused by the policy")
+    print("PASS [F1] [F2] [F3] out_path_error: BASE's texts for relative, missing folder, existing without overwrite, refused by the policy")
 
 
 def check_upload_reads_too() -> None:

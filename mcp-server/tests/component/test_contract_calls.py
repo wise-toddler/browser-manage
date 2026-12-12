@@ -146,7 +146,7 @@ class Recorder(fakes.FakeExtension):
 
 
 def check_odd_answers_sweep() -> None:
-    """[CT4/PV3] every registered tool, every odd answer: contract payloads only, text back (no exception), no page text on stderr."""
+    """[CT4] [PV3] every registered tool, every odd answer: contract payloads only, text back (no exception), no page text on stderr."""
     bad, calls = [], 0
     work = {"browser": "edge", "profile": "00e13ed7", "name": "work", "sock": os.path.join(kit.RUN, "s.sock"), "pid": 1, "last_seen": kit.CLOCK_TIME}
     for value in ODD:
@@ -165,7 +165,7 @@ def check_odd_answers_sweep() -> None:
                 bad.append(f"{name}: page text on stderr: {err.getvalue()[-300:]}")
     assert not bad, "\n".join(bad[:30])
     assert calls > len(kit.REGISTRY), calls
-    print(f"PASS [CT4/PV3] {len(kit.REGISTRY)} tools x {len(ODD)} odd answers ({calls} calls): every payload in contract, no exception, "
+    print(f"PASS [CT4] [PV3] {len(kit.REGISTRY)} tools x {len(ODD)} odd answers ({calls} calls): every payload in contract, no exception, "
           "no page text on stderr")
 
 

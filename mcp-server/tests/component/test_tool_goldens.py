@@ -197,7 +197,7 @@ def check_sheets_translation() -> None:
 
 
 def check_replay() -> None:
-    """[golden] PL2/TR3: every tool golden replays identically through run_tool (content, isError, calls and waits, files, gh, profiles)."""
+    """[PL2] [TR3] every tool golden replays identically through run_tool (content, isError, calls and waits, files, gh, profiles)."""
     cases = golden.load_cases()
     tmp = tempfile.mkdtemp(prefix="g")
     home = os.path.realpath(os.path.expanduser("~"))
@@ -226,7 +226,7 @@ def check_replay() -> None:
         print(f"differ as tests/golden/CHANGES.md approves: {', '.join(approved)}")
     ran = len(cases) - len(skipped)
     assert not bad, f"{len(bad)} of {ran} tool goldens differ"
-    print(f"PASS [golden] {ran - len(approved)} of {ran} tool goldens replay identically through run_tool ({isolated} in a process of their own)")
+    print(f"PASS [PL2] [TR3] {ran - len(approved)} of {ran} tool goldens replay identically through run_tool ({isolated} in a process of their own)")
 
 
 def main() -> None:
