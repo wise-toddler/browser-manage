@@ -316,6 +316,18 @@ try {
   assert(r.ok && textRead > 0 && textRead < 12e6, JSON.stringify({ ...r, textRead }));
   assert.strictEqual(await evaluate('window.needle'), 1);
   await evaluate("document.getElementById('big').remove(), 1");
+  // Which element a text click picks: the exact text over a longer one holding it ("Save" over "Save draft", which comes
+  // first), and of two exact matches the visible one (a hidden "Save" comes first)
+  await evaluate(`document.body.insertAdjacentHTML('beforeend', '<div id="savebar"><button id="sd">Save draft</button><div style="display:none"><button id="sh">Save</button></div> <button id="sv">Save</button></div>');
+    window.saveHits = []; for (const b of document.querySelectorAll('#savebar button')) b.addEventListener('click', () => window.saveHits.push(b.id)); 1`);
+  r = await doAction(TAB, { action: 'click', text: 'Save', wait: 0 }, native);
+  assert(r.ok, JSON.stringify(r));
+  assert.strictEqual(await settles("window.saveHits.join(',')", 'sv'), 'sv');
+  // Only a longer text holds it: that one
+  r = await doAction(TAB, { action: 'click', text: 'save dra', wait: 0 }, native);
+  assert(r.ok, JSON.stringify(r));
+  assert.strictEqual(await settles("window.saveHits.join(',')", 'sv,sd'), 'sv,sd');
+  await evaluate("document.getElementById('savebar').remove(), 1");
   // no target at all, or one that resolves to <body>: refused instead of an ok for nothing
   assert.match((await doAction(TAB, { action: 'click', wait: 0 }, native)).error, /click needs a target/);
   assert.match(await evaluate(`document.activeElement.blur(), (${domAction})(${JSON.stringify({ action: 'click', x: 1, y: 2000 })})`), /no element|nothing clickable/);
