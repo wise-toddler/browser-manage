@@ -39,6 +39,9 @@ SNAPSHOT_MAX_BYTES = 1 << 20
 # and the temp file of an atomic overwrite
 _RANDOM_NAME = re.compile(r"(tab-manager-(?:shot|rec)-\d+-(?:p<pid>-|\d+-))[a-z0-9_]{8}")
 _PID = re.compile(r"(tab-manager-rec-\d+-p)\d+-")
+# Python's own binascii error text differs between versions (3.10: 'Non-base64 digit found', 3.13: 'Only base64 data
+# is allowed'): the detail after BASE's fixed prefix is a placeholder
+_BINASCII = re.compile(r"(isn't valid base64: )(?:Only base64 data is allowed|Non-base64 digit found|[^;]*padding[^;]*)(;)")
 
 
 # Strings this long are stored as {"$repeat": unit, "times": n, "tail": rest} when they repeat a short unit (size tests)
@@ -119,6 +122,7 @@ def normalize(value: Any, dirs: dict[str, str]) -> Any:
             if real:
                 value = value.replace(real, ph)
         value = _PID.sub(r"\1<pid>-", value)
+        value = _BINASCII.sub(r"\1<binascii>\2", value)
         return _RANDOM_NAME.sub(r"\1<rand>", value)
     if isinstance(value, list):
         return [normalize(v, dirs) for v in value]

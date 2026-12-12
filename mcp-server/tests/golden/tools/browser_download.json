@@ -1198,7 +1198,7 @@
    ],
    "expect": {
     "content": [
-     "Error: the file data isn't valid base64: Only base64 data is allowed; nothing written"
+     "Error: the file data isn't valid base64: <binascii>; nothing written"
     ],
     "is_error": true,
     "calls": [
