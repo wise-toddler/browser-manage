@@ -23,12 +23,15 @@ let reconnectTimer = null;
 const RECONNECT_MIN_MS = 2000, RECONNECT_MAX_MS = 30000;
 let reconnectDelay = RECONNECT_MIN_MS;
 
-// Every action is { inPage, run }. run(payload, ctx): ctx.source is 'native' (an agent via the host) or 'popup' (a
-// human, via an extension page); ctx.sender is the runtime sender for popup calls. inPage: the action works inside
-// the tab's page (page scripts or the debugger), so dispatch first refuses a browser page (it would only hit the
-// browser's refusal, or hang) and loads a never-loaded or discarded tab (ensureLoaded); true, false, or a function of
-// the payload.
-// Every entry declares it (registry.test checks)
+// Every action is { inPage, run }, plus keys where run passes the payload on whole. run(payload, ctx): ctx.source is
+// 'native' (an agent via the host) or 'popup' (a human, via an extension page); ctx.sender is the runtime sender for
+// popup calls. inPage: the action works inside the tab's page (page scripts or the debugger), so dispatch first
+// refuses a browser page (it would only hit the browser's refusal, or hang) and loads a never-loaded or discarded tab
+// (ensureLoaded); true, false, or a function of the payload. Every entry declares it (registry.test checks).
+// keys: every payload key the handler reads, for a handler that hands the payload on (`p` rather than `p.<key>`):
+// mcp-server/tests/test_contract.py checks each key Python sends against them (and against the p.<key> reads of the
+// other handlers), so a misspelt key fails a test instead of being dropped silently. Literal strings only (it parses
+// them)
 export const ACTIONS = {
   // native + popup
   ping: { inPage: false, run: () => 'pong' },
@@ -40,13 +43,25 @@ export const ACTIONS = {
   getTabMetrics: { inPage: true, run: p => getTabMemoryViaDebugger(p.tabId, true) },
   closeTabs: { inPage: false, run: p => closeTabs(p.tabIds) },
   // browser_action: in the page, except its tab-level sub-actions (navigate, back, forward, activate)
-  action: { inPage: p => !isTabLevel(p.action), run: (p, ctx) => doAction(p.tabId, p, ctx) },
-  screenshot: { inPage: true, run: p => screenshotTab(p.tabId, p) },
+  action: {
+    inPage: p => !isTabLevel(p.action),
+    keys: ['tabId', 'action', 'x', 'y', 'selector', 'ref', 'text', 'clear', 'key', 'url', 'deltaX', 'deltaY', 'double', 'button',
+      'real', 'hard', 'accept', 'ms', 'method', 'wait', 'allowFocus',
+      'timeoutMs', 'paint', 'report', 'waitUntil', 'expectText', 'expectSelector', 'expectUrl', 'expectGone'],
+    run: (p, ctx) => doAction(p.tabId, p, ctx),
+  },
+  screenshot: {
+    inPage: true,
+    keys: ['tabId', 'fullPage', 'format', 'quality', 'selector', 'ref', 'clip', 'tileY'],
+    run: p => screenshotTab(p.tabId, p),
+  },
   runScript: { inPage: true, run: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full) }, // full: no result cap (out_path)
   getScriptInfo: { inPage: false, run: () => getScriptInfo() },
   openTabs: {
     inPage: false,
-    run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active, { waitUntil: p.waitUntil, timeoutMs: p.timeoutMs }),
+    keys: ['urls', 'active', 'allowFocus', 'waitUntil', 'timeoutMs'],
+    run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true'))
+      || openTabs(p.urls, p.active, { waitUntil: p.waitUntil, timeoutMs: p.timeoutMs }),
   },
   createGroup: { inPage: false, run: p => createGroup(p.name, p.color, p.tabIds) },
   addToGroup: { inPage: false, run: p => addToGroup(p.groupId, p.tabIds) },
@@ -66,23 +81,52 @@ export const ACTIONS = {
     },
   },
   // page reading, wait_for, upload
-  readPage: { inPage: true, run: p => readPage(p.tabId, p) },
+  readPage: { inPage: true, keys: ['tabId', 'filter', 'maxChars', 'ref'], run: p => readPage(p.tabId, p) },
   findInPage: { inPage: true, run: p => findInPage(p.tabId, p.query) },
-  getPageText: { inPage: true, run: p => getPageText(p.tabId, p) },
-  waitFor: { inPage: true, run: p => waitFor(p.tabId, p) },
+  getPageText: {
+    inPage: true,
+    keys: ['tabId', 'selector', 'ref', 'offset', 'maxChars', 'timeoutMs'],
+    run: p => getPageText(p.tabId, p),
+  },
+  waitFor: {
+    inPage: true,
+    keys: ['tabId', 'selector', 'ref', 'text', 'urlContains', 'gone', 'timeoutMs', 'paint'],
+    run: p => waitFor(p.tabId, p),
+  },
   // with browser_action's change report and expect_* (actions.js)
-  uploadFiles: { inPage: true, run: p => uploadReported(p.tabId, p) },
+  uploadFiles: {
+    inPage: true,
+    keys: ['tabId', 'selector', 'ref', 'paths', 'files',
+      'timeoutMs', 'paint', 'report', 'waitUntil', 'expectText', 'expectSelector', 'expectUrl', 'expectGone'],
+    run: p => uploadReported(p.tabId, p),
+  },
   // console/network capture
-  debugCapture: { inPage: true, run: p => debugCapture(p.tabId, p) },
-  readConsole: { inPage: true, run: p => readConsole(p.tabId, p) },
-  readNetwork: { inPage: true, run: p => readNetwork(p.tabId, p) },
+  debugCapture: { inPage: true, keys: ['tabId', 'mode', 'reload', 'durationMs'], run: p => debugCapture(p.tabId, p) },
+  readConsole: {
+    inPage: true,
+    keys: ['tabId', 'pattern', 'onlyErrors', 'limit', 'clear', 'pageOnly'],
+    run: p => readConsole(p.tabId, p),
+  },
+  readNetwork: {
+    inPage: true,
+    keys: ['tabId', 'urlPattern', 'onlyFailed', 'limit', 'clear', 'requestId', 'full'],
+    run: p => readNetwork(p.tabId, p),
+  },
   // viewport / device emulation
-  setViewport: { inPage: true, run: p => setViewport(p.tabId, p) },
+  setViewport: {
+    inPage: true,
+    keys: ['tabId', 'width', 'height', 'dpr', 'mobile', 'reset'],
+    run: p => setViewport(p.tabId, p),
+  },
   // named tab handles (handles.js): browser_tab, and a name in another tool's tab_id
-  tabHandle: { inPage: false, run: p => tabHandle(p) },
-  resolveTab: { inPage: false, run: p => resolveTab(p) },
+  tabHandle: {
+    inPage: false,
+    keys: ['op', 'name', 'url', 'match', 'group', 'color', 'tabId', 'open', 'waitUntil', 'timeoutMs', 'paint'],
+    run: p => tabHandle(p),
+  },
+  resolveTab: { inPage: false, keys: ['name'], run: p => resolveTab(p) },
   // fetch with the page's session (download.js); the server writes the file
-  download: { inPage: true, run: p => download(p.tabId, p) },
+  download: { inPage: true, keys: ['tabId', 'url', 'selector', 'ref', 'text', 'timeoutMs'], run: p => download(p.tabId, p) },
 
   // popup / extension pages
   // Popup: name this profile; the host puts it in the registry so --profile=<name> finds it

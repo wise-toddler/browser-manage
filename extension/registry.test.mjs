@@ -84,10 +84,15 @@ const OLD_NATIVE = ['ping', 'getTabs', 'getTabsWithMemory', 'getTabMetrics', 'cl
 const OLD_POPUP = ['getTabs', 'getTabsWithMemory', 'getDecisionLog', 'getDomainStats', 'getTabTracking'];
 for (const a of ['previewChanges', 'applyChanges', 'getPendingChanges', 'updatePendingChanges']) assert(!(a in ACTIONS), `${a} is gone`);
 for (const a of new Set([...OLD_NATIVE, ...OLD_POPUP])) assert(typeof ACTIONS[a]?.run === 'function', `missing action ${a}`);
-// Every action declares whether it works inside the page (dispatch derives the browser-page and unloaded-tab guards from it)
+// Every action declares whether it works inside the page (dispatch derives the browser-page and unloaded-tab guards from it),
+// and one that hands its payload on whole lists the keys it reads (test_contract.py checks Python's keys against them)
 for (const [name, a] of Object.entries(ACTIONS)) {
-  assert.deepStrictEqual(Object.keys(a).sort(), ['inPage', 'run'], `${name}: { inPage, run }`);
+  assert.deepStrictEqual(Object.keys(a).filter(k => k !== 'keys').sort(), ['inPage', 'run'], `${name}: { inPage, keys?, run }`);
   assert(typeof a.inPage === 'boolean' || typeof a.inPage === 'function', `${name}: inPage must be true, false or a function of the payload`);
+  if ('keys' in a) {
+    assert(Array.isArray(a.keys) && a.keys.length && a.keys.every(k => typeof k === 'string'), `${name}: keys must be a list of strings`);
+    assert.strictEqual(new Set(a.keys).size, a.keys.length, `${name}: keys listed twice`);
+  }
 }
 // browser_action's sub-actions: each declares every trait, and the MCP schema offers exactly the ones the extension handles
 const { SUB_ACTIONS, SUB_ACTION_NAMES } = await import('./src/actions.js');
