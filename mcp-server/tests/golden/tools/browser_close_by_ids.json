@@ -1,0 +1,1197 @@
+{
+ "tool": "browser_close_by_ids",
+ "cases": [
+  {
+   "name": "explicit:unknown-args-hint",
+   "source": "explicit",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "url_contains": "x",
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [],
+   "expect": {
+    "content": [
+     "Error: unknown argument 'url_contains' for browser_close_by_ids. Use browser_get_tabs_ext url_contains=… first, then close its tab_ids. Valid: tab_ids*, profile (* = required)"
+    ],
+    "is_error": true,
+    "calls": []
+   }
+  },
+  {
+   "name": "explicit:coerce-ids",
+   "source": "explicit",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "tab_ids": "1,2,3",
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "closed": 3,
+      "alreadyClosed": []
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 3 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2,
+        3
+       ]
+      },
+      11.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_args.py#4",
+   "source": "test_args.py:69",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "ids": [
+     1
+    ],
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [],
+   "expect": {
+    "content": [
+     "Error: unknown argument 'ids' for browser_close_by_ids. Did you mean 'tab_ids'? Valid: tab_ids*, profile (* = required)"
+    ],
+    "is_error": true,
+    "calls": []
+   }
+  },
+  {
+   "name": "test_args.py#6",
+   "source": "test_args.py:73",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "tab_ids": [
+     1
+    ],
+    "url_contains": "x",
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [],
+   "expect": {
+    "content": [
+     "Error: unknown argument 'url_contains' for browser_close_by_ids. Use browser_get_tabs_ext url_contains=… first, then close its tab_ids. Valid: tab_ids*, profile (* = required)"
+    ],
+    "is_error": true,
+    "calls": []
+   }
+  },
+  {
+   "name": "test_args.py#11",
+   "source": "test_args.py:86",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "tab_ids": "",
+    "profile": "work"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "00e13ed7",
+     "name": "work",
+     "sock": "<RUN>/tab-manager-edge-00e13ed7.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [],
+   "expect": {
+    "content": [
+     "Error: tab_ids is empty (did a shell variable expand to nothing?)"
+    ],
+    "is_error": true,
+    "calls": []
+   }
+  },
+  {
+   "name": "test_page_tools.py#19",
+   "source": "test_page_tools.py:46",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "tab_ids": [
+     "stmt",
+     "STMT ",
+     5,
+     "7"
+    ],
+    "profile": "p"
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "resolveTab",
+     "reply": {
+      "tabId": 812,
+      "how": "bound"
+     }
+    },
+    {
+     "action": "closeTabs",
+     "reply": {
+      "closed": 3
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 3 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "resolveTab",
+      {
+       "name": "stmt"
+      },
+      10
+     ],
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        812,
+        812,
+        5,
+        7
+       ]
+      },
+      12.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#7",
+   "source": "test_result_shapes.py:75",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": null
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 1 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1
+       ]
+      },
+      10.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#43",
+   "source": "test_result_shapes.py:75",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": "oops"
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 1 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1
+       ]
+      },
+      10.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#79",
+   "source": "test_result_shapes.py:75",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": 5
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 1 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1
+       ]
+      },
+      10.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#115",
+   "source": "test_result_shapes.py:75",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": [
+      1,
+      "x",
+      null
+     ]
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 1 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1
+       ]
+      },
+      10.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#151",
+   "source": "test_result_shapes.py:75",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": [
+      {
+       "id": "a",
+       "url": null,
+       "title": null,
+       "groupInfo": "g",
+       "groupId": null
+      }
+     ]
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 1 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1
+       ]
+      },
+      10.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#187",
+   "source": "test_result_shapes.py:75",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 1 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1
+       ]
+      },
+      10.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#223",
+   "source": "test_result_shapes.py:75",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "error": "boom"
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Error: boom"
+    ],
+    "is_error": true,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1
+       ]
+      },
+      10.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#259",
+   "source": "test_result_shapes.py:75",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "tabs": "x",
+      "tabIds": "x",
+      "opened": null,
+      "lines": "x",
+      "scroll": null,
+      "matches": null,
+      "messages": null,
+      "requests": [
+       null,
+       1
+      ],
+      "result": null,
+      "data": "x",
+      "viewport": "x",
+      "crop": null,
+      "truncated": true
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 1 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1
+       ]
+      },
+      10.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#305",
+   "source": "test_result_shapes.py:164",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1,
+     2,
+     1234
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "closed": 2,
+      "alreadyClosed": [
+       1234
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 2 tabs; 1 was already closed: [1234]"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2,
+        1234
+       ]
+      },
+      11.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#306",
+   "source": "test_result_shapes.py:167",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     5,
+     6
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "closed": 0,
+      "alreadyClosed": [
+       5,
+       6
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 0 tabs; 2 were already closed: [5, 6]"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        5,
+        6
+       ]
+      },
+      11.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#307",
+   "source": "test_result_shapes.py:169",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     5,
+     6,
+     7
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "closed": 3
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 3 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        5,
+        6,
+        7
+       ]
+      },
+      11.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#331",
+   "source": "test_result_shapes.py:241",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1,
+     2
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": null
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 2 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2
+       ]
+      },
+      11.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#338",
+   "source": "test_result_shapes.py:241",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1,
+     2
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": true
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 2 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2
+       ]
+      },
+      11.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#345",
+   "source": "test_result_shapes.py:241",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1,
+     2
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": 0
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 2 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2
+       ]
+      },
+      11.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#352",
+   "source": "test_result_shapes.py:241",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1,
+     2
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": [
+      1
+     ]
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 2 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2
+       ]
+      },
+      11.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#359",
+   "source": "test_result_shapes.py:241",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1,
+     2
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": "done"
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 2 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2
+       ]
+      },
+      11.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#366",
+   "source": "test_result_shapes.py:241",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1,
+     2
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "ok": true
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Closed 2 tabs"
+    ],
+    "is_error": false,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2
+       ]
+      },
+      11.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "test_result_shapes.py#373",
+   "source": "test_result_shapes.py:241",
+   "tool": "browser_close_by_ids",
+   "args": {
+    "profile": "p",
+    "tab_ids": [
+     1,
+     2
+    ]
+   },
+   "profiles": [
+    {
+     "browser": "edge",
+     "profile": "148de9c5",
+     "name": "p",
+     "sock": "<RUN>/tab-manager-edge-148de9c5.sock",
+     "pid": 1,
+     "last_seen": 1767225600.0
+    }
+   ],
+   "clock": {
+    "time": 1767225600.0,
+    "monotonic": 1000.0
+   },
+   "replies": [
+    {
+     "action": "closeTabs",
+     "reply": {
+      "error": "boom",
+      "retryable": true
+     }
+    }
+   ],
+   "expect": {
+    "content": [
+     "Error: boom",
+     "{\"retryable\": true}"
+    ],
+    "is_error": true,
+    "calls": [
+     [
+      "closeTabs",
+      {
+       "tabIds": [
+        1,
+        2
+       ]
+      },
+      11.0
+     ]
+    ]
+   }
+  }
+ ]
+}
