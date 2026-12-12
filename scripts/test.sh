@@ -80,7 +80,16 @@ if want chrome; then
     fail "Chrome not found${CHROME:+ at $CHROME}: set CHROME=/path/to/chrome, or ALLOW_SKIP_CHROME=1 to skip the Chrome tests"
   fi
 fi
+# The Python tests' temp dirs (and a default TAB_MANAGER_DIR) go in one private dir, removed when the run ends
+py_tmp=""
+py_scratch() {
+  [[ -n $py_tmp ]] && return
+  py_tmp=$(mktemp -d)
+  trap 'rm -rf "$py_tmp"' EXIT
+  export TMPDIR="$py_tmp"
+}
 if want py; then
+  py_scratch
   # TAB_MANAGER_DIR keeps the tests away from the live hosts' sockets and registry
   export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d)}"
   # COVERAGE=1: run them under coverage.py (mcp-server/.coveragerc; uv fetches it for this run, not a project dependency)
@@ -112,6 +121,7 @@ if want py39; then
   fi
   if [[ -n $py39 ]]; then
     "$py39" -c 'import sys; assert sys.version_info[:2] == (3, 9), sys.version' || fail "PY39=$py39 is not Python 3.9"
+    py_scratch
     export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d)}"
     check run bounded 60 "$py39" -B mcp-server/tests/test_host_frames.py
     export BM_HOST_PYTHON="$py39"
