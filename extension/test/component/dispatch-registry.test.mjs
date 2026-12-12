@@ -6,6 +6,8 @@
 // edited by a module hook: no source is read, nothing in the module under test is patched.
 import assert from 'node:assert';
 import process from 'node:process';
+import console from 'node:console';
+import * as nodeModule from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
 import { ACTION_NAMES, ACTIONS } from '../../src/gen/contract.js';
@@ -14,6 +16,11 @@ import { check, finish } from './dispatch-kit.mjs';
 const CHILD = fileURLToPath(new URL('./dispatch-registry-child.mjs', import.meta.url));
 const src = name => fileURLToPath(new URL(`../../src/${name}`, import.meta.url));
 const [CONTRACT, REGISTRY, DISPATCH, WORKER] = ['gen/contract.js', 'registry.js', 'dispatch.js', 'worker.js'].map(src);
+
+// The contract edits need module.registerHooks (Node 22.15+): on an older Node those cases are skipped, as the golden
+// replay is below 24
+const checkEdited = typeof nodeModule.registerHooks === 'function' ? check
+  : async title => console.log(`skip ${title} (module.registerHooks needs Node 22.15+; this is ${process.versions.node})`);
 
 // Import modules in a child under a contract edit: { [path]: {ok, exports, actions} | {ok: false, message} }
 function importUnder(edit, ...modules) {
@@ -35,20 +42,20 @@ await check('[CT3] registry.js exports ACTIONS with exactly the contract\'s acti
   assert.deepStrictEqual(Object.keys(ACTIONS), ACTION_NAMES);
 });
 
-await check('[CT3] a contract action with no handler makes the registry throw at import, naming it', async () => {
+await checkEdited('[CT3] a contract action with no handler makes the registry throw at import, naming it', async () => {
   const r = importUnder('extra', CONTRACT, REGISTRY);
   assert.ok(r[CONTRACT].ok && r[CONTRACT].actions.includes('zzExtra'), 'the hook added zzExtra to the contract');
   assert.strictEqual(r[REGISTRY].ok, false, 'registry.js imported with an action it has no handler for');
   assert.match(r[REGISTRY].message, /zzExtra/);
 });
 
-await check('[CT3] ... and the worker fails to start on it (what the smoke test sees)', async () => {
+await checkEdited('[CT3] ... and the worker fails to start on it (what the smoke test sees)', async () => {
   const r = importUnder('extra', WORKER);
   assert.strictEqual(r[WORKER].ok, false, 'worker.js started with an action it has no handler for');
   assert.match(r[WORKER].message, /zzExtra/);
 });
 
-await check('[CT3] a handler for an action the contract lacks makes the registry throw at import, naming it', async () => {
+await checkEdited('[CT3] a handler for an action the contract lacks makes the registry throw at import, naming it', async () => {
   const r = importUnder('missing', CONTRACT, REGISTRY);
   assert.ok(r[CONTRACT].ok && !r[CONTRACT].actions.includes('ping'), 'the hook removed ping from the contract');
   assert.strictEqual(r[REGISTRY].ok, false, 'registry.js imported with a handler the contract lacks');

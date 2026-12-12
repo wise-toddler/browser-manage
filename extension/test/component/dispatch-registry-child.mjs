@@ -4,7 +4,7 @@
 // src/gen/contract.js (nothing in the module under test is patched): 'none', 'extra' (an action zzExtra the handlers
 // lack) or 'missing' (no ping in the contract, while a handler for it exists).
 import process from 'node:process';
-import { registerHooks } from 'node:module';
+import * as nodeModule from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { createFakeChrome } from '../harness/fake-chrome.mjs';
@@ -19,7 +19,7 @@ export const ACTIONS = Object.freeze(rest);
 export const ACTION_NAMES = Object.freeze(${o}.ACTION_NAMES.filter(n => n !== 'ping'));`,
 };
 if (EDITS[edit]) {
-  registerHooks({
+  nodeModule.registerHooks({
     load(url, context, nextLoad) {
       if (!url.endsWith(CONTRACT)) return nextLoad(url, context);
       const orig = JSON.stringify(`${url}?orig`);
