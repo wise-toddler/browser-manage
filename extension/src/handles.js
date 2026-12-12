@@ -76,7 +76,8 @@ function readAll() {
 // Point name at tab (fields: url, match, group, color), dropping the least recently updated past MAX_HANDLES
 function bind(name, tab, boot, fields) {
   return update(all => {
-    all[name] = { ...all[name], ...fields, name, tabId: tab.id, boot, lastUrl: urlOf(tab) || all[name]?.lastUrl || fields.url || null, updated: Date.now() };
+    const lastUrl = urlOf(tab) || all[name]?.lastUrl || fields.url || null;
+    all[name] = { ...all[name], ...fields, name, tabId: tab.id, boot, lastUrl, updated: Date.now() };
     const names = Object.keys(all);
     if (names.length > MAX_HANDLES) {
       names.sort((a, b) => all[a].updated - all[b].updated);
@@ -105,7 +106,8 @@ async function locate(h, boot, tabs, { strict = false } = {}) {
   return { tab, how: 'found', matches: found.length };
 }
 
-const groupTitle = async t => (t.groupId != null && t.groupId !== -1 ? (await chrome.tabGroups.get(t.groupId).catch(() => null))?.title ?? null : null);
+const groupTitle = async t => (t.groupId != null && t.groupId !== -1
+  ? (await chrome.tabGroups.get(t.groupId).catch(() => null))?.title ?? null : null);
 
 async function answer(name, tab, how, extra = {}) {
   return {
@@ -155,7 +157,10 @@ async function getHandle(name, p) {
     const strayed = found.how === 'bound' && fields.match && !globMatcher(fields.match)(urlOf(found.tab));
     return answer(name, found.tab, found.how, {
       ...(found.matches > 1 ? { matches: found.matches } : {}),
-      ...(strayed ? { warning: `the tab no longer matches "${fields.match}" (it is at ${urlOf(found.tab).slice(0, 120)}); returned as it is, not navigated back` } : {}),
+      ...(strayed ? {
+        warning: `the tab no longer matches "${fields.match}" (it is at ${urlOf(found.tab).slice(0, 120)}); `
+          + 'returned as it is, not navigated back',
+      } : {}),
     });
   }
   if (!url || p.open === false) {
@@ -170,7 +175,10 @@ async function openHandle(name, p, boot, fields) {
   if (opened.error) return { error: opened.error };
   const tabId = opened.tabIds[0];
   // A nicety: the tab is open and named whether or not it could be grouped
-  if (fields.group) await joinGroupByTitle(tabId, opened.tabs[0].windowId, fields.group, fields.color).catch(e => console.warn('handle group failed:', e?.message));
+  if (fields.group) {
+    await joinGroupByTitle(tabId, opened.tabs[0].windowId, fields.group, fields.color)
+      .catch(e => console.warn('handle group failed:', e?.message));
+  }
   await bind(name, { id: tabId, url: fields.url }, boot, fields);
   let extra = {};
   if (p.waitUntil !== 'none') {
@@ -207,7 +215,11 @@ export async function resolveTab(p = {}) {
   const h = all[name];
   if (!h) {
     const names = Object.keys(all).sort();
-    return { error: `no tab handle '${name}' in profile ${await profileLabel()}. Handles: ${names.join(', ') || 'none'}. Create it: browser_tab name=${name} url=<URL>`, handle: null };
+    return {
+      error: `no tab handle '${name}' in profile ${await profileLabel()}. Handles: ${names.join(', ') || 'none'}. `
+        + `Create it: browser_tab name=${name} url=<URL>`,
+      handle: null,
+    };
   }
   const found = await locate(h, boot, await chrome.tabs.query({}));
   if (!found) {
@@ -247,4 +259,5 @@ chrome.tabs.onReplaced.addListener((added, removed) => onBoundTab(removed, h => 
 chrome.tabs.onRemoved.addListener(tabId => onBoundTab(tabId, h => { h.tabId = null; }));
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) onBoundTab(tabId, h => { h.lastUrl = info.url; }); });
 // Worker start: the bound set from storage (every write keeps it current after that)
-Promise.all([bootId(), readAll()]).then(([boot, all]) => { bound = boundIn(all, boot); }, e => console.warn('tab handles unreadable:', e?.message));
+Promise.all([bootId(), readAll()])
+  .then(([boot, all]) => { bound = boundIn(all, boot); }, e => console.warn('tab handles unreadable:', e?.message));

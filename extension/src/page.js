@@ -27,7 +27,8 @@ export function focusForTyping(sel) {
   let a = document.activeElement;
   while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
   const editable = el.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(el.tagName) && !el.readOnly && !el.disabled);
-  return { found: true, focused: a === el || el.contains(a), editable, active: a ? a.tagName.toLowerCase() + (a.id ? '#' + a.id : '') : null };
+  const active = a ? a.tagName.toLowerCase() + (a.id ? '#' + a.id : '') : null;
+  return { found: true, focused: a === el || el.contains(a), editable, active };
 }
 
 // DOM-level input (synthetic events), used where real CDP input can't run: click/scroll on hidden tabs (mouse input
@@ -70,7 +71,8 @@ export function domAction(p) {
   if (!el) return 'no element';
   // No target (activeElement is <body>) or a point over nothing: a click there does nothing, so say so instead of ok
   if (p.action === 'click' && (el === document.body || el === document.documentElement) && !/^\s*(body|html)\s*$/i.test(p.selector || '')) {
-    return `nothing clickable there: the click would land on <${el.tagName.toLowerCase()}> (pass a selector, ref, text or x/y on the element itself)`;
+    return `nothing clickable there: the click would land on <${el.tagName.toLowerCase()}> `
+      + '(pass a selector, ref, text or x/y on the element itself)';
   }
   if (p.action === 'focus') { el.focus?.(); return 'ok'; }
   if (p.action === 'click') {
@@ -78,7 +80,9 @@ export function domAction(p) {
     // The sequence a mouse sends, not a bare click(): widgets that act on press never see click() alone
     // (react-select opens its menu on mousedown). Untrusted, but React and most libraries don't check
     const r = el.getBoundingClientRect();
-    const base = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0 };
+    const base = {
+      bubbles: true, cancelable: true, composed: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0,
+    };
     const fire = (type, buttons) => el.dispatchEvent(type.startsWith('pointer')
       ? new PointerEvent(type, { ...base, buttons, pointerType: 'mouse', isPrimary: true, pointerId: 1 })
       : new MouseEvent(type, { ...base, buttons }));
@@ -88,7 +92,8 @@ export function domAction(p) {
     el.click(); if (p.double) el.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
     // Which element took the click, so a caller can tell when a selector matched something else
     const tid = el.getAttribute('data-testid');
-    return { ok: true, hit: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (tid ? `[data-testid="${tid}"]` : '') + (el.closest('[role=dialog],[aria-modal=true]') ? ' (in dialog)' : '') };
+    const inDialog = el.closest('[role=dialog],[aria-modal=true]') ? ' (in dialog)' : '';
+    return { ok: true, hit: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (tid ? `[data-testid="${tid}"]` : '') + inDialog };
   }
   if (p.action === 'type') { el.focus?.(); return document.execCommand('insertText', false, p.text) ? 'ok' : 'insertText failed'; }
   if (p.action === 'key') {
@@ -110,11 +115,13 @@ export function markByText(text, mark) {
   const want = clean(text);
   if (!want) return { error: 'text is empty' };
   // Same list as snapshotPage's find fallback (page_copies.test.mjs keeps the copies equal)
-  const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
-    '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
+  const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],' +
+    'input[type=checkbox],input[type=radio],[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],' +
+    '[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
     '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
   const shown = e => !e.closest('[hidden],[aria-hidden=true]') && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }));
-  const label = e => clean([e.getAttribute('aria-label'), e.getAttribute('title'), e.tagName === 'INPUT' ? e.value : ''].filter(Boolean).join(' '));
+  const label = e => clean([e.getAttribute('aria-label'), e.getAttribute('title'), e.tagName === 'INPUT' ? e.value : '']
+    .filter(Boolean).join(' '));
   // An element's cleaned text, or null once it passes 200 chars. Read node by node so it stops there: this runs for
   // every text node holding the first word, and a big ancestor's whole textContent costs its whole subtree
   const MAX_TEXT = 200;
@@ -201,7 +208,8 @@ export function selectorCenter(sel) {
   // something else covering the target, or nothing because the target is off-screen
   let top = document.elementFromPoint(x, y);
   while (top && top.shadowRoot) { const inner = top.shadowRoot.elementFromPoint(x, y); if (!inner || inner === top) break; top = inner; }
-  const name = n => n.tagName.toLowerCase() + (n.getAttribute('data-testid') ? `[data-testid="${n.getAttribute('data-testid')}"]` : '') + ((n.innerText || '').trim() ? ` "${n.innerText.trim().slice(0, 30)}"` : '');
+  const name = n => n.tagName.toLowerCase() + (n.getAttribute('data-testid') ? `[data-testid="${n.getAttribute('data-testid')}"]` : '')
+    + ((n.innerText || '').trim() ? ` "${n.innerText.trim().slice(0, 30)}"` : '');
   return {x, y, onTop: !!top && (top === e || e.contains(top)), top: top ? name(top) : 'nothing (off-screen)'};
 }
 
@@ -219,7 +227,8 @@ export function saveScroll() {
   const s = [];
   // Every scrollable box, including ones at 0: a crop scrolls containers into view, and those must go back to 0
   for (const e of document.querySelectorAll('*')) {
-    if (e.scrollTop || e.scrollLeft || e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth) s.push([e, e.scrollTop, e.scrollLeft]);
+    const scrolls = e.scrollTop || e.scrollLeft || e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
+    if (scrolls) s.push([e, e.scrollTop, e.scrollLeft]);
   }
   window.__bmScroll = { s, x: scrollX, y: scrollY };
 }
@@ -290,8 +299,9 @@ export function snapshotPage(opts) {
     const { mode = 'tree', filter = 'interactive', maxChars = 30000, ref = null, query = '' } = opts || {};
     const ATTR = 'data-bm-ref', NEXT = 'data-bm-ref-next';
     // Elements that take a click; the same list as markByText's (page_copies.test.mjs keeps the copies equal)
-    const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],' +
-      '[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
+    const CLICKABLE = 'a[href],button,summary,label,select,input[type=button],input[type=submit],input[type=reset],' +
+      'input[type=checkbox],input[type=radio],[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],' +
+      '[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],' +
       '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
     const deepQuery = (sel, root = document) => {
       const hit = root.querySelector(sel);
@@ -382,7 +392,9 @@ export function snapshotPage(opts) {
     };
     const meta = {
       url: location.href, title: document.title,
-      scroll: { y: Math.round(scrollY), height: document.scrollingElement ? document.scrollingElement.scrollHeight : 0, viewport: innerHeight },
+      scroll: {
+        y: Math.round(scrollY), height: document.scrollingElement ? document.scrollingElement.scrollHeight : 0, viewport: innerHeight,
+      },
     };
     // find's query words, checked before the walk: an empty query would walk the whole page for nothing
     const q = mode === 'find' ? clean(query).toLowerCase() : '';
@@ -404,7 +416,8 @@ export function snapshotPage(opts) {
       const name = cut(n.name || nameOf(el, n.role), 100);
       const bits = [`${indent}${n.role}${name ? ` "${name.replace(/"/g, "'")}"` : ''} [ref=${refOf(el)}]`];
       if (n.role === 'heading') bits.push(`level=${el.getAttribute('aria-level') || el.tagName.slice(1)}`);
-      if ('value' in el && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'].includes(n.role) && el.value) bits.push(`value="${cut(String(el.value), 60)}"`);
+      const valued = ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'].includes(n.role);
+      if ('value' in el && valued && el.value) bits.push(`value="${cut(String(el.value), 60)}"`);
       if (el.placeholder) bits.push(`placeholder="${cut(el.placeholder, name ? 40 : 60)}"`);
       if (el.checked || el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true') bits.push('checked');
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') bits.push('disabled');
@@ -450,7 +463,11 @@ export function snapshotPage(opts) {
         const el = t.parentElement;
         if (!el || SKIP.has(el.tagName) || !(low.includes(q) || tokens.every(k => low.includes(k)))) continue;
         let target = el.closest(CLICKABLE);
-        if (!target) for (let x = el, up = 0; x && x !== document.body && up < 6; x = x.parentElement, up++) if (getComputedStyle(x).cursor === 'pointer') target = x;
+        if (!target) {
+          for (let x = el, up = 0; x && x !== document.body && up < 6; x = x.parentElement, up++) {
+            if (getComputedStyle(x).cursor === 'pointer') target = x;
+          }
+        }
         target ||= el;
         if (seen.has(target)) continue;
         seen.add(target);
@@ -507,7 +524,8 @@ export function pageText(opts) {
   const main = () => {
     const body = document.body;
     const [bt, bf] = textOf(body);
-    for (const c of [document.querySelector('article'), document.querySelector('main'), document.querySelector('[role=main]')].filter(Boolean)) {
+    const candidates = [document.querySelector('article'), document.querySelector('main'), document.querySelector('[role=main]')];
+    for (const c of candidates.filter(Boolean)) {
       const [t, f] = textOf(c);
       if (t.length > 200 || t.length > bt.length * 0.25) return [c, t, f, ''];
     }
@@ -542,7 +560,11 @@ export function pageState(targetSel) {
     const shown = e => !e.checkVisibility || e.checkVisibility({ visibilityProperty: true });
     const textOf = e => clean(e.innerText || e.textContent);
     const byIds = (e, attr) => clean((e.getAttribute(attr) || '').split(/\s+/).filter(Boolean)
-      .map(id => { const root = e.getRootNode(); const x = (root.getElementById && root.getElementById(id)) || document.getElementById(id); return x ? x.textContent : ''; }).join(' '));
+      .map(id => {
+        const root = e.getRootNode();
+        const x = (root.getElementById && root.getElementById(id)) || document.getElementById(id);
+        return x ? x.textContent : '';
+      }).join(' '));
     const fieldName = e => clean(e.getAttribute('aria-label')) || (e.labels && e.labels[0] ? clean(e.labels[0].textContent) : '')
       || clean(e.getAttribute('placeholder')) || e.getAttribute('name') || e.tagName.toLowerCase();
     const describe = e => {
@@ -551,21 +573,32 @@ export function pageState(targetSel) {
     };
     const heading = e => e.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]');
     const dialogs = all('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]').filter(shown)
-      .map(e => clean(e.getAttribute('aria-label')) || byIds(e, 'aria-labelledby') || (heading(e) ? textOf(heading(e)) : '') || textOf(e).slice(0, 80) || e.tagName.toLowerCase());
+      .map(e => clean(e.getAttribute('aria-label')) || byIds(e, 'aria-labelledby') || (heading(e) ? textOf(heading(e)) : '')
+        || textOf(e).slice(0, 80) || e.tagName.toLowerCase());
     // Notices most worth hearing first: alerts and status messages, invalid fields, then headings (capped: a feed
     // can have hundreds of h3)
     const notes = [];
     const add = (kind, t) => { t = clean(t); if (t && notes.length < 100) notes.push(`${kind} "${t.slice(0, 200)}"`); };
-    for (const e of all('[role=alert],[role=status],[aria-live]:not([aria-live=off])')) if (shown(e)) add(e.getAttribute('role') === 'alert' ? 'alert' : 'status', textOf(e));
-    for (const e of all('[aria-invalid=true]')) if (shown(e)) add('invalid', [fieldName(e), byIds(e, 'aria-errormessage') || byIds(e, 'aria-describedby')].filter(Boolean).join(': '));
-    for (const e of all('h1,h2,h3,[role=heading][aria-level="1"],[role=heading][aria-level="2"],[role=heading][aria-level="3"]')) if (shown(e)) add('heading', textOf(e));
+    for (const e of all('[role=alert],[role=status],[aria-live]:not([aria-live=off])')) {
+      if (shown(e)) add(e.getAttribute('role') === 'alert' ? 'alert' : 'status', textOf(e));
+    }
+    for (const e of all('[aria-invalid=true]')) {
+      if (!shown(e)) continue;
+      const message = byIds(e, 'aria-errormessage') || byIds(e, 'aria-describedby');
+      add('invalid', [fieldName(e), message].filter(Boolean).join(': '));
+    }
+    for (const e of all('h1,h2,h3,[role=heading][aria-level="1"],[role=heading][aria-level="2"],[role=heading][aria-level="3"]')) {
+      if (shown(e)) add('heading', textOf(e));
+    }
     let target = null, targetEl = null;
     if (targetSel) {
       try { for (const r of roots) if ((targetEl = r.querySelector(targetSel))) break; } catch { targetEl = null; }
       const el = targetEl;
       if (el) {
         target = {};
-        for (const a of ['aria-expanded', 'aria-pressed', 'aria-checked', 'aria-selected']) if (el.hasAttribute(a)) target[a] = el.getAttribute(a);
+        for (const a of ['aria-expanded', 'aria-pressed', 'aria-checked', 'aria-selected']) {
+          if (el.hasAttribute(a)) target[a] = el.getAttribute(a);
+        }
         if (/^(checkbox|radio)$/.test(el.type) && typeof el.checked === 'boolean') target.checked = el.checked;
         else if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) target.value_length = String(el.value).length;
       }
@@ -574,8 +607,9 @@ export function pageState(targetSel) {
     let a = document.activeElement;
     while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
     if (a && a === targetEl) a = null;
-    const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],'
-      + '[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[role=textbox],[role=combobox],[contenteditable=""],[contenteditable=true]';
+    const INTERACTIVE = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=menuitem],'
+      + '[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[role=textbox],'
+      + '[role=combobox],[contenteditable=""],[contenteditable=true]';
     return {
       url: location.href, title: document.title, dialogs, notes, target,
       focus: a && a !== document.body && a !== document.documentElement ? describe(a) : null,
@@ -605,7 +639,10 @@ export function linkTarget(sel) {
   if (!el) return { error: 'not found' };
   const own = e => e.getAttribute('href') || e.currentSrc || e.getAttribute('src') || e.getAttribute('data') || '';
   let u = own(el);
-  if (!u) { const inner = el.querySelector('a[href],img[src],video,audio,source[src],embed[src],iframe[src],object[data]'); if (inner) u = own(inner); }
+  if (!u) {
+    const inner = el.querySelector('a[href],img[src],video,audio,source[src],embed[src],iframe[src],object[data]');
+    if (inner) u = own(inner);
+  }
   let url = null;
   try { url = u ? new URL(u, document.baseURI).href : null; } catch { url = null; }
   // Only what fetch can get: no javascript: or mailto: links
@@ -619,13 +656,19 @@ export function linkTarget(sel) {
 export async function pageDownload(url, max) {
   try {
     const r = await fetch(url, { credentials: 'include' });
-    const head = { status: r.status, mime: (r.headers.get('content-type') || '').split(';')[0].trim(), url: r.url || url, disposition: r.headers.get('content-disposition') };
-    if (r.status >= 400) return { ...head, bodyStart: /^text\/|json|xml/.test(head.mime) ? (await r.text()).slice(0, 300) : '' };
+    const mime = (r.headers.get('content-type') || '').split(';')[0].trim();
+    const head = { status: r.status, mime, url: r.url || url, disposition: r.headers.get('content-disposition') };
+    if (r.status >= 400) return { ...head, bodyStart: /^text\/|json|xml/.test(mime) ? (await r.text()).slice(0, 300) : '' };
     const len = Number(r.headers.get('content-length'));
     if (len > max) return { ...head, tooBig: len };
     const blob = await r.blob();
     if (blob.size > max) return { ...head, tooBig: blob.size };
-    const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+    const data = await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(String(fr.result));
+      fr.onerror = () => rej(fr.error);
+      fr.readAsDataURL(blob);
+    });
     return { ...head, bytes: blob.size, b64: data.slice(data.indexOf(',') + 1) };
   } catch (e) {
     return { fetchError: String(e) };
@@ -661,7 +704,10 @@ export function uploadTarget(sel) {
   try { all = deepAll(sel); } catch (e) { return `bad selector: ${e.message}`; }
   if (!all.length) return `no element matches ${sel}`;
   const inputs = all.filter(x => x.tagName === 'INPUT' && x.type === 'file');
-  if (!inputs.length) { const el = all[0]; return `element is <${el.tagName.toLowerCase()}${el.type ? ` type=${el.type}` : ''}>, not a file input`; }
+  if (!inputs.length) {
+    const el = all[0];
+    return `element is <${el.tagName.toLowerCase()}${el.type ? ` type=${el.type}` : ''}>, not a file input`;
+  }
   // Pages keep several hidden file inputs (X: composer + profile dialog); the one in an open dialog is the live one
   return inputs.find(x => x.closest('[role=dialog],[aria-modal=true]')) || inputs[0];
 }
@@ -670,7 +716,8 @@ export function uploadTarget(sel) {
 export function describeUploadTarget(sel) {
   const tid = this.getAttribute('data-testid');
   return {
-    target: 'input' + (tid ? `[data-testid="${tid}"]` : '') + (this.accept ? `[accept="${this.accept.slice(0, 40)}"]` : '') + (this.closest('[role=dialog],[aria-modal=true]') ? ' (in dialog)' : ''),
+    target: 'input' + (tid ? `[data-testid="${tid}"]` : '') + (this.accept ? `[accept="${this.accept.slice(0, 40)}"]` : '')
+      + (this.closest('[role=dialog],[aria-modal=true]') ? ' (in dialog)' : ''),
     matches: document.querySelectorAll(sel).length,
   };
 }

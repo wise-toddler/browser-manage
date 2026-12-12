@@ -165,7 +165,8 @@ export async function pumpFrames(cmd, n = 2) {
 }
 
 // One frame for a hidden tab, from outside an action's own session (wait_for polls): true when it was produced
-export const pumpOnce = tabId => withDebugger(tabId, cmd => cmd('Page.captureScreenshot', PUMP_SHOT, PUMP_MS)).then(() => true, () => false);
+export const pumpOnce = tabId => withDebugger(tabId, cmd => cmd('Page.captureScreenshot', PUMP_SHOT, PUMP_MS))
+  .then(() => true, () => false);
 
 // Whether frames have to be made for a tab: it paints none of its own unless it's the active tab of the focused
 // window (util.js isPainting). Visible mode streams them already; browser pages and a browser without the debugger

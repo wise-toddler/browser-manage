@@ -24,12 +24,15 @@ const PAINT_MS = 3000, PAINT_MIN_MS = 100, PAINT_MAX_MS = 15000;
 
 // In-page snippets, evaluated as strings: built here from shared parts, each still one self-contained expression
 // The focused element, followed into open shadow roots, as `a`
-const DEEP_ACTIVE = 'let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;';
+const DEEP_ACTIVE = 'let a = document.activeElement; '
+  + 'while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;';
 // `a` takes text. An iframe counts: its document can't be inspected from here
-const A_EDITABLE = "!!a && (a.tagName === 'IFRAME' || a.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled))";
+const A_EDITABLE = "!!a && (a.tagName === 'IFRAME' || a.isContentEditable "
+  + "|| (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled))";
 const CLEAR_EDITOR_MARK = "document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));";
 // Counts trusted input events reaching the page, so type can tell when its text went nowhere
-const INPUT_COUNTER = `(() => { if (!window.__bmInputs) { window.__bmInputs = { n: 0 }; addEventListener('input', e => { if (e.isTrusted) window.__bmInputs.n++; }, true); } window.__bmInputs.n = 0; return 0; })()`;
+const INPUT_COUNTER = `(() => { if (!window.__bmInputs) { window.__bmInputs = { n: 0 }; `
+  + "addEventListener('input', e => { if (e.isTrusted) window.__bmInputs.n++; }, true); } window.__bmInputs.n = 0; return 0; })()";
 const INPUT_COUNT = 'window.__bmInputs ? window.__bmInputs.n : -1';
 // Whether the focused element takes text
 const ACTIVE_EDITABLE = `(() => { ${DEEP_ACTIVE} return ${A_EDITABLE}; })()`;
@@ -42,16 +45,17 @@ const IN_EDITOR = `(() => { ${DEEP_ACTIVE}
   if (root && a && (root === a || root.contains(a))) return true;
   return ${A_EDITABLE}; })()`;
 
-const SHORTCUT_RISK = 'typing would press keys on the page itself, and many sites map single keys to shortcuts (Gmail: e archives, # deletes). '
-  + 'Pass selector/ref for the field, or use key for a deliberate shortcut';
-const NO_INPUT_WARNING = 'no input event reached the page while typing: the text probably went nowhere (focus lost, or the app still loading). '
-  + 'Read the result back; retry after waiting for the page';
+const SHORTCUT_RISK = 'typing would press keys on the page itself, and many sites map single keys to shortcuts '
+  + '(Gmail: e archives, # deletes). Pass selector/ref for the field, or use key for a deliberate shortcut';
+const NO_INPUT_WARNING = 'no input event reached the page while typing: the text probably went nowhere '
+  + '(focus lost, or the app still loading). Read the result back; retry after waiting for the page';
 // DOM-fallback results say so: untrusted events fill plain forms but editors ignore them, so ok alone isn't proof
-const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs and canvas apps '
-  + 'ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden tabs too)';
+const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs '
+  + 'and canvas apps ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden '
+  + 'tabs too)';
 // A DOM-fallback click that changed nothing: never retried by itself, since a retry could toggle something twice
-const NOTHING_CHANGED_WARNING = 'no visible change detected: if the click should have changed the page, retry with real=true or action=visible first; '
-  + 'if it toggles state, check before retrying';
+const NOTHING_CHANGED_WARNING = 'no visible change detected: if the click should have changed the page, retry with real=true '
+  + 'or action=visible first; if it toggles state, check before retrying';
 
 async function settled(tabId, p, extra = {}) {
   await sleep(p.wait ?? 400);
@@ -69,7 +73,8 @@ const actionTimeout = p => clampNumber(p.timeoutMs, 1000, ACTION_TIMEOUT_MAX_MS,
 async function afterNavigation(tabId, p) {
   if (p.waitUntil === 'none') {
     const t = await chrome.tabs.get(tabId).catch(() => null);
-    return t ? { ok: true, url: t.pendingUrl || t.url, ready: t.status === 'complete' ? 'complete' : 'loading' } : { ok: true, url: null, tabClosed: true };
+    if (!t) return { ok: true, url: null, tabClosed: true };
+    return { ok: true, url: t.pendingUrl || t.url, ready: t.status === 'complete' ? 'complete' : 'loading' };
   }
   const timeoutMs = actionTimeout(p);
   const end = Date.now() + timeoutMs;
@@ -78,7 +83,9 @@ async function afterNavigation(tabId, p) {
   const w = await waitLoaded(tabId, { timeoutMs: end - Date.now(), paint: p.paint });
   const url = await tabUrl(tabId);
   if (url === null) return { ok: true, url, tabClosed: true };
-  const out = { ok: true, url, ready: w.loaded ? 'complete' : 'loading', ...(w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : {}) };
+  const out = {
+    ok: true, url, ready: w.loaded ? 'complete' : 'loading', ...(w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : {}),
+  };
   return w.loaded ? out : { ...out, ...stillLoading(timeoutMs) };
 }
 
@@ -110,7 +117,11 @@ async function cdpAction(tabId, p, cmd) {
   try {
     const first = await Promise.race([cdpActionRun(tabId, p, cmd, stop).then(r => ({ r })), opened.then(d => ({ d }))]);
     if (first.r) return first.r;
-    return { ok: true, warning: `the ${p.action} opened a ${first.d.type} dialog ("${first.d.message.slice(0, 120)}"), which blocks the page; answer it with action=dialog accept=true|false` };
+    return {
+      ok: true,
+      warning: `the ${p.action} opened a ${first.d.type} dialog ("${first.d.message.slice(0, 120)}"), which blocks the page; `
+        + 'answer it with action=dialog accept=true|false',
+    };
   } finally {
     off();
   }
@@ -151,7 +162,8 @@ async function cdpInput(tabId, p, cmd, hidden, stop) {
     case 'type': return typeText(tabId, p, cmd, hidden, input);
     case 'key': return pressKey(tabId, p, hidden, input);
     case 'scroll':
-      await cmd('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x ?? 400, y: point.y ?? 300, deltaX: p.deltaX || 0, deltaY: p.deltaY ?? 600 });
+      await cmd('Input.dispatchMouseEvent',
+        { type: 'mouseWheel', x: point.x ?? 400, y: point.y ?? 300, deltaX: p.deltaX || 0, deltaY: p.deltaY ?? 600 });
       return settled(tabId, p);
     default:
       return { error: `unknown action: ${p.action}` };
@@ -167,7 +179,9 @@ function guardedInput(cmd, hidden, stop) {
       await cmd(method, params, hidden ? HIDDEN_KEY_TIMEOUT_MS : undefined);
     } catch (e) {
       // Still a TimeoutError, so the stuck session is dropped
-      if (hidden && isTimeout(e)) throw new TimeoutError(`${what} timed out on a hidden tab; not retried (it may still arrive when the tab wakes)`);
+      if (hidden && isTimeout(e)) {
+        throw new TimeoutError(`${what} timed out on a hidden tab; not retried (it may still arrive when the tab wakes)`);
+      }
       throw e;
     }
   };
@@ -206,7 +220,10 @@ async function resolvePoint(p, cmd) {
   // overlay, the target off-screen) it would land on something else, on X a feed post. Refuse instead
   if (p.action === 'click' && !c.onTop) {
     const what = p.ref != null ? `ref ${p.ref}` : p.byText ? `the element with text "${p.text}"` : p.selector;
-    return { error: `click refused: ${what} is not what's on top at its centre (${c.top} is); nothing was clicked. Read the page again for the right element` };
+    return {
+      error: `click refused: ${what} is not what's on top at its centre (${c.top} is); nothing was clicked. `
+        + 'Read the page again for the right element',
+    };
   }
   return { x: c.x, y: c.y };
 }
@@ -263,7 +280,10 @@ async function typeText(tabId, p, cmd, hidden, input) {
       if (ch === '\n' && hidden) await pumpFrames(cmd, 1);
       // Enter can submit a form and drop focus; then the rest would land on the page as shortcuts, so stop
       if (ch === '\n' && i < chars.length - 1 && !(await backInField(cmd, hidden))) {
-        return { error: `type: focus left the field after typing ${JSON.stringify(chars.slice(0, i + 1).join(''))} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}` };
+        const typed = JSON.stringify(chars.slice(0, i + 1).join(''));
+        return {
+          error: `type: focus left the field after typing ${typed} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}`,
+        };
       }
     }
     const mode = hidden ? { mode: 'cdp (tab hidden)' } : {};
@@ -316,7 +336,9 @@ async function reloadTab(tabId, p) {
   try {
     const r = await withDebugger(tabId, async cmd => {
       const open = getDialog(tabId);
-      if (open && open.type !== 'beforeunload') return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
+      if (open && open.type !== 'beforeunload') {
+        return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
+      }
       if (open && await answerDialog(tabId, cmd, { accept: true })) { accepted = true; return {}; }
       await cmd('Page.enable');
       await cmd('Page.reload', { ignoreCache: !!p.hard });
@@ -382,7 +404,9 @@ async function handleDialog(tabId, p) {
 function badNumbers(p) {
   const num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi; // false for NaN too
   for (const k of ['x', 'y']) if (p[k] != null && !num(p[k], 0, MAX_COORD)) return `${k} must be a number of CSS px in 0..${MAX_COORD}`;
-  for (const k of ['deltaX', 'deltaY']) if (p[k] != null && !num(p[k], -MAX_COORD, MAX_COORD)) return `${k} must be a number of px within ±${MAX_COORD}`;
+  for (const k of ['deltaX', 'deltaY']) {
+    if (p[k] != null && !num(p[k], -MAX_COORD, MAX_COORD)) return `${k} must be a number of px within ±${MAX_COORD}`;
+  }
   if (p.wait != null && !num(p.wait, 0, MAX_WAIT_MS)) return `wait must be 0..${MAX_WAIT_MS} ms`;
   return null;
 }
@@ -486,7 +510,9 @@ async function runAction(tabId, p, ctx) {
 
 // expect_*: the condition waited for after the action (read.js waitFor's), or null
 function expectation(p) {
-  const e = { selector: p.expectSelector || undefined, text: p.expectText || undefined, urlContains: p.expectUrl || undefined, gone: !!p.expectGone };
+  const e = {
+    selector: p.expectSelector || undefined, text: p.expectText || undefined, urlContains: p.expectUrl || undefined, gone: !!p.expectGone,
+  };
   return e.selector || e.text || e.urlContains ? e : null;
 }
 
@@ -495,11 +521,17 @@ function expectation(p) {
 // dialog blocking the page
 function expectError(what, e, w, ms, dialog) {
   const tail = `The ${what} was sent; don't repeat it blindly.`;
-  if (dialog) return `${what} done, but it opened a ${dialog.type} dialog ("${String(dialog.message || '').slice(0, 120)}") that blocks the page, so the expectation could not be checked; answer it with action=dialog. ${tail}`;
+  if (dialog) {
+    return `${what} done, but it opened a ${dialog.type} dialog ("${String(dialog.message || '').slice(0, 120)}") that blocks the page, `
+      + `so the expectation could not be checked; answer it with action=dialog. ${tail}`;
+  }
   const last = w.last;
   // No answer at all (the tab closed), or every poll failed (a page that takes no scripts): nothing was compared
   const unchecked = !last ? w.error : w.lastError && !Object.keys(last).length ? w.lastError : null;
-  if (unchecked) return `${what} done, but the expectation could not be checked: ${String(unchecked).replace(/No tab with id: \d+\.?/, 'the tab closed')}. ${tail}`;
+  if (unchecked) {
+    const why = String(unchecked).replace(/No tab with id: \d+\.?/, 'the tab closed');
+    return `${what} done, but the expectation could not be checked: ${why}. ${tail}`;
+  }
   const missed = [
     e.text && last.text !== !e.gone && `expect_text ${JSON.stringify(e.text)} did not ${e.gone ? 'disappear' : 'appear'}`,
     e.selector && last.selector !== !e.gone && `expect_selector ${JSON.stringify(e.selector)} did not ${e.gone ? 'disappear' : 'match'}`,
@@ -545,13 +577,19 @@ async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys
       if (w.painted) painted = true;
       if (!w.ok) {
         const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
-        return { error: expectError(p.action, exp, w, timeoutMs, dialog), ...(changed ? { changed } : {}), expect, url: tab ? tab.pendingUrl || tab.url : null, title: tab?.title };
+        return {
+          error: expectError(p.action, exp, w, timeoutMs, dialog), ...(changed ? { changed } : {}), expect,
+          url: tab ? tab.pendingUrl || tab.url : null, title: tab?.title,
+        };
       }
     }
     const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
     const { ok, url, ...rest } = out;
     if (p.action === 'click' && /^dom-fallback/.test(rest.mode || '') && changed?.nothing) rest.warning = NOTHING_CHANGED_WARNING;
-    const tail = { ...(painted != null ? { painted } : {}), ...(tab ? {} : { tabClosed: true }), ...(changed ? { changed } : {}), ...(expect ? { expect } : {}) };
+    const tail = {
+      ...(painted != null ? { painted } : {}), ...(tab ? {} : { tabClosed: true }),
+      ...(changed ? { changed } : {}), ...(expect ? { expect } : {}),
+    };
     if (!actionKeys) return { ok: true, ...rest, ...tail };
     return {
       ok: true, action: p.action, tab_id: tabId,
@@ -566,7 +604,8 @@ async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys
 // page is given a moment to react before the second snapshot (a preview, a status line)
 export async function uploadReported(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  return reported(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p), { target: targetSelector(p) ?? null, actionKeys: false, pause: 400 });
+  return reported(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p),
+    { target: targetSelector(p) ?? null, actionKeys: false, pause: 400 });
 }
 
 // click text=...: mark the element with an attribute of this call's own, click it through the selector path, then

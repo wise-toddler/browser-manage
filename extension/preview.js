@@ -1,5 +1,6 @@
 // Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage.
-// A module: the hog list, new-tab URLs, duplicate rule and classifier maths come from src/shared.js (the worker uses its hog list and feature maths too).
+// A module: the hog list, new-tab URLs, duplicate rule and classifier maths come from src/shared.js (the worker uses its
+// hog list and feature maths too).
 // Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
 import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance, SCRIPT_ALLOWLIST_DEFAULT } from './src/shared.js';
 // The pure helpers marked `export` are exported only for popup.test.mjs; the page itself never imports them
@@ -413,7 +414,8 @@ async function renderScriptAllowlist() {
   $('script-allow-count').textContent = scriptAllowlist.length;
   const el = $('script-allow-list');
   el.innerHTML = scriptAllowlist.map(d =>
-    `<div class="tab-item"><div class="info"><div class="title">${escapeHtml(d)}</div></div><button class="btn-close-tab" data-domain="${escapeHtml(d)}" title="Remove">&times;</button></div>`
+    `<div class="tab-item"><div class="info"><div class="title">${escapeHtml(d)}</div></div>`
+    + `<button class="btn-close-tab" data-domain="${escapeHtml(d)}" title="Remove">&times;</button></div>`
   ).join('') || '<div class="empty">No domains allowed — scripts are blocked everywhere</div>';
 }
 

@@ -25,7 +25,8 @@ const STOP_MS = 3000;
 const TASK_PROBE = 'new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(true); c.port2.postMessage(0); })';
 
 const WOKE = 'tab was frozen (sleeping); woke it before running';
-const THROTTLE_HINT = ' Pass timeout_ms (up to 60000) for slow work such as fetching a big file. Background tabs throttle timers (setTimeout fires at most once a second, about once a minute after ~5 min hidden), so avoid sleeps/timeouts in hidden-tab scripts.';
+const THROTTLE_HINT = ' Pass timeout_ms (up to 60000) for slow work such as fetching a big file. Background tabs throttle timers '
+  + '(setTimeout fires at most once a second, about once a minute after ~5 min hidden), so avoid sleeps/timeouts in hidden-tab scripts.';
 
 // Code with a top-level `return` is illegal as a script; run it as an async function body instead
 const asFunctionBody = code => `(async () => {\n${code}\n})()`;
@@ -64,7 +65,9 @@ export async function getScriptInfo() {
 async function evalInPage(tabId, code, timeoutMs, allowed, cap = SCRIPT_RESULT_CAP) {
   try {
     // Same re-check as the debugger path: the tab may have navigated since the URL check in runScript
-    if (!allowed((await inPage(tabId, () => location.hostname)) || '')) return { error: 'tab navigated to a non-allowlisted domain', mode: 'page-eval' };
+    if (!allowed((await inPage(tabId, () => location.hostname)) || '')) {
+      return { error: 'tab navigated to a non-allowlisted domain', mode: 'page-eval' };
+    }
     const r = await inPage(tabId, pageEval, [code], timeoutMs);
     if (!r.ok) return { error: r.err, mode: 'page-eval' };
     if (r.s.length > cap) return { result: r.s.slice(0, cap), truncated: true, length: r.s.length, type: r.t, mode: 'page-eval' };
@@ -121,19 +124,25 @@ async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RE
       if (!isTimeout(e)) throw e;
       throw new TimeoutError(`script timed out after ${timeoutMs}ms; ${await stopScript(tabId, cmd)}.${THROTTLE_HINT}`);
     };
-    const evaluate = expression => cmd('Runtime.evaluate', { expression, objectGroup: 'bm-script', awaitPromise: true, replMode: true }, left(), 'script').catch(timedOut);
+    const evaluate = expression => cmd('Runtime.evaluate', { expression, objectGroup: 'bm-script', awaitPromise: true, replMode: true },
+      left(), 'script').catch(timedOut);
     const describe = r => r.exceptionDetails.exception?.description || r.exceptionDetails.text;
     let r = await evaluate(code);
     if (r.exceptionDetails && isIllegalReturn(describe(r))) r = await evaluate(asFunctionBody(code));
     // REPL mode awaits top-level `await` but hands back a promise-valued last expression unsettled (so the
     // async body above, or a bare fetch(), would read as {}): settle it, and read any object by value
     if (!r.exceptionDetails && r.result.objectId) {
-      r = await cmd('Runtime.callFunctionOn', { objectId: r.result.objectId, functionDeclaration: 'function () { return this; }', awaitPromise: true, returnByValue: true }, left(), 'script').catch(timedOut);
+      const settle = {
+        objectId: r.result.objectId, functionDeclaration: 'function () { return this; }', awaitPromise: true, returnByValue: true,
+      };
+      r = await cmd('Runtime.callFunctionOn', settle, left(), 'script').catch(timedOut);
     }
     await cmd('Runtime.releaseObjectGroup', { objectGroup: 'bm-script' }).catch(() => {});
     if (r.exceptionDetails) return { error: describe(r) };
     // NaN, Infinity, -0 and BigInt have no JSON form: CDP sends them as text (unserializableValue)
-    if (r.result.unserializableValue) return { result: r.result.unserializableValue, type: r.result.type, unserializable: true, ...(woke ? { woke: WOKE } : {}) };
+    if (r.result.unserializableValue) {
+      return { result: r.result.unserializableValue, type: r.result.type, unserializable: true, ...(woke ? { woke: WOKE } : {}) };
+    }
     const s = JSON.stringify(r.result.value) ?? 'undefined';
     const out = s.length > cap
       ? { result: s.slice(0, cap), truncated: true, length: s.length, type: r.result.type }
@@ -150,7 +159,8 @@ async function stopScript(tabId, cmd) {
   // Blocked on a dialog: withDebugger reports the dialog, and the script stays paused until it's closed
   if (getDialog(tabId)) return 'a dialog it opened is blocking it';
   // A trivial evaluate that can't run in time means the page's thread is busy, i.e. still running the script
-  const probe = await cmd('Runtime.evaluate', { expression: '0' }, BUSY_PROBE_MS, 'busy probe').then(() => 'idle', e => (isTimeout(e) ? 'busy' : e.message));
+  const probe = await cmd('Runtime.evaluate', { expression: '0' }, BUSY_PROBE_MS, 'busy probe')
+    .then(() => 'idle', e => (isTimeout(e) ? 'busy' : e.message));
   if (probe !== 'idle' && probe !== 'busy') return `it could not be checked or stopped (${probe})`;
   const stopped = probe === 'busy' && await cmd('Runtime.terminateExecution', {}, STOP_MS, 'terminate').then(() => true, () => false);
   await cmd('Runtime.releaseObjectGroup', { objectGroup: 'bm-script' }, STOP_MS).catch(() => {});
@@ -184,14 +194,19 @@ export async function runScriptCapped(tabId, code, timeoutMs, cap) {
   const { scriptAllowlist = SCRIPT_ALLOWLIST_DEFAULT } = await chrome.storage.local.get('scriptAllowlist');
   if (!host || !hostAllowed(host, scriptAllowlist)) {
     await logScript({ tabId, url: tab.url, code, ok: false, error: 'domain not allowlisted' });
-    return { error: `Domain '${host || (tab.url || tab.pendingUrl || '').slice(0, 60)}' is not in the script allowlist. Add it from the extension popup (Script allowlist).`, allowlist: scriptAllowlist };
+    return {
+      error: `Domain '${host || (tab.url || tab.pendingUrl || '').slice(0, 60)}' is not in the script allowlist. `
+        + 'Add it from the extension popup (Script allowlist).',
+      allowlist: scriptAllowlist,
+    };
   }
 
   let out;
   try {
     out = await evalWithDebugger(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap);
   } catch (e) {
-    out = isDebuggerUnavailable(e) ? await evalInPage(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap) : { error: e.message };
+    out = isDebuggerUnavailable(e) ? await evalInPage(tabId, code, timeoutMs, h => hostAllowed(h, scriptAllowlist), cap)
+      : { error: e.message };
   }
   await logScript({ tabId, url: tab.url, code, ok: !out.error, error: out.error });
   return out;

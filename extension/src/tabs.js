@@ -113,7 +113,8 @@ export async function getTabsWithMemory() {
       // Failed (DevTools open on the tab, another extension's frame, a timeout): null with the reason, so it isn't
       // counted, sorted or flagged as a measured 0 MB
       unmeasured++;
-      return { ...tab, memory_mb: null, memory_error: isDebuggerUnavailable(e) ? unavailableReason(e) : e.message, hog: !!knownHog, hog_reason: knownHog };
+      const memoryError = isDebuggerUnavailable(e) ? unavailableReason(e) : e.message;
+      return { ...tab, memory_mb: null, memory_error: memoryError, hog: !!knownHog, hog_reason: knownHog };
     }
     totalMemory += memoryMb;
     // Flag as hog if URL pattern matches OR actual memory exceeds HIGH_MEMORY_MB

@@ -7,12 +7,13 @@ import {
   SCRIPT_ALLOWLIST_DEFAULT,
 } from './src/shared.js';
 
-// Lists: every hog pattern has a reason (and only those), and the arrays stay one-line JSON literals, which the
-// MCP server's drift test parses
+// Lists: every hog pattern has a reason (and only those), and the arrays the MCP server's tests parse stay one-line
+// JSON literals
 assert.deepStrictEqual(Object.keys(HOG_REASONS), HOG_URL_PATTERNS);
+assert.strictEqual(HOG_URL_PATTERNS.length, 15);
 assert.deepStrictEqual(NEW_TAB_URLS, ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']);
 const src = readFileSync(new URL('./src/shared.js', import.meta.url), 'utf8');
-for (const [name, value] of [['HOG_URL_PATTERNS', HOG_URL_PATTERNS], ['NEW_TAB_URLS', NEW_TAB_URLS], ['FEATURE_KEYS', FEATURE_KEYS]]) {
+for (const [name, value] of [['NEW_TAB_URLS', NEW_TAB_URLS], ['FEATURE_KEYS', FEATURE_KEYS]]) {
   const m = src.match(new RegExp(`^export const ${name} = (\\[.*\\]);$`, 'm'));
   assert(m, `${name} must be a one-line array literal`);
   assert.deepStrictEqual(JSON.parse(m[1]), value, `${name} must parse as JSON`);

@@ -42,19 +42,28 @@ async function linkOf(tabId, sel, p, what) {
   if (!r) return { error: 'page returned nothing (not scriptable: browser/extension page?)' };
   if (r.error === 'not found') return { error: p.ref != null ? notFound(p) : `selector not found: ${sel}` };
   if (r.error === 'no url') {
-    return { error: `${what} (<${r.tag}>) has no URL to fetch (no href, src or data): click it instead, then save what it loaded with browser_read_network request_id=… out_path=…` };
+    return {
+      error: `${what} (<${r.tag}>) has no URL to fetch (no href, src or data): click it instead, `
+        + 'then save what it loaded with browser_read_network request_id=… out_path=…',
+    };
   }
   return r;
 }
 
 // A fetch's answer as download's result, or its error (HTTP 400+, over the size limit)
 function finish(v, mode, url) {
-  if (v.status >= 400) return { error: `GET ${v.url || url} returned ${v.status}; nothing written`, status: v.status, bodyStart: v.bodyStart || '' };
-  if (v.tooBig) return { error: `${url} is ${v.tooBig} bytes, over the ${DOWNLOAD_MAX_BYTES / 1048576} MB limit; nothing written`, status: v.status };
+  if (v.status >= 400) {
+    return { error: `GET ${v.url || url} returned ${v.status}; nothing written`, status: v.status, bodyStart: v.bodyStart || '' };
+  }
+  if (v.tooBig) {
+    return { error: `${url} is ${v.tooBig} bytes, over the ${DOWNLOAD_MAX_BYTES / 1048576} MB limit; nothing written`, status: v.status };
+  }
   return { status: v.status, mime: v.mime, url: v.url || url, disposition: v.disposition || null, bytes: v.bytes, b64: v.b64, mode };
 }
 
-const timedOut = (url, ms) => ({ error: `fetching ${url} timed out after ${ms}ms; nothing written (timeout_ms goes up to ${DOWNLOAD_TIMEOUT_MAX_MS})` });
+const timedOut = (url, ms) => ({
+  error: `fetching ${url} timed out after ${ms}ms; nothing written (timeout_ms goes up to ${DOWNLOAD_TIMEOUT_MAX_MS})`,
+});
 
 // page mode: download's result, an error to stop at (allowlist, a timeout, HTTP 400+), or
 // { fallback: why } for extension mode to try. ms: what is left of the caller's budget; a timeout names the budget
@@ -83,13 +92,20 @@ async function extensionMode(url, ms, budgetMs) {
   if (u.protocol !== 'data:') {
     const { scriptAllowlist = SCRIPT_ALLOWLIST_DEFAULT } = await chrome.storage.local.get('scriptAllowlist');
     if (!hostAllowed(u.hostname, scriptAllowlist)) {
-      return { error: `Domain '${u.hostname}' is not in the script allowlist, so the extension does not fetch from it either. Add it from the extension popup (Script allowlist).`, allowlist: scriptAllowlist };
+      return {
+        error: `Domain '${u.hostname}' is not in the script allowlist, so the extension does not fetch from it either. `
+          + 'Add it from the extension popup (Script allowlist).',
+        allowlist: scriptAllowlist,
+      };
     }
   }
   try {
     const r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(ms) });
-    const head = { status: r.status, mime: (r.headers.get('content-type') || '').split(';')[0].trim(), url: r.url || url, disposition: r.headers.get('content-disposition') };
-    if (r.status >= 400) return finish({ ...head, bodyStart: /^text\/|json|xml/.test(head.mime) ? (await r.text()).slice(0, 300) : '' }, 'extension', url);
+    const mime = (r.headers.get('content-type') || '').split(';')[0].trim();
+    const head = { status: r.status, mime, url: r.url || url, disposition: r.headers.get('content-disposition') };
+    if (r.status >= 400) {
+      return finish({ ...head, bodyStart: /^text\/|json|xml/.test(mime) ? (await r.text()).slice(0, 300) : '' }, 'extension', url);
+    }
     const len = Number(r.headers.get('content-length'));
     if (len > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: len }, 'extension', url);
     const bytes = new Uint8Array(await r.arrayBuffer());
@@ -105,7 +121,10 @@ async function extensionMode(url, ms, budgetMs) {
 export async function download(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const given = TARGETS.filter(k => p[k] != null && p[k] !== '');
-  if (given.length !== 1) return { error: given.length ? `give exactly one of url, selector, ref, text (got ${given.join(' and ')})` : 'download needs url, selector, ref or text' };
+  if (given.length !== 1) {
+    if (!given.length) return { error: 'download needs url, selector, ref or text' };
+    return { error: `give exactly one of url, selector, ref, text (got ${given.join(' and ')})` };
+  }
   // One budget for finding the element and both modes: the server's wait is timeout_ms plus a little, not twice it.
   // Each step gets what is left of it (at least 1s: a step is never started with no time at all)
   const timeoutMs = clampNumber(p.timeoutMs, 1000, DOWNLOAD_TIMEOUT_MAX_MS, DOWNLOAD_TIMEOUT_MS);
@@ -123,6 +142,10 @@ export async function download(tabId, p = {}) {
   const page = await pageMode(tabId, url, left(), timeoutMs);
   if (!page.fallback) return page;
   const ext = await extensionMode(url, left(), timeoutMs);
-  if (ext.fallbackError) return { error: `fetching ${url} failed in the page (${page.fallback}) and from the extension (${ext.fallbackError}); nothing written` };
+  if (ext.fallbackError) {
+    return {
+      error: `fetching ${url} failed in the page (${page.fallback}) and from the extension (${ext.fallbackError}); nothing written`,
+    };
+  }
   return ext;
 }

@@ -18,7 +18,8 @@ export const isDebuggerMissing = e => e instanceof DebuggerMissingError;
 // The debugger can't be had for this tab (foreign frame) or at all (missing): callers fall back to debugger-free APIs
 export const isDebuggerUnavailable = e => isForeignFrameError(e) || isDebuggerMissing(e);
 // Why, as a phrase for modes and messages
-export const unavailableReason = e => (isDebuggerMissing(e) ? 'no debugger in this browser' : "debugger blocked by another extension's frame");
+export const unavailableReason = e => (isDebuggerMissing(e) ? 'no debugger in this browser'
+  : "debugger blocked by another extension's frame");
 // The answer of a call that can't work without the debugger, in a browser that has none
 export const noDebuggerResult = what => ({ error: `${what} needs the debugger, which this browser doesn't have`, unsupported: true });
 // The same for a refusal error e (isDebuggerUnavailable): no debugger here, or this tab blocks it. Every module's
@@ -53,7 +54,8 @@ const dialogs = new Map(); // tabId -> { type, message, url }
 export const getDialog = tabId => dialogs.get(tabId) || null;
 // Forget a tab's dialog that Chrome says is no longer showing (its close event was missed, e.g. a navigation tore it down)
 export const clearDialog = tabId => { dialogs.delete(tabId); };
-const dialogError = d => `the page is showing a ${d.type} dialog ("${(d.message || '').slice(0, 120)}"), which blocks it; close it with browser_action action=dialog accept=true|false`;
+const dialogError = d => `the page is showing a ${d.type} dialog ("${(d.message || '').slice(0, 120)}"), which blocks it; `
+  + 'close it with browser_action action=dialog accept=true|false';
 
 onDebuggerEvent(({ tabId }, method, params) => {
   if (method === 'Page.javascriptDialogOpening') dialogs.set(tabId, { type: params.type, message: params.message, url: params.url });
@@ -75,7 +77,8 @@ async function reconcile() {
   const targets = await withTimeout(api.getTargets(), CDP_TIMEOUT_MS, 'debugger targets');
   await Promise.all(targets.filter(t => t.attached && t.tabId != null).map(async ({ tabId }) => {
     for (const expression of leftoverCleanups) {
-      await withTimeout(api.sendCommand({ tabId }, 'Runtime.evaluate', { expression }), LEFTOVER_CMD_MS, 'leftover cleanup').catch(() => {});
+      await withTimeout(api.sendCommand({ tabId }, 'Runtime.evaluate', { expression }), LEFTOVER_CMD_MS, 'leftover cleanup')
+        .catch(() => {});
     }
     await api.detach({ tabId }).catch(() => {});
   }));
@@ -198,7 +201,8 @@ export const evalValue = (cmd, expression, extra = {}) =>
 // The smallest screencast that still makes the renderer produce frames for a hidden tab (paint, visible mode)
 export const SCREENCAST_TINY = { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 };
 // Screencast frames must be acknowledged or the browser stops sending them
-export const ackFrame = (tabId, params) => sendDebuggerCommand(tabId, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+export const ackFrame = (tabId, params) => sendDebuggerCommand(tabId, 'Page.screencastFrameAck', { sessionId: params.sessionId })
+  .catch(() => {});
 
 // Hold a tab's session open regardless of idle time, for owner (the mode that needs it: 'capture', 'viewport',
 // 'visible'). An owner holds at most one pin on a session and only its own unpin ends it, so an unpin from an owner
@@ -226,6 +230,7 @@ export async function inPage(tabId, func, args, ms = CDP_TIMEOUT_MS, world = 'MA
 
 // The same in the main world of every frame of the tab that takes scripts (iframes included): one result per frame
 export async function inEveryFrame(tabId, func, args = [], ms = CDP_TIMEOUT_MS) {
-  const rs = await withTimeout(chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func, args }), ms, 'executeScript');
+  const injected = chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func, args });
+  const rs = await withTimeout(injected, ms, 'executeScript');
   return rs.map(r => r?.result);
 }

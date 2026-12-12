@@ -152,7 +152,11 @@ async function browserPageError(action, payload) {
   const tab = await chrome.tabs.get(payload.tabId).catch(() => null);
   const url = tab && (tab.url || tab.pendingUrl);
   if (!isBrowserPage(url)) return null;
-  return { error: `${url.slice(0, 80)} is a browser page: browsers let no extension read, screenshot or click their own pages (settings, new tab, web store). Ask the user to do it there, set it by browser policy, or navigate the tab elsewhere.`, browserPage: true };
+  return {
+    error: `${url.slice(0, 80)} is a browser page: browsers let no extension read, screenshot or click their own pages `
+      + '(settings, new tab, web store). Ask the user to do it there, set it by browser policy, or navigate the tab elsewhere.',
+    browserPage: true,
+  };
 }
 
 // Chrome's "No tab with id: N." means the tab closed, or the id is from before a browser restart (ids are renumbered
@@ -160,7 +164,8 @@ async function browserPageError(action, payload) {
 function goneTab(message) {
   const m = /No tab with id: (\d+)/.exec(message || '');
   return m && {
-    error: `tab ${m[1]} no longer exists (closed, or the browser restarted and renumbered its tabs). Find it: browser_get_tabs_ext url_contains=<part of its URL>, or name it so it survives restarts: browser_tab name=<name> url=<URL>`,
+    error: `tab ${m[1]} no longer exists (closed, or the browser restarted and renumbered its tabs). Find it: `
+      + 'browser_get_tabs_ext url_contains=<part of its URL>, or name it so it survives restarts: browser_tab name=<name> url=<URL>',
     gone: true,
   };
 }
