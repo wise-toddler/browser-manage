@@ -23,3 +23,18 @@ A failed run leaves at most a draft, never a public release. Fix the cause on ma
 (`git push --delete origin v<version>`, tag the fixed commit, push again) or re-run the job if the failure was not in
 the code. Never publish a release by hand: one published before its checks still gets the zip, with a warning in the
 run, but it was public before anything was checked.
+
+## Evidence a release PR carries
+
+The release workflow proves the tagged commit passes every check. What a reviewer needs on top of that goes in the PR
+(the body, or a comment before merging), each naming the commit it ran on:
+
+- The CI run of the PR's head commit, every job green (the required checks are a subset).
+- A change to `browser_action` that should keep its behaviour: `node scripts/compare-actions.mjs <last release tag>`
+  (113 scenarios x 3 variants through actions.js on both trees, browserless, a few seconds) and its last lines, e.g.
+  `unexpected differences: 0`. A difference you meant goes in the PR with why.
+- A live check in the owner's browser, when the change needs one: what was run (background tabs of the personal
+  profile only) and what came back.
+- The cross-review's summary, as a PR comment, when an agent or person reviewed it.
+- A PR of several workstreams is rebase-merged so each commit stays on main (bisectable); one squash commit only for a
+  single logical change.

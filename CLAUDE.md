@@ -85,6 +85,7 @@ browser-manage/
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all
 ├── scripts/test.sh            # every check, by target; CI runs the same targets
 ├── scripts/gen-page.mjs       # dev-only: writes extension/src/page.js from extension/page-src (--check: is it current?)
+├── scripts/compare-actions.mjs # manual: browser_action's 113 scenarios on an older tree vs this one, every difference (docs/releasing.md)
 ├── scripts/lint/              # pinned ESLint + config (no suppressed findings)
 ├── CHANGELOG.md               # one section per release; "Unreleased" on top
 ├── docs/releasing.md          # release steps and how a release is verified
