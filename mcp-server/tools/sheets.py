@@ -6,6 +6,7 @@ import io
 import json
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
 from tools.registry import tool
@@ -183,8 +184,10 @@ async def browser_sheets_write(args: Args) -> Content:
     if isinstance(tabs, Failed):
         return tabs
     url = next((t["url"] for t in tab_list(tabs) if t["id"] == tab_id), "")
-    m = SHEET_RE.search(url)
-    if "docs.google.com" not in url or not m:
+    # The host itself, not a substring: docs.google.com in another site's path or query is no Sheet
+    parts = urlsplit(url)
+    m = SHEET_RE.search(parts.path)
+    if parts.hostname != "docs.google.com" or not m:
         return fail(f"Error: tab {tab_id} isn't a Google Sheet ({url[:80]})")
     gid = (GID_RE.search(url) or [None, None])[1]
 
