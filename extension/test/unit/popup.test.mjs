@@ -1,15 +1,17 @@
 // Run: node extension/test/unit/popup.test.mjs
 // The popup's modules in node (spec §2.1 popup/, §3.5): api.js's contract, found through its exports (a failure reply
-// throws, a good one comes back), PV2 (importing the modules and using the api reaches no network API: fetch, XHR,
-// WebSocket, EventSource, sendBeacon and Image are fakes that record), PU1 for an exported `html` tag (interpolated
-// strings escaped), and PV1: no URL literal in extension/{src,page-src,popup} or mcp-server/browser_manage outside the
-// allowlist (comments, docs.google.com paths used on the open tab, names reserved for examples and tests).
+// throws, a good one doesn't), PU1 for views.js's `html` tag (interpolated strings escaped), PU4 (two allowlist edits
+// at once both land: api.updateAllowlist is one read-modify-write at a time), PV2 (importing the modules and using the
+// api reaches no network API: fetch, XHR, WebSocket, EventSource, sendBeacon and Image are fakes that record), and PV1:
+// no URL literal in extension/{src,page-src,popup} or mcp-server/browser_manage outside the allowlist (comments,
+// docs.google.com paths used on the open tab, names reserved for examples and tests).
 // The Chrome half (the popup rendered, its requests watched) is test/chrome/popup.test.mjs.
 import assert from 'node:assert';
 import console from 'node:console';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
+import { setImmediate } from 'node:timers';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -86,9 +88,9 @@ await check('api.js: a failure reply ({error}) throws with its text; a good repl
   }
 });
 
-await check('[PU1] an exported html tag escapes every interpolated string (&, <, >, ", \')', async () => {
+await check('[PU1] views.js\'s html tag (the renderers\' one way to markup) escapes every interpolated string (&, <, >, ", \')', async () => {
   const tags = Object.entries(modules).flatMap(([f, m]) => (typeof m.html === 'function' ? [[f, m.html]] : []));
-  if (!tags.length) { console.log('     (no module exports html: the rendered popup covers PU1, test/chrome/popup.test.mjs)'); return; }
+  assert(tags.some(([f]) => f === 'views.js'), 'views.js exports no html tag (spec §2.1: pure renderers through an escaping html tag)');
   for (const [f, html] of tags) {
     const hostile = '"><img src=x onerror=\'alert(1)\'>&';
     const out = String(html`<b title="${hostile}">${hostile}</b>`);
@@ -96,6 +98,34 @@ await check('[PU1] an exported html tag escapes every interpolated string (&, <,
     assert(out.startsWith('<b title="') && out.endsWith('</b>'), `${f} html escaped its own markup: ${out}`);
     for (const c of ['&lt;img', '&gt;', '&amp;']) assert(out.includes(c), `${f} html: no ${c} in ${out}`);
   }
+});
+
+// storage.local's answer for keys (null, a name, a list of names, or { name: default })
+const pickKeys = (data, keys) => {
+  if (keys == null) return { ...data };
+  if (typeof keys === 'string') return keys in data ? { [keys]: data[keys] } : {};
+  if (Array.isArray(keys)) return Object.fromEntries(keys.filter(k => k in data).map(k => [k, data[k]]));
+  return Object.fromEntries(Object.entries(keys).map(([k, d]) => [k, k in data ? data[k] : d]));
+};
+await check('[PU4] two allowlist edits at once both land: the popup\'s writes to scriptAllowlist are one read-modify-write at a time', async () => {
+  const { updateAllowlist } = modules['api.js'] ?? {};
+  assert.strictEqual(typeof updateAllowlist, 'function', 'api.js exports no updateAllowlist(fn), the allowlist\'s one writer');
+  let stored = { scriptAllowlist: ['github.com'] };
+  const local = globalThis.chrome.storage.local;
+  const { get, set } = local;
+  // Each read sees storage as it is when made and answers a macrotask later: two unqueued updates would both read
+  // ['github.com'], and the second write would drop the first's edit
+  local.get = (keys, cb) => {
+    const v = JSON.parse(JSON.stringify(pickKeys(stored, keys)));
+    return new Promise(r => setImmediate(() => { cb?.(v); r(v); }));
+  };
+  local.set = async (items, cb) => { stored = { ...stored, ...JSON.parse(JSON.stringify(items)) }; cb?.(); };
+  try {
+    await Promise.all([updateAllowlist(l => [...l, 'a.example']), updateAllowlist(l => [...l, 'b.example'])]);
+  } finally {
+    Object.assign(local, { get, set });
+  }
+  assert.deepStrictEqual([...stored.scriptAllowlist].sort(), ['a.example', 'b.example', 'github.com']);
 });
 
 await check('[PV2] loading the popup modules and using the api reached no network API', () => {
