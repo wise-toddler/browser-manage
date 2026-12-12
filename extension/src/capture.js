@@ -50,7 +50,12 @@ export async function screenshotTab(tabId, p = {}) {
       if (big) return { error: big };
       // Emulated focus (hidden-tab input, paint) makes a background page report visible for the rest of the session,
       // and a plain capture of a tab that paints no frames hangs: trust 'visible' only for the active tab, or one
-      // whose frames visible mode streams
+      // whose frames visible mode streams. Deliberately not util.js isPainting, which also wants the window focused:
+      // while an agent works, its terminal has the focus, and the tab the user looks at would then always take the
+      // offscreen path, which resizes that very page's viewport under their eyes. An active tab of an unfocused
+      // window that is still on screen paints; a covered one is normally reported hidden by the browser's occlusion
+      // tracking. The gap left (covered, and its visibility spoofed by emulated focus) costs a capture timeout, not
+      // a hang
       const painting = isVisibleMode(tabId) || (await chrome.tabs.get(tabId)).active;
       const onScreen = vis === 'visible' && painting && !fullPage ? await captureOnScreen(cmd, shot) : null;
       const out = onScreen || await captureOffscreen(cmd, shot, p.tileY);

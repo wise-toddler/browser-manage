@@ -5,7 +5,7 @@
 // mid-navigation) never fails the action: the report says unknown instead
 import { withDebugger, inPage, getDialog, onDebuggerEvent, SCREENCAST_TINY, ackFrame, HAS_DEBUGGER } from './cdp.js';
 import { pageState, domSize } from './page.js';
-import { sleep, isTimeout, isBrowserPage, waitForComplete } from './util.js';
+import { sleep, isTimeout, isBrowserPage, waitForComplete, isPainting } from './util.js';
 import { isVisibleMode, visibleFrames } from './visible.js';
 
 // One snapshot or settle probe: a page that takes longer is frozen or busy, and the action doesn't wait on it
@@ -168,13 +168,13 @@ export async function pumpFrames(cmd, n = 2) {
 export const pumpOnce = tabId => withDebugger(tabId, cmd => cmd('Page.captureScreenshot', PUMP_SHOT, PUMP_MS)).then(() => true, () => false);
 
 // Whether frames have to be made for a tab: it paints none of its own unless it's the active tab of the focused
-// window (an active tab in a window behind other apps is occluded). Visible mode streams them already; browser pages
-// and a browser without the debugger can't get any
+// window (util.js isPainting). Visible mode streams them already; browser pages and a browser without the debugger
+// can't get any
 export async function needsFrames(tabId) {
   if (!HAS_DEBUGGER || isVisibleMode(tabId)) return false;
   const t = await chrome.tabs.get(tabId);
   if (isBrowserPage(t.url)) return false;
-  return !t.active || !(await chrome.windows.get(t.windowId)).focused;
+  return !(await isPainting(t));
 }
 
 // Keep a hidden tab painting while fn runs (pulled out of action=paint): its page gets frames all along, so work that

@@ -4,7 +4,7 @@ import {
   isDebuggerUnavailable, unavailableReason, debuggerRefusal,
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
-import { sleep, focusBlocked, isTimeout, TimeoutError, stillLoading, clampNumber, tabUrl } from './util.js';
+import { sleep, focusBlocked, isTimeout, TimeoutError, stillLoading, clampNumber, tabUrl, isPainting } from './util.js';
 import { refSelector, notFound, targetSelector, waitFor, uploadFiles } from './read.js';
 import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
@@ -88,12 +88,11 @@ function domResult(tabId, p, r, mode) {
 }
 
 // The page's own answer can't be trusted alone: emulated focus makes it report visible, and that emulation can
-// outlive this worker's memory of turning it on. Only the active tab of the focused window is surely painting
-// (an active tab in a window behind other apps is occluded, i.e. hidden)
+// outlive this worker's memory of turning it on. So it must also be the tab that paints (util.js isPainting)
 async function isHidden(tabId, cmd) {
   const t = await chrome.tabs.get(tabId);
   const vis = await evalValue(cmd, 'document.visibilityState');
-  return vis !== 'visible' || !t.active || !(await chrome.windows.get(t.windowId)).focused;
+  return vis !== 'visible' || !(await isPainting(t));
 }
 
 // A JS dialog (alert/confirm/prompt) the input raises blocks the page, and with it the input command, until someone

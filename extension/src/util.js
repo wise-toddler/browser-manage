@@ -62,6 +62,11 @@ export async function waitForComplete(tabId, ms) {
   return false;
 }
 
+// Whether a tab (a chrome.tabs.Tab) paints frames of its own, i.e. the user can see it: only the active tab of the
+// focused window surely does (an active tab in a window behind other apps is occluded, i.e. hidden). The one rule for
+// input (real or synthetic) and for pumping frames; capture.js decides differently, and says why
+export const isPainting = async tab => !!tab.active && (await chrome.windows.get(tab.windowId)).focused;
+
 // The tab's url, or null once it's gone: an action that closed its own tab (a "close" button) still worked
 export const tabUrl = tabId => chrome.tabs.get(tabId).then(t => t.url || t.pendingUrl || '', () => null);
 
