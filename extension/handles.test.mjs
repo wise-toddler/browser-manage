@@ -27,7 +27,13 @@ globalThis.chrome = {
     onReplaced: event('replaced'), onRemoved: event('removed'), onUpdated: event('updated'), onCreated: event('created'), onActivated: event('activated'),
     query: async () => tabs.map(t => ({ ...t })),
     get: async id => { const t = tabs.find(x => x.id === id); if (!t) throw new Error(`No tab with id: ${id}.`); return { ...t }; },
-    create: async props => { calls.push(['create', props]); const t = tab(nextTab++, props.url, { windowId: props.windowId }); tabs.push(t); return { ...t }; },
+    // A url with "slow" in it never finishes loading
+    create: async props => {
+      calls.push(['create', props]);
+      const t = tab(nextTab++, props.url, { windowId: props.windowId, status: /slow/.test(props.url) ? 'loading' : 'complete' });
+      tabs.push(t);
+      return { ...t };
+    },
     group: async ({ groupId, tabIds, createProperties }) => {
       calls.push(['group', { groupId, tabIds, createProperties }]);
       const id = groupId ?? nextGroup++;
@@ -79,7 +85,12 @@ assert.deepStrictEqual([r.how, r.group, groups.length, tabs.find(t => t.id === r
 // wait_until=load: loads, then settles
 r = await tabHandle({ name: 'loads', url: 'https://bank.example.com/loads' });
 assert(r.how === 'opened' && r.ready === 'complete' && typeof r.settled_ms === 'number' && r.painted === false, JSON.stringify(r));
-console.log('PASS open in the background with group; bound; group reused by title; load + settle');
+// Still loading when timeout_ms ran out: the same loading flag and warning as navigate's
+r = await tabHandle({ name: 'slowpoke', url: 'https://slow.example/', timeoutMs: 1000 });
+assert.deepStrictEqual([r.how, r.ready, r.loading, r.warning], ['opened', 'loading', true,
+  'the page was still loading after 1s; read it again before relying on it'], JSON.stringify(r));
+await tabHandle({ op: 'forget', name: 'slowpoke' });
+console.log('PASS open in the background with group; bound; group reused by title; load + settle; still loading');
 
 // Find by match (a glob too): an open tab, nothing opened; several matches: the most recently used, and how many
 tabs.push(tab(3, 'https://mail.example.com/inbox', { lastAccessed: 5 }), tab(4, 'https://mail.example.com/u/1', { lastAccessed: 9 }));

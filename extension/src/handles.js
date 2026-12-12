@@ -5,7 +5,7 @@
 // the browser clears when it restarts (a worker restart keeps it), so an id from before a restart, which may now be
 // another tab, is never trusted; the tab is found again by the handle's last URL, then its match. Resolving a name
 // for another tool never opens a tab; browser_tab opens one, always in the background
-import { clampNumber } from './util.js';
+import { clampNumber, stillLoading } from './util.js';
 import { openTabs, joinGroupByTitle } from './tabs.js';
 import { waitLoaded } from './observe.js';
 
@@ -176,8 +176,7 @@ async function openHandle(name, p, boot, fields) {
   if (p.waitUntil !== 'none') {
     const timeoutMs = clampNumber(p.timeoutMs, 1000, OPEN_TIMEOUT_MAX_MS, OPEN_TIMEOUT_MS);
     const w = await waitLoaded(tabId, { timeoutMs, paint: p.paint });
-    extra = w.loaded ? { settled_ms: w.settled_ms, painted: w.painted }
-      : { warning: `the page was still loading after ${timeoutMs / 1000}s; read it again before relying on it` };
+    extra = w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : stillLoading(timeoutMs);
   }
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return { error: `the tab opened for handle '${name}' closed right away` };
