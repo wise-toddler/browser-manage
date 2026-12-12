@@ -1,5 +1,6 @@
 """What the server mirrors from the extension (its JS read as text, never run) and from host.py still matches. Run: cd mcp-server && uv run python3 tests/test_extension_drift.py"""
 
+import asyncio
 import inspect
 import os
 import re
@@ -16,6 +17,8 @@ sys.path.insert(0, os.path.join(ROOT, "native-host"))
 import analysis  # noqa: E402
 import host  # noqa: E402
 import ipc  # noqa: E402
+import tools  # noqa: E402
+import tools.actions  # noqa: E402
 import tools.debug  # noqa: E402
 import tools.download  # noqa: E402
 import tools.page  # noqa: E402
@@ -98,6 +101,74 @@ SAME_PAGE = [
 ]
 
 
+def sent(module, tool: str, args: dict) -> tuple[dict, float]:
+    """(payload, IPC timeout s) of the extension call a tool makes for args; the stub extension answers {"ok": true}."""
+    got = []
+    saved = module.send_extension_command
+    module.send_extension_command = lambda action, payload, timeout=10, profile=None: got.append((payload, timeout)) or {"ok": True}
+    try:
+        asyncio.run(tools.dispatch(tool, {"profile": "p", **args}))
+    finally:
+        module.send_extension_command = saved
+    assert got, f"{tool} {args} sent nothing"
+    return got[0]
+
+
+def clamped(module, tool: str, args: dict, key: str = "timeoutMs") -> list:
+    """payload[key] for no value, a tiny one and a huge one: the tool's default, min and max as it sends them."""
+    name = {"timeoutMs": "timeout_ms", "maxChars": "max_chars"}[key]
+    return [sent(module, tool, {**args, **extra})[0][key] for extra in ({}, {name: 1}, {name: 10**9})]
+
+
+def description(tool: str, prop: str) -> str:
+    """The schema description of one of a tool's arguments."""
+    return tools.REGISTRY[tool].tool.input_schema["properties"][prop]["description"]
+
+
+def check_clamps() -> None:
+    """Defaults and ranges the server clamps to before sending, against the extension's own clamps of the same value."""
+    # browser_action / browser_upload timeout_ms (actions.js actionTimeout)
+    lo = js_num("actions.js", r"clampNumber\(p\.timeoutMs, (\d+), ACTION_TIMEOUT_MAX_MS, ACTION_TIMEOUT_MS\)")
+    act = [js_const("actions.js", "ACTION_TIMEOUT_MS"), lo, js_const("actions.js", "ACTION_TIMEOUT_MAX_MS")]
+    assert [tools.OBSERVE_TIMEOUT_MS, *tools.OBSERVE_TIMEOUT_RANGE_MS] == act, (tools.OBSERVE_TIMEOUT_MS, tools.OBSERVE_TIMEOUT_RANGE_MS, act)
+    assert clamped(tools.actions, "browser_action", {"tab_id": 1, "action": "scroll"}) == act
+    # The settle wait: the IPC budget grows by at most the extension's MAX_WAIT_MS
+    base = sent(tools.actions, "browser_action", {"tab_id": 1, "action": "scroll", "wait": 0})[1]
+    capped = sent(tools.actions, "browser_action", {"tab_id": 1, "action": "scroll", "wait": 10**9})[1]
+    assert round((capped - base) * 1000) == js_const("actions.js", "MAX_WAIT_MS"), (base, capped)
+    # open_tabs (tabs.js) and browser_tab (handles.js) load waits
+    lo = js_num("tabs.js", r"clampNumber\(timeoutMs, (\d+), OPEN_TIMEOUT_MAX_MS, OPEN_TIMEOUT_MS\)")
+    assert clamped(tools.tabs, "browser_open_tabs", {"urls": ["https://example.com/"]}) == [
+        js_const("tabs.js", "OPEN_TIMEOUT_MS"), lo, js_const("tabs.js", "OPEN_TIMEOUT_MAX_MS")]
+    lo = js_num("handles.js", r"clampNumber\(p\.timeoutMs, (\d+), OPEN_TIMEOUT_MAX_MS, OPEN_TIMEOUT_MS\)")
+    assert clamped(tools.tabs, "browser_tab", {"name": "drift"}) == [js_const("handles.js", "OPEN_TIMEOUT_MS"), lo, js_const("handles.js", "OPEN_TIMEOUT_MAX_MS")]
+    # browser_download's fetch limit (download.js)
+    out = os.path.join(tempfile.mkdtemp(prefix="tm-drift-"), "f.bin")
+    lo = js_num("download.js", r"clampNumber\(p\.timeoutMs, (\d+), DOWNLOAD_TIMEOUT_MAX_MS, DOWNLOAD_TIMEOUT_MS\)")
+    assert clamped(tools.download, "browser_download", {"tab_id": 1, "url": "https://example.com/f", "out_path": out}) == [
+        js_const("download.js", "DOWNLOAD_TIMEOUT_MS"), lo, js_const("download.js", "DOWNLOAD_TIMEOUT_MAX_MS")]
+    # get_page_text: chars per call and the in-page script's time limit (read.js)
+    m = re.search(r"clampNumber\(p\.maxChars, (\d+), (\d+), PAGE_TEXT_MAX_CHARS\)", js("read.js"))
+    assert m, "read.js maxChars clamp not found"
+    assert clamped(tools.page, "browser_get_page_text", {"tab_id": 1}, "maxChars") == [js_const("read.js", "PAGE_TEXT_MAX_CHARS"), int(m[1]), int(m[2])]
+    m = re.search(r"clampNumber\(p\.timeoutMs, (\d+), (\d+), PAGE_TEXT_TIMEOUT_MS\)", js("read.js"))
+    assert m, "read.js page text timeout clamp not found"
+    assert clamped(tools.page, "browser_get_page_text", {"tab_id": 1}) == [js_const("read.js", "PAGE_TEXT_TIMEOUT_MS"), int(m[1]), int(m[2])]
+    # Defaults and ranges only the extension applies, as the tool's argument descriptions state them
+    paint = re.search(r"Math\.min\(Math\.max\(Number\(p\.ms\) \|\| \d+, (\d+)\), (\d+)\)", js("actions.js"))
+    assert paint, "actions.js paint ms clamp not found"
+    want = f"paint {paint[1]}-{paint[2]}; visible up to {js_const('visible.js', 'MAX_MS')}, 0 = off"
+    assert description("browser_action", "ms") == want, (description("browser_action", "ms"), want)
+    settle = js_num("actions.js", r"sleep\(p\.wait \?\? (\d+)\)")
+    want = f"Settle ms after the action ({settle})"
+    assert description("browser_action", "wait") == want, (description("browser_action", "wait"), want)
+    scroll = js_num("actions.js", r"deltaY: p\.deltaY \?\? (\d+)")
+    want = f"scroll px, default {scroll}"
+    assert description("browser_action", "deltaY") == want, (description("browser_action", "deltaY"), want)
+    print("PASS clamps: action/open/handle/download/page-text timeouts, page-text chars and the settle-wait cap match the extension's; "
+          "paint/visible ms, settle and scroll defaults as documented")
+
+
 def check_duplicate_rule() -> None:
     # The extension's rule, as text: shared.js keys a tab by its URL unchanged. If that line changes, the table above
     # (and analysis.duplicate_key) must change with it
@@ -167,4 +238,5 @@ if __name__ == "__main__":
     check_action_names()
     check_timeouts()
     check_defaults()
+    check_clamps()
     check_duplicate_rule()

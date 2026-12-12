@@ -356,7 +356,8 @@ def key_of(p):
     return p and ipc.profile_key(p)
 
 
-with tempfile.TemporaryDirectory() as d:
+# Socket dirs under /tmp: a long TMPDIR passes AF_UNIX's 104-byte path limit
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
     now = time.time()
     with open(ipc.REGISTRY_FILE, "w") as f:
@@ -373,9 +374,10 @@ with tempfile.TemporaryDirectory() as d:
     dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     dead.bind(os.path.join(d, "w.sock"))
     dead.close()
-    t0 = time.time()
+    t0 = time.monotonic()
     r = ipc.send_extension_command("getTabs", {}, profile="work")
-    assert "native host for profile work (edge-54f24d93) isn't running" in r["error"] and r["retryable"] and time.time() - t0 < 1, r
+    # At once, not after a timeout (3s: room for a busy runner, still far under the 10s call timeout)
+    assert "native host for profile work (edge-54f24d93) isn't running" in r["error"] and r["retryable"] and time.monotonic() - t0 < 3, r
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(os.path.join(d, "p.sock"))
     srv.listen(1)
@@ -401,7 +403,7 @@ with tempfile.TemporaryDirectory() as d:
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
 
 # Deadline: the reply must start within the timeout; bytes still flowing extend it (big replies finish), a dribble is cut at the cap
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     srv_path = os.path.join(d, "h.sock")
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(srv_path)
@@ -423,23 +425,25 @@ with tempfile.TemporaryDirectory() as d:
     def call(chunks, gap, timeout):
         """One request against serve(); (result, seconds)."""
         threading.Thread(target=serve, args=(chunks, gap), daemon=True).start()
-        t0 = time.time()
-        return ipc.send_to_entry({"sock": srv_path}, "x", {}, timeout), time.time() - t0
+        t0 = time.monotonic()
+        return ipc.send_to_entry({"sock": srv_path}, "x", {}, timeout), time.monotonic() - t0
     idle, transfer = ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S
     ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = 0.3, 0.8
     r, dt = call([], 0, 0.3)
-    assert r == {"error": ipc.TIMEOUT_ERROR} and 0.25 < dt < 0.6, (r, dt)
+    # Upper bounds have 3x room for a busy runner and still tell the cap from the uncapped wait
+    assert r == {"error": ipc.TIMEOUT_ERROR} and 0.25 < dt < 0.9, (r, dt)
     body = json.dumps({"id": 1, "result": "y" * 600_000}).encode() + b"\n"
     r, dt = call([body[i:i + 100_000] for i in range(0, len(body), 100_000)], 0.1, 0.3)
     assert r == "y" * 600_000 and dt > 0.6, dt  # still arriving past the timeout: kept
     r, dt = call([b"x"] * 100, 0.05, 0.3)
-    assert r == {"error": ipc.TIMEOUT_ERROR} and 1.0 < dt < 1.5, (r, dt)  # timeout + transfer cap, not 100 x 0.05s
+    assert r == {"error": ipc.TIMEOUT_ERROR} and 1.0 < dt < 3, (r, dt)  # timeout + transfer cap (1.1s), not 100 x 0.05s
     ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = idle, transfer
     srv.close()
 print("PASS socket deadline: no reply times out on time, a flowing big reply completes, a dribble is cut at the cap")
 
 # A corrupt registry entry (last_seen not a number) is skipped, not a TypeError
-with tempfile.TemporaryDirectory() as d:
+# Socket dirs under /tmp: a long TMPDIR passes AF_UNIX's 104-byte path limit
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
     with open(ipc.REGISTRY_FILE, "w") as f:
         json.dump({"edge-a": {"browser": "edge", "profile": "a", "last_seen": "yesterday"},
@@ -463,34 +467,42 @@ print("PASS registry entry with a non-numeric last_seen is skipped; another user
 import tools.tabs as tabs  # noqa: E402
 
 
+both_in = threading.Barrier(2)
+loop_ticked = threading.Event()
+
+
 def slow_send(action, payload, timeout=10, profile=None):
-    """An extension call that blocks like a busy tab."""
-    time.sleep(0.5)
+    """An extension call that blocks like a busy tab, until the other call is in too and the event loop ticked meanwhile."""
+    # Calls run one after another: the barrier breaks (after 5s) and the call fails
+    both_in.wait(timeout=5)
+    # Calls run on the event loop: the ticker can't tick while one blocks
+    if not loop_ticked.wait(timeout=5):
+        return {"error": "the event loop never ticked while the call blocked"}
     return {"ok": action}
 
 
 async def overlapped():
-    """Two concurrent call_tool()s plus a ticker; (elapsed s, ticks, results)."""
+    """Two concurrent call_tool()s plus a ticker that marks the loop as live; (ticks, results)."""
     ticks = 0
 
     async def tick():
         nonlocal ticks
         while True:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.01)
             ticks += 1
+            if ticks == 3:
+                loop_ticked.set()
     ticker = asyncio.create_task(tick())
-    t0 = time.time()
     out = await asyncio.gather(server.call_tool("browser_get_tab_activity", {"profile": "p"}),
                                server.call_tool("browser_get_stale_tabs", {"profile": "p"}))
     ticker.cancel()
-    return time.time() - t0, ticks, out
+    return ticks, out
 
 
 tabs.send_extension_command = slow_send
-elapsed, ticks, out = asyncio.run(overlapped())
-assert elapsed < 0.9 and ticks >= 5, (elapsed, ticks)
+ticks, out = asyncio.run(overlapped())
 assert [json.loads(o[0].text) for o in out] == [{"ok": "getTabActivity"}, {"ok": "getStaleTabs"}], out
-print(f"PASS two slow tool calls overlap ({elapsed:.2f}s for 2 x 0.5s) and the loop stays live ({ticks} ticks)")
+print(f"PASS two blocking tool calls overlap (both inside at once) and the loop stays live ({ticks} ticks)")
 
 # A lost answer: a ping tells a stuck command (extension alive) from a silent extension; reads are retried once it's back
 replies = []

@@ -35,6 +35,9 @@ assert.deepStrictEqual(ch, { dialog_opened: ['Download statement'], appeared: ['
 // ... and closing it again; a text change of 20 chars or less isn't mentioned
 ch = diffState(page({ dialogs: ['Download statement'], notes: ['alert "Saved"', 'heading "Home"'] }), page({ text: 515, elements: 8 }));
 assert.deepStrictEqual(ch, { dialog_closed: ['Download statement'], disappeared: ['alert "Saved"'], elements: -2 });
+// Text lost counts like text gained: a list that emptied is reported as a negative delta
+ch = diffState(page(), page({ text: 120, elements: 4 }));
+assert.deepStrictEqual(ch, { elements: -6, text: -380 });
 console.log('PASS dialogs, alerts, focus, element and text deltas');
 
 // Counted, not set-wise: one of two equal headings gone is one disappeared

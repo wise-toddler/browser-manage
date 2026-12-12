@@ -121,15 +121,17 @@ assert.match(r.warning, /no longer matches "bank.example.com\/login" \(it is at 
 console.log('PASS name by tab id; a bound tab navigated away warns');
 
 
-// Tab events: navigations of a bound tab update its last URL; a replaced tab takes its handles along
+// Tab events: navigations of a bound tab update its last URL; a replaced tab takes its handles along. The listeners
+// await only the stubs' promises: they have all settled once the event loop gets to an immediate
+const drained = () => new Promise(res => setImmediate(res));
 on.updated(100, { url: 'https://bank.example.com/statements?year=2025' });
-await new Promise(res => setTimeout(res, 10));
+await drained();
 assert.strictEqual(local.tabHandles.stmt.lastUrl, 'https://bank.example.com/statements?year=2025');
 on.updated(1, { url: 'https://news.example/2' }); // not bound: storage untouched
 tabs.find(t => t.id === 100).url = 'https://bank.example.com/statements?year=2025';
 tabs.find(t => t.id === 2).id = 900;
 on.replaced(900, 2);
-await new Promise(res => setTimeout(res, 10));
+await drained();
 assert.deepStrictEqual(await resolveTab({ name: 'pick' }), { tabId: 900, how: 'bound' });
 // getTabs rows get the handle bound to each tab
 const rows = await addHandles([{ id: 100 }, { id: 900 }, { id: 1 }]);
@@ -154,7 +156,7 @@ console.log('PASS restart: renumbered tabs found again by last URL, a reused id 
 // A closed tab: resolving says so, with how to reopen it; resolving never opens a tab; browser_tab reopens it
 tabs = tabs.filter(t => t.id !== 1100);
 on.removed(1100);
-await new Promise(res => setTimeout(res, 10));
+await drained();
 calls.length = 0;
 r = await resolveTab({ name: 'stmt' });
 assert.strictEqual(r.error, "tab handle 'stmt' has no open tab (last at https://bank.example.com/statements?year=2025). Reopen it: browser_tab name=stmt");

@@ -1,4 +1,5 @@
-# Weekly dependency PRs, few at a time: GitHub Actions versions, and the MCP server's Python deps (mcp-server/uv.lock)
+# Weekly dependency PRs, few at a time: GitHub Actions versions, the MCP server's Python deps (mcp-server/uv.lock) and
+# the pinned ESLint (scripts/lint/package-lock.json)
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -18,3 +19,12 @@ updates:
     groups:
       python-minor-patch:
         update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /scripts/lint
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      eslint:
+        patterns: ["*"]

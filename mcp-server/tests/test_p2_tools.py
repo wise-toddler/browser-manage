@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -266,6 +267,73 @@ def test_shot_errors():
     print("PASS screenshot errors come back as text: bad base64, no dir for the default file (image still returned)")
 
 
+def test_shot_tiles():
+    """Tiled full page: one call per tile, stepping by tileHeight; a lost later tile, the tile cap and a bad answer."""
+    shot = fake_jpeg((10, 20, 30))
+    plan = {}  # tileY -> the extension's answer for that tile (default: a good tile)
+    sent = []
+
+    def tile_send(action, payload, timeout=10, profile=None):
+        """A page plan["height"] px tall, captured 1000px per tile."""
+        sent.append(payload.get("tileY"))
+        y = payload.get("tileY", 0)
+        if y in plan:
+            return plan[y]
+        return {"data": shot, "format": "jpeg", "fullPage": True, "truncated": True, "pageHeight": plan["height"], "tileY": y, "tileHeight": 1000}
+    capture.send_extension_command = tile_send
+    d = tempfile.mkdtemp(prefix="tm-p2-")
+    try:
+        # 3500px: tiles at 0, 1000, 2000; the 4th fails. The call still succeeds with the 3 it has, and says what was lost
+        plan.update(height=3500)
+        plan[3000] = {"error": "No tab with id: 1"}
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "page.jpg")})
+        assert not isinstance(out, tools.Failed) and len(images(out)) == 3 and sent == [None, 1000, 2000, 3000], (texts(out), sent)
+        kb = len(base64.b64decode(shot)) // 1024
+        assert texts(out) == ["Full page 3500px in 3 tile(s):\n" + "\n".join(
+            [f"tile {n}: y {y}-{y + 1000} → {os.path.join(d, f'page_{n}.jpg')} ({kb} KB)" for n, y in ((1, 0), (2, 1000), (3, 2000))]
+            + ["tile 4 failed at y=3000: No tab with id: 1"])], texts(out)
+        assert sorted(os.listdir(d)) == ["page_1.jpg", "page_2.jpg", "page_3.jpg"], os.listdir(d)  # no file at the given path itself
+        # The page ends exactly at a tile edge: no extra call
+        plan.clear()
+        plan.update(height=2000)
+        sent.clear()
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "even.jpg")})
+        assert len(images(out)) == 2 and sent == [None, 1000] and texts(out)[0].startswith("Full page 2000px in 2 tile(s):"), texts(out)
+        # A feed: stops at MAX_TILES and says how far it got
+        plan.update(height=50_000)
+        sent.clear()
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "feed.jpg")})
+        assert len(images(out)) == capture.MAX_TILES and len(sent) == capture.MAX_TILES, (len(images(out)), sent)
+        assert texts(out)[0].endswith(f"stopped at {capture.MAX_TILES} tiles ({capture.MAX_TILES * 1000} of 50000px); use clip/selector for the rest"), texts(out)
+        # A later tile answer without the numbers to step by ends the loop; a first one without them fails the call
+        plan[1000] = {"data": shot, "format": "jpeg"}
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "odd.jpg")})
+        assert len(images(out)) == 1 and texts(out)[0].endswith("tile 2 failed at y=1000: the answer lacks pageHeight/tileY/tileHeight"), texts(out)
+        plan[0] = {"data": shot, "format": "jpeg", "truncated": True}
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "bad.jpg")})
+        assert isinstance(out, tools.Failed) and texts(out)[0].startswith("Screenshot error: the extension's tile answer lacks"), texts(out)
+        # A tile that can't be saved (its file exists, no overwrite) fails the call, its error first
+        plan.clear()
+        plan.update(height=3000)
+        open(os.path.join(d, "taken_2.jpg"), "w").close()
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "taken.jpg")})
+        assert isinstance(out, tools.Failed) and len(images(out)) == 2, texts(out)
+        assert texts(out)[0].endswith(f"tile 2: y 1000-2000 → Error: {os.path.join(d, 'taken_2.jpg')} already exists; pass overwrite=true to replace it"), texts(out)
+        # Default path: the tiles take the reserved name's stem, and the empty placeholder is removed
+        plan.update(height=1500)
+        out = run("browser_screenshot", {"tab_id": 6, "full_page": True, "tile": True})
+        tiles = re.findall(r"→ (\S+_\d\.jpg) ", texts(out)[0])
+        assert len(tiles) == 2 and all(os.path.getsize(t) > 0 for t in tiles), texts(out)
+        stem = tiles[0][:-len("_1.jpg")]
+        assert not os.path.exists(stem + ".jpg") and os.path.basename(stem).startswith("tab-manager-shot-6-"), stem
+        for t in tiles:
+            os.remove(t)
+    finally:
+        capture.send_extension_command = fake_send
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS tiled full page: steps by tileHeight, a lost later tile keeps the rest, MAX_TILES cap, bad tile answers, save failure, default-path tiles")
+
+
 def test_sheets_steps():
     state = {"box": "", "enter_fails": True, "sent": []}
 
@@ -423,5 +491,6 @@ test_record_keys()
 test_shot_paths()
 test_prune()
 test_shot_errors()
+test_shot_tiles()
 test_sheets_steps()
 test_debug_output()

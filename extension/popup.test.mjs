@@ -47,7 +47,8 @@ globalThis.chrome = {
 
 const popup = await import('./preview.js');
 const { findStale, computeDisposable, findDuplicates, temperature, escapeHtml, getDomain } = popup;
-await new Promise(r => setTimeout(r, 20)); // init(): tabs, storage
+// init() (tabs, storage) awaits only the stubs' promises: they have all settled once the event loop gets to an immediate
+await new Promise(r => setImmediate(r));
 
 // Escaping: every character that could end an attribute or open a tag
 assert.strictEqual(escapeHtml(HOSTILE), '&quot;&gt;&lt;img src=x onerror=alert(1)&gt;');

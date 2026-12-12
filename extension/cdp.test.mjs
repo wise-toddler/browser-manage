@@ -6,6 +6,11 @@
 // unsupported, and a worker start detaches attachments left from before.
 import assert from 'node:assert';
 import { execFileSync } from 'node:child_process';
+import { useVirtualClock } from './virtual-clock.mjs';
+
+// Timers and Date on a virtual clock: the 8s attach timeout, idle detaches and run_script timeouts below take
+// virtual time (the subprocess checks at the end run on real time)
+useVirtualClock();
 
 const log = [];
 const detachFns = [], eventFns = [];

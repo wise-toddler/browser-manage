@@ -165,6 +165,14 @@ def main():
     assert hidden and not [n for n in hidden if f"`{n}`" in rows], f"hidden tools in the README table: {[n for n in hidden if f'`{n}`' in rows]}"
     print(f"PASS README's table lists all {len(names)} listed tools and says so, none of the {len(hidden)} hidden ones")
 
+    # Every test file is named (in backticks) in README's test table
+    tests = [os.path.basename(f) for pattern in ("extension/*.test.mjs", "extension/*.test.js", "extension/*.smoke.mjs", "mcp-server/tests/test_*.py")
+             for f in glob.glob(os.path.join(ROOT, pattern))]
+    assert len(tests) > 25, tests
+    missing = sorted(t for t in tests if f"`{t}`" not in readme and f"/{t}`" not in readme)
+    assert not missing, f"test files missing from README's test table: {missing}"
+    print(f"PASS README names all {len(tests)} test files")
+
     # One version: extension/manifest.json. pyproject has none of its own and reads it from there (what the old CI
     # "Versions agree" step meant to guard), and the installed package carries it
     manifest = json.loads(read("extension", "manifest.json"))["version"]
@@ -173,7 +181,9 @@ def main():
     assert re.search(r'^\[tool\.hatch\.version\]\npath = "\.\./extension/manifest\.json"$', pyproject, re.M), "hatch must read the manifest"
     installed = importlib.metadata.version("browser-tabs-mcp")
     assert installed == manifest, f"installed browser-tabs-mcp {installed} != manifest {manifest}"
-    print(f"PASS version {manifest} lives only in manifest.json; pyproject reads it dynamically")
+    # A release bumps the manifest and gives the version its CHANGELOG section (the release workflow checks the tag)
+    assert re.search(rf"^## {re.escape(manifest)} \(\d{{4}}-\d\d-\d\d\)$", read("CHANGELOG.md"), re.M), f"CHANGELOG.md has no '## {manifest} (YYYY-MM-DD)' section"
+    print(f"PASS version {manifest} lives only in manifest.json; pyproject reads it dynamically; CHANGELOG.md has its section")
 
 
 if __name__ == "__main__":
