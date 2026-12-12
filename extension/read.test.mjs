@@ -1,6 +1,6 @@
 // Run: node extension/read.test.mjs
-// read.js against a chrome stub with no debugger: wait_for on a page that never takes scripts says why, and an
-// expectation that could not be checked says so instead of "did not match".
+// read.js against a chrome stub with no debugger: wait_for on a page that never takes scripts says why, an
+// expectation that could not be checked says so instead of "did not match", and an upload with no answer is an error.
 import assert from 'node:assert';
 
 const listener = () => ({ addListener() {}, removeListener() {} });
@@ -13,9 +13,10 @@ globalThis.chrome = {
     onCreated: listener(), onUpdated: listener(),
   },
   windows: { get: async id => ({ id, focused: true }) },
-  scripting: { executeScript: async () => { throw new Error(scriptError); } },
+  // No injection result at all (null scriptError): what a page that can't be scripted answers
+  scripting: { executeScript: async () => { if (scriptError) throw new Error(scriptError); return [{}]; } },
 };
-const { waitFor } = await import('./src/read.js');
+const { waitFor, uploadFiles } = await import('./src/read.js');
 const { doAction } = await import('./src/actions.js');
 
 // wait_for: every probe failed, so nothing was checked; the timeout says why
@@ -28,5 +29,11 @@ r = await doAction(1, { action: 'navigate', url: 'https://x.example/next', expec
 assert.strictEqual(r.error, `navigate done, but the expectation could not be checked: ${scriptError}. The navigate was sent; don't repeat it blindly.`,
   JSON.stringify(r));
 console.log('PASS wait_for and expect_* on a page that takes no scripts say why');
+
+// upload's in-page fallback with no answer from the page: an error, never { error: undefined } (which reads as success)
+scriptError = null;
+r = await uploadFiles(1, { selector: '#f', paths: ['/x/a.txt'], files: [{ name: 'a.txt', b64: '' }] });
+assert.deepStrictEqual(r, { error: 'page returned nothing (not scriptable: browser/extension page?)' });
+console.log('PASS upload with no answer from the page is an error');
 
 console.log('read OK');

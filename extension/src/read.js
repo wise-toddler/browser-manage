@@ -146,5 +146,6 @@ export async function uploadFiles(tabId, p = {}) {
     return { error: `${reason[0].toUpperCase()}${reason.slice(1)}, and the files are too large for the in-page fallback (700KB total)` };
   }
   const r = await inPage(tabId, setInputFiles, [selector, p.files]);
-  return r === 'ok' ? { ok: true, uploaded: p.files.length, mode: `in-page (${reason})` } : { error: r };
+  // No answer at all is a failure too: { error: undefined } would read as success
+  return r === 'ok' ? { ok: true, uploaded: p.files.length, mode: `in-page (${reason})` } : { error: r || NOT_SCRIPTABLE };
 }
