@@ -9,7 +9,7 @@ import time
 import uuid
 from typing import Any
 
-# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_host_frames checks they match
+# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_extension_drift checks they match
 def runtime_dir() -> str:
     """The private per-user dir for the registry, its lock, sockets, host log and default output files."""
     # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
@@ -60,7 +60,8 @@ SHOT_TIMEOUT_S = 2 * CDP_S + OFFSCREEN_SHOT_S + 4
 TRANSFER_S = 30
 # The longest IPC wait any call gets; host.py keeps a request's bookkeeping longer than this (PENDING_TTL_S)
 MAX_TIMEOUT_S = 150
-# Extension actions that run inside the tab's page (main.js IN_PAGE): each first waits for a never-loaded tab to load
+# Extension actions that run inside the tab's page (main.js ACTIONS entries whose inPage trait isn't false; test_extension_drift
+# checks): each first waits for a never-loaded tab to load
 IN_PAGE_ACTIONS = {"getTabMetrics", "screenshot", "action", "runScript", "readPage", "findInPage", "getPageText", "waitFor",
                    "uploadFiles", "debugCapture", "readConsole", "readNetwork", "setViewport", "download"}
 # A registry entry whose host saw no pong for this long is gone (hosts ping every 30s)

@@ -20,7 +20,7 @@ import contextlib
 from collections.abc import Callable
 from typing import cast
 
-# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_host_frames checks they match
+# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_extension_drift checks they match
 def runtime_dir() -> str:
     """The private per-user dir for the registry, its lock, sockets, host log and default output files."""
     # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
