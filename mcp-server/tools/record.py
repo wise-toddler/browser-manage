@@ -138,7 +138,8 @@ async def browser_record(args: Args) -> Content:
     if action == "start":
         _discard(key)
         try:
-            frames_dir = tempfile.mkdtemp(prefix=f"{capture.REC_PREFIX}{tab_id}-", dir=private_dir(BASE_DIR))
+            # Named for this server's pid: another server pruning the shared dir leaves it alone while this one runs
+            frames_dir = tempfile.mkdtemp(prefix=f"{capture.REC_PREFIX}{tab_id}-p{os.getpid()}-", dir=private_dir(BASE_DIR))
         except OSError as e:
             return fail(f"Error: couldn't create a folder for the frames in {BASE_DIR}: {e.strerror or e}")
         # However long it runs, pruning leaves it alone

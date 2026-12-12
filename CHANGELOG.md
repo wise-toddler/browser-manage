@@ -18,7 +18,7 @@ checks the manifest's version has a section here, and the release workflow check
   `opened_tab_ids`), so a retry doesn't open them twice. Capture status/stop and `wait_for` on `url_contains` alone no
   longer reload a discarded tab. `browser_tab` with a new url keeps a handle's own `match` when that already covers it.
   The cleanup report's sign-in pages again include sign-in hosts (`signin.<domain>`) and paths like `/signin.html`
-  (still not `/signing-...`).
+  (still not `/signing-...`). A server's day-old cleanup no longer deletes a recording another running server owns.
 
 ## 3.2.1 (2026-12-11)
 

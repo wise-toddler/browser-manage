@@ -5,6 +5,7 @@ import binascii
 import contextlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -31,9 +32,11 @@ SHOT_DIR = BASE_DIR
 SHOT_PREFIX = "tab-manager-shot-"
 SHOT_TTL_S = 24 * 3600
 # Recording files there too (record.py): default GIFs, and frame dirs (deleted at exit, so only a crash leaves one); pruned
-# the same way, except the frame dirs of live recordings in KEEP_DIRS
+# the same way, except the frame dirs of live recordings in KEEP_DIRS and those of another server process still running
+# (another MCP client's server shares this dir): a frame dir is named <REC_PREFIX><tab>-p<pid of its server>-...
 REC_PREFIX = "tab-manager-rec-"
 KEEP_DIRS: set[str] = set()
+_REC_OWNER_RE = re.compile(rf"{REC_PREFIX}\d+-p(\d+)-")
 
 
 def _capture(tab_id: int, profile: str | None, payload: dict[str, Any]) -> Shot:
@@ -51,6 +54,19 @@ def _capture(tab_id: int, profile: str | None, payload: dict[str, Any]) -> Shot:
     return cast(Shot, result)
 
 
+def _other_server_owns(name: str) -> bool:
+    """Whether a recording frame dir's name carries the pid of another process that is still running."""
+    m = _REC_OWNER_RE.match(name)
+    if not m or int(m[1]) == os.getpid():
+        return False
+    try:
+        os.kill(int(m[1]), 0)
+    except (OSError, OverflowError):
+        # Gone, or another user's process (not one of this user's servers). A reused pid only keeps a crash's leftover longer
+        return False
+    return True
+
+
 def _prune_shots() -> None:
     """Delete default-path screenshots (every action saves one, ~1MB each) and recording files older than a day."""
     cutoff = time.time() - SHOT_TTL_S
@@ -60,7 +76,7 @@ def _prune_shots() -> None:
         return
     for name in names:
         full = os.path.join(SHOT_DIR, name)
-        if not name.startswith((SHOT_PREFIX, REC_PREFIX)) or full in KEEP_DIRS:
+        if not name.startswith((SHOT_PREFIX, REC_PREFIX)) or full in KEEP_DIRS or _other_server_owns(name):
             continue
         try:
             st = os.lstat(full)

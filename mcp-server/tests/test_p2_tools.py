@@ -239,18 +239,25 @@ def test_prune():
     live = record.RECORDINGS[("edge-aaa", 9)]["dir"]
     old_shot, old_gif, new_gif = (os.path.join(capture.SHOT_DIR, n) for n in ("tab-manager-shot-1-1-x.jpg", "tab-manager-rec-1-1-x.gif", "tab-manager-rec-2-2-y.gif"))
     orphan = os.path.join(capture.SHOT_DIR, "tab-manager-rec-3-zz")
-    os.mkdir(orphan)
+    # Frame dirs named for the server that owns them: another live server's (here the test's parent process) stays,
+    # one of a server that is gone (a pid past any pid_max) goes
+    others, gone = (os.path.join(capture.SHOT_DIR, f"tab-manager-rec-4-p{pid}-zz") for pid in (os.getppid(), 2**22 + 1))
+    for dir_ in (orphan, others, gone):
+        os.mkdir(dir_)
     for f in (old_shot, old_gif, new_gif, os.path.join(orphan, "0000.jpg")):
         open(f, "wb").close()
     day_ago = time.time() - capture.SHOT_TTL_S - 60
-    for f in (old_shot, old_gif, orphan, live):
+    for f in (old_shot, old_gif, orphan, live, others, gone):
         os.utime(f, (day_ago, day_ago))
     run("browser_screenshot", {"tab_id": 3})
-    assert not any(os.path.exists(f) for f in (old_shot, old_gif, orphan)), os.listdir(capture.SHOT_DIR)
+    assert not any(os.path.exists(f) for f in (old_shot, old_gif, orphan, gone)), os.listdir(capture.SHOT_DIR)
     assert os.path.exists(new_gif) and os.path.isdir(live) and record.RECORDINGS[("edge-aaa", 9)]["frames"], os.listdir(capture.SHOT_DIR)
+    assert os.path.isdir(others) and f"-p{os.getpid()}-" in live, (os.listdir(capture.SHOT_DIR), live)
     os.remove(new_gif)
+    os.rmdir(others)
     record._discard_all()
-    print("PASS prune: day-old default screenshots, GIFs and orphaned frame dirs deleted; newer files and live recordings kept")
+    print("PASS prune: day-old default screenshots, GIFs and orphaned frame dirs deleted; newer files and live recordings kept, "
+          "also another live server's")
 
 
 def test_shot_errors():
