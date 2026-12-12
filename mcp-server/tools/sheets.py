@@ -13,7 +13,8 @@ from tools.results import Args, Content, Failed, ext_call, ext_error, fail, text
 from tools.schemas import TAB_ID, schema
 from tools.shapes import tab_list
 
-CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
+# Used with fullmatch: `$` would also match before a trailing newline, which typing then sends as Enter
+CELL_RE = re.compile(r"\$?[A-Za-z]{1,3}\$?[0-9]{1,7}")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
 GID_RE = re.compile(r"[#&?]gid=([0-9]+)")
 SAVE_WAIT_S = 1.5
@@ -100,7 +101,7 @@ def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: 
         return {"failed": f"reading the name box failed: {err}; nothing typed"}
     if now != _norm(ref):
         # Sheets picked another cell (a filter hides the row, or a merge): typing now would write the wrong cell
-        if not CELL_RE.match(now):
+        if not CELL_RE.fullmatch(now):
             # The name box names a range instead of showing an address: a named range covers this cell
             return {"aborted": f"the name box shows {now!r} instead of {ref}: a named range covers the selected cell (Data > Named ranges), so the selection can't be confirmed; nothing typed"}
         return {"aborted": f"Sheets selected {now} instead of {ref} (its row or column is hidden, by a filter or manually, or it is inside a merged cell); nothing typed"}
@@ -175,7 +176,7 @@ async def browser_sheets_write(args: Args) -> Content:
     tab_id, profile, cells = args["tab_id"], args.get("profile"), args.get("cells") or {}
     if not isinstance(cells, dict) or not cells:
         return fail("Error: cells must be a non-empty object of cell ref -> value")
-    bad = [k for k, v in cells.items() if not CELL_RE.match(str(k)) or not isinstance(v, str)]
+    bad = [k for k, v in cells.items() if not CELL_RE.fullmatch(str(k)) or not isinstance(v, str)]
     if bad:
         return fail(f"Error: bad cells {bad}: refs like F25, values strings")
     tabs = ext_call(send_extension_command, "getTabs", {}, args, expect=list)

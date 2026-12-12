@@ -269,6 +269,7 @@ assert write(s, {})[0].startswith("Error: cells must be a non-empty object")
 assert write(s, {"B2:C3": "x"})[0].startswith("Error: bad cells ['B2:C3']")
 assert write(s, {"B2": 5})[0].startswith("Error: bad cells ['B2']")
 assert write(s, {"ZZZZ1": "x"})[0].startswith("Error: bad cells")
+assert write(s, {"A1\n": "x"})[0].startswith("Error: bad cells ['A1\\n']")  # a trailing newline would be typed as Enter
 assert not [c for c in s.calls if c[0] != "getTabs"], "nothing sent to the page for refused input"
 s.calls.clear()
 sheets.send_extension_command = s.send
