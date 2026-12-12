@@ -4,8 +4,17 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (`tests/test_contract.py`
 checks the manifest's version has a section here, and the release workflow checks the tag matches the manifest).
 
-## Unreleased
+## 3.3.0 (2026-12-12)
 
+- Round 4, every finding of the v3.2.1 re-score fixed. Extension: a handle given a new url re-points, `Control+A` no
+  longer adds Shift, `#fragment` changes diff as the same page, discarded tabs load first for every in-page action,
+  `wait_for`/`expect_*` and upload name the real failure, debug `limit` clamps, one allowlist default, one
+  `isPainting`, sub-action traits and payload `keys` declared on the registries, replies over the 64 MiB native
+  message limit come back as an error. Server: `/signing-...` pages no longer offered as sign-in pages, a huge number
+  stays a tool error, `read_network out_path` needs `request_id`, downloads capped at 47.9 MB (what one message
+  carries), learning errors no longer read as a cold start, overwrites refuse executables and leave files 0600,
+  bounded timeout path and tool-call pool, `retryable` on transport errors, sheets/grouping errors surface,
+  host log without page data and size-rotated, path policy in `tools/files.py`, mypy `--strict`.
 - Tests: waits in the browserless JS tests run on a virtual clock (`extension/virtual-clock.mjs`); the page.test shadow-DOM
   click flake fixed at its cause; Python timing checks use `time.monotonic()`; test sockets live in short `/tmp` dirs.
 - New tests: the real extension loaded into Chrome for Testing (`scripts/test.sh smoke`), the tiled full-page
