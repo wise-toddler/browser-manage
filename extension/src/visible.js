@@ -96,25 +96,7 @@ async function start(tabId, p) {
     await pin(tabId, 'visible');
     pinned = true;
     on.set(tabId, v);
-    const live = await withDebugger(tabId, async cmd => {
-      await cmd('Page.enable');
-      v.scriptId = (await cmd('Page.addScriptToEvaluateOnNewDocument', { source: SPOOF })).identifier;
-      // Not fatal, but the caller hears about it: the page then may not believe it is focused, or stays frozen
-      await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(e => warnings.push(`focus emulation failed (${e.message})`));
-      await cmd('Page.setWebLifecycleState', { state: 'active' }).catch(e => warnings.push(`waking the page failed (${e.message})`));
-      // A tab that is still loading its first page refuses ("Unable to capture screenshot"): retry while it loads
-      for (let i = 0; ; i++) {
-        try {
-          await cmd('Page.startScreencast', SCREENCAST_TINY);
-          break;
-        } catch (e) {
-          if (i >= 8 || !/capture screenshot/i.test(e?.message || '')) throw e;
-          await sleep(750);
-        }
-      }
-      // The live page: not fatal (new documents get the script anyway), but the caller hears about it
-      return evalValue(cmd, SPOOF).catch(e => { warnings.push(`the live page was not told it is visible (${e.message})`); return 'failed'; });
-    });
+    const live = await withDebugger(tabId, cmd => enterMode(cmd, v, warnings));
     await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(e => warnings.push(`the tab can still be discarded (${e.message})`));
     // The session ended meanwhile (tab closed, infobar cancelled): the detach handler already forgot the mode
     if (on.get(tabId) !== v) {
@@ -132,6 +114,29 @@ async function start(tabId, p) {
     }
     return { error: `visible mode failed: ${e.message}` };
   }
+}
+
+// The mode set up in its pinned session: the spoof for new documents (v.scriptId), focus emulation, the page woken,
+// the screencast, then the spoof in the live page. Resolves what the live page answered ('on', 'already', 'failed');
+// what isn't fatal goes to warnings
+async function enterMode(cmd, v, warnings) {
+  await cmd('Page.enable');
+  v.scriptId = (await cmd('Page.addScriptToEvaluateOnNewDocument', { source: SPOOF })).identifier;
+  // Not fatal, but the caller hears about it: the page then may not believe it is focused, or stays frozen
+  await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(e => warnings.push(`focus emulation failed (${e.message})`));
+  await cmd('Page.setWebLifecycleState', { state: 'active' }).catch(e => warnings.push(`waking the page failed (${e.message})`));
+  // A tab that is still loading its first page refuses ("Unable to capture screenshot"): retry while it loads
+  for (let i = 0; ; i++) {
+    try {
+      await cmd('Page.startScreencast', SCREENCAST_TINY);
+      break;
+    } catch (e) {
+      if (i >= 8 || !/capture screenshot/i.test(e?.message || '')) throw e;
+      await sleep(750);
+    }
+  }
+  // The live page: not fatal (new documents get the script anyway), but the caller hears about it
+  return evalValue(cmd, SPOOF).catch(e => { warnings.push(`the live page was not told it is visible (${e.message})`); return 'failed'; });
 }
 
 // Undo the mode in its session and in the live page; false when the page may still be spoofed. allowDialog: a

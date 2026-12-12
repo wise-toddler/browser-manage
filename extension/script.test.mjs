@@ -9,7 +9,9 @@ const store = {};
 let tabUrl = 'https://example.com/';
 let pageHost = 'example.com'; // location.hostname in the page when the script is about to run
 let attachError = null;
+let frozenProbes = 0; // task probes a frozen page leaves unanswered before it runs tasks again
 const ran = []; // scripts that reached the page: [path, code]
+const sentMethods = [];
 globalThis.chrome = {
   tabs: { get: async id => ({ id, windowId: 1, active: true, status: 'complete', url: tabUrl }), onRemoved: listener() },
   storage: { local: {
@@ -20,9 +22,10 @@ globalThis.chrome = {
     attach: async () => { if (attachError) throw attachError; },
     detach: async () => {},
     sendCommand: async (_t, method, params) => {
+      sentMethods.push(method);
       if (method !== 'Runtime.evaluate') return {};
       if (params.expression === 'location.hostname') return { result: { value: pageHost } };
-      if (params.expression.includes('MessageChannel')) return { result: { value: true } }; // not a frozen tab
+      if (params.expression.includes('MessageChannel')) return frozenProbes-- > 0 ? new Promise(() => {}) : { result: { value: true } };
       ran.push(['debugger', params.expression]);
       return { result: { type: 'number', value: 42 } };
     },
@@ -76,6 +79,13 @@ delete store.scriptAllowlist;
 tabUrl = 'https://anything.example/'; pageHost = 'anything.example';
 assert.deepStrictEqual(await runScript(1, '6 * 7', 2000), { result: 42, type: 'number' });
 console.log('PASS the default allowlist allows every site');
+
+// A frozen (sleeping) tab: woken before the script runs, and the result says so
+frozenProbes = 2;
+r = await runScript(1, '6 * 7', 2000);
+assert.deepStrictEqual(r, { result: 42, type: 'number', woke: 'tab was frozen (sleeping); woke it before running' });
+assert.ok(sentMethods.includes('Page.setWebLifecycleState'));
+console.log('PASS a frozen tab is woken first');
 
 console.log('script OK');
 process.exit(0); // the debugger session's idle-detach timer would otherwise keep node alive for 30s

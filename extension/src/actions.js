@@ -508,6 +508,13 @@ function expectError(what, e, w, ms, dialog) {
   return `${what} done, but ${missed.join(' and ') || 'the expectation was not met'} within ${ms}ms. ${tail}`;
 }
 
+// A click, key, dialog answer or upload that started a navigation: out with that load waited for the way navigate
+// waits, until deadline (its ready, settle and paint keys; its warning added to out's)
+async function followNavigation(tabId, p, out, deadline) {
+  const { ok, url, warning, ...loaded } = await afterNavigation(tabId, { ...p, timeoutMs: deadline - Date.now() });
+  return { ...out, ...loaded, ...(warning ? { warning: out.warning ? `${out.warning}; ${warning}` : warning } : {}) };
+}
+
 // An action with its change report: the page before and after it (observe.js). A click, key, dialog answer or upload
 // that started a navigation waits for it the way navigate does; expect_* is then waited for within what is left of
 // timeout_ms (navigations count their load in it). The result starts with action, tab_id, url, title and ready
@@ -526,8 +533,7 @@ async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys
     const deadline = (nav ? t0 : Date.now()) + timeoutMs;
     if (!nav && !getDialog(tabId) && p.waitUntil !== 'none' && !out.tabClosed
       && (watch.seen.navigated || (await chrome.tabs.get(tabId).catch(() => null))?.status === 'loading')) {
-      const { ok, url, warning, ...loaded } = await afterNavigation(tabId, { ...p, timeoutMs: deadline - Date.now() });
-      out = { ...out, ...loaded, ...(warning ? { warning: out.warning ? `${out.warning}; ${warning}` : warning } : {}) };
+      out = await followNavigation(tabId, p, out, deadline);
     }
     if (pause) await sleep(pause);
     let expect, painted = out.painted;

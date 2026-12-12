@@ -74,37 +74,44 @@ async function evalInPage(tabId, code, timeoutMs, allowed, cap = SCRIPT_RESULT_C
   }
 }
 
+// Whether the tab's page runs tasks (TASK_PROBE). Raced outside cmd(): a probe timeout is an answer, and must not
+// drop the session the way cmd timeouts do
+async function runsTasks(tabId) {
+  const p = sendDebuggerCommand(tabId, 'Runtime.evaluate', { expression: TASK_PROBE, awaitPromise: true, returnByValue: true });
+  try {
+    return (await withTimeout(p, PROBE_MS, 'probe')).result?.value === true;
+  } catch (e) {
+    // Only a probe that never answered means frozen; anything else (session gone, page navigating) is the answer
+    if (!isTimeout(e)) throw e;
+    return false;
+  }
+}
+
+// Frozen-tab probe, and a wake when the tab is frozen: { woke } (true when it had to be woken), or the error result
+// when waking failed
+async function wakeIfFrozen(tabId, cmd) {
+  if (await runsTasks(tabId)) return { woke: false };
+  // Best effort: the probes right after decide whether the tab woke
+  try { await cmd('Page.setWebLifecycleState', { state: 'active' }); } catch {}
+  // A thawing page can take a few seconds to run tasks again: one probe right after waking said "frozen"
+  // and the next call said "woke" on the same tab
+  for (let i = 0; i < WAKE_PROBES; i++) if (await runsTasks(tabId)) return { woke: true };
+  return {
+    error: 'Tab is frozen (a sleeping background tab): sync code runs but timers, fetch and other async work never complete, '
+      + 'and waking it failed. Navigate or reload it (browser_action navigate to its URL) and retry.',
+    frozen: true,
+  };
+}
+
 // Evaluate in a session: frozen-tab probe (and wake), then REPL-mode eval (top-level await, last expression
 // is the result, a promise result is awaited), retried as an async function body when the code uses a top-level `return`
 async function evalWithDebugger(tabId, code, timeoutMs, allowed, cap = SCRIPT_RESULT_CAP) {
   return withDebugger(tabId, async (cmd) => {
     // Re-check after attach: the tab may have navigated since the URL check in runScript
     if (!allowed((await evalValue(cmd, 'location.hostname')) || '')) throw new Error('tab navigated to a non-allowlisted domain');
-
-    // Raced outside cmd(): a probe timeout is an answer, and must not drop the session the way cmd timeouts do
-    const probe = async () => {
-      const p = sendDebuggerCommand(tabId, 'Runtime.evaluate', { expression: TASK_PROBE, awaitPromise: true, returnByValue: true });
-      try {
-        return (await withTimeout(p, PROBE_MS, 'probe')).result?.value === true;
-      } catch (e) {
-        // Only a probe that never answered means frozen; anything else (session gone, page navigating) is the answer
-        if (!isTimeout(e)) throw e;
-        return false;
-      }
-    };
-    let woke = false;
-    if (!(await probe())) {
-      // Best effort: the probes right after decide whether the tab woke
-      try { await cmd('Page.setWebLifecycleState', { state: 'active' }); } catch {}
-      // A thawing page can take a few seconds to run tasks again: one probe right after waking said "frozen"
-      // and the next call said "woke" on the same tab
-      let awake = false;
-      for (let i = 0; i < WAKE_PROBES && !awake; i++) awake = await probe();
-      if (!awake) {
-        return { error: 'Tab is frozen (a sleeping background tab): sync code runs but timers, fetch and other async work never complete, and waking it failed. Navigate or reload it (browser_action navigate to its URL) and retry.', frozen: true };
-      }
-      woke = true;
-    }
+    const wake = await wakeIfFrozen(tabId, cmd);
+    if (wake.error) return wake;
+    const { woke } = wake;
 
     const started = Date.now();
     const left = () => Math.max(1, timeoutMs - (Date.now() - started));
