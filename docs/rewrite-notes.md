@@ -532,8 +532,8 @@ through `src/dispatch.js` alone. BASE's replay (`node extension/golden.test.mjs`
    instead, so a slip shows up as a golden difference.
 5. Page answers `{error, ...}` become Failures with their fields in order (`toFailure`). One BASE answer has a field
    outside `rules.failureFields`: find with a whitespace-only query answers `{url, title, scroll, error: 'query is
-   empty'}` from the page. Strict mode throws on `scroll`, the extension drops it (with a warning) until `scroll` is in
-   `rules.failureFields` (the coordinator adds it at integration, keeping BASE's wire there). No golden reaches it.
+   empty'}` from the page. `scroll` is in `rules.failureFields` (added at integration), so the answer keeps BASE's
+   wire. No golden reaches it.
 6. Import order: `registry.js` imports the features in the order BASE's `main.js` loaded those modules, so import-time
    listeners register in BASE's order (tabs.onRemoved: tracking, debug capture, handles).
 7. Storage goes through `platform/store.js` handles (`keys([...])` for BASE's multi-key writes): the same writes, keys
