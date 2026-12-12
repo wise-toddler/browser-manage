@@ -109,6 +109,7 @@ assert.deepStrictEqual([r.tab_id, r.how], [2, 'bound']);
 assert.match(r.warning, /no longer matches "bank.example.com\/login" \(it is at https:\/\/elsewhere.example\/\); returned as it is/);
 console.log('PASS name by tab id; a bound tab navigated away warns');
 
+
 // Tab events: navigations of a bound tab update its last URL; a replaced tab takes its handles along
 on.updated(100, { url: 'https://bank.example.com/statements?year=2025' });
 await new Promise(res => setTimeout(res, 10));
@@ -174,6 +175,19 @@ assert.strictEqual(names.length, 100);
 assert.strictEqual(before, 6);
 assert.ok(names.includes('h104') && names.includes('h5') && !names.includes('h4') && !names.includes('docs'), names.join(' '));
 console.log('PASS 100-handle cap evicts the least recently updated');
+
+// A new url re-points the handle: its old tab (still open) no longer counts unless it matches the new url; the same
+// url with another query string keeps the bound tab
+r = await get({ name: 'work', url: 'https://a.example/dashboard' });
+const workA = r.tab_id;
+r = await get({ name: 'work', url: 'https://b.example/inbox' });
+assert.deepStrictEqual([r.how, r.url, r.tab_id !== workA, r.warning], ['opened', 'https://b.example/inbox', true, undefined], JSON.stringify(r));
+assert.deepStrictEqual([local.tabHandles.work.match, local.tabHandles.work.lastUrl], ['b.example/inbox', 'https://b.example/inbox']);
+assert.ok(tabs.some(t => t.id === workA), 'the old tab stays open');
+const workB = r.tab_id;
+r = await get({ name: 'work', url: 'https://b.example/inbox?folder=2' });
+assert.deepStrictEqual([r.how, r.tab_id], ['bound', workB], JSON.stringify(r));
+console.log('PASS a new url re-points the handle; another query string keeps its tab');
 
 console.log('handles OK');
 process.exit(0); // tracking.js (imported through tabs.js) keeps a persist timer

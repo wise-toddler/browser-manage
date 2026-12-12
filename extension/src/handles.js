@@ -87,14 +87,16 @@ function bind(name, tab, boot, fields) {
 
 // The tab a handle points at among tabs, without opening one: its bound tab when that still exists and was bound in
 // this browser session (how 'bound'); else an open tab at its last URL, then any tab its match finds, preferring tabs
-// in its group, then the most recently used (how 'found', matches: how many matched). null when none
-async function locate(h, boot, tabs) {
+// in its group, then the most recently used (how 'found', matches: how many matched). null when none. strict (a new
+// url re-pointed the handle): the bound tab and the last URL count only while they still fit the match
+async function locate(h, boot, tabs, { strict = false } = {}) {
+  const test = h.match ? matcher(h.match) : null;
+  const fits = url => !strict || !test || test(url);
   if (h.tabId != null && h.boot === boot) {
     const t = tabs.find(x => x.id === h.tabId);
-    if (t) return { tab: t, how: 'bound', matches: 1 };
+    if (t && fits(urlOf(t))) return { tab: t, how: 'bound', matches: 1 };
   }
-  const exact = h.lastUrl ? tabs.filter(t => urlOf(t) === h.lastUrl) : [];
-  const test = h.match ? matcher(h.match) : null;
+  const exact = h.lastUrl && fits(h.lastUrl) ? tabs.filter(t => urlOf(t) === h.lastUrl) : [];
   const found = exact.length ? exact : test ? tabs.filter(t => test(urlOf(t))) : [];
   if (!found.length) return null;
   const inGroup = h.group ? new Set((await chrome.tabGroups.query({ title: h.group })).map(g => g.id)) : new Set();
@@ -136,7 +138,10 @@ async function getHandle(name, p) {
   const [boot, all] = await Promise.all([bootId(), readAll()]);
   const h = all[name];
   const url = p.url ?? h?.url ?? null;
-  const fields = { url, match: p.match || h?.match || defaultMatch(url), group: p.group ?? h?.group ?? null, color: p.color ?? h?.color ?? 'blue' };
+  // A new url re-points the handle: the match comes from it (the old match would keep finding the old tab)
+  const repointed = !!h && p.url != null && p.url !== h.url;
+  const match = p.match || (repointed ? defaultMatch(p.url) : h?.match) || defaultMatch(url);
+  const fields = { url, match, group: p.group ?? h?.group ?? null, color: p.color ?? h?.color ?? 'blue' };
   if (p.tabId != null) {
     const tab = await chrome.tabs.get(p.tabId).catch(() => null);
     if (!tab) return { error: `tab ${p.tabId} not found (closed?); find it with browser_get_tabs_ext` };
@@ -144,7 +149,7 @@ async function getHandle(name, p) {
     return answer(name, tab, 'named');
   }
   if (!h && !fields.match) return { error: `no tab handle '${name}' yet: give url (opened when no tab matches it) or match` };
-  const found = await locate({ ...h, ...fields }, boot, await chrome.tabs.query({}));
+  const found = await locate({ ...h, ...fields }, boot, await chrome.tabs.query({}), { strict: repointed });
   if (found) {
     await bind(name, found.tab, boot, fields);
     const strayed = found.how === 'bound' && fields.match && !matcher(fields.match)(urlOf(found.tab));
