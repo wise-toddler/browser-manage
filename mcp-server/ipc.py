@@ -73,7 +73,7 @@ MAX_TIMEOUT_S = 150
 # Extension actions that run inside the tab's page (main.js ACTIONS entries whose inPage trait isn't false; test_extension_drift
 # checks): each first waits for a never-loaded tab to load. A trait that depends on the payload (debugCapture: only
 # mode=start; waitFor: not url_contains alone) is listed too: the load wait is then an upper bound, never too short
-IN_PAGE_ACTIONS = {"getTabMetrics", "screenshot", "action", "runScript", "readPage", "findInPage", "getPageText", "waitFor",
+IN_PAGE_ACTIONS = {"screenshot", "action", "runScript", "readPage", "findInPage", "getPageText", "waitFor",
                    "uploadFiles", "debugCapture", "readConsole", "readNetwork", "setViewport", "download"}
 # A registry entry whose host saw no pong for this long is gone (hosts ping every 30s)
 STALE_ENTRY_S = 300

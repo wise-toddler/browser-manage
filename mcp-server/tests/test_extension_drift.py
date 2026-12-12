@@ -190,7 +190,7 @@ def check_duplicate_rule() -> None:
 
 # Extension actions ipc never resends after a lost answer: they act (resending could act twice), or, like waitFor and the
 # learning reads, nobody has needed a retry; every other action is in ipc.READ_ONLY_ACTIONS
-NOT_RETRIED = {"ping", "getTabMetrics", "closeTabs", "action", "runScript", "openTabs", "createGroup", "addToGroup",
+NOT_RETRIED = {"ping", "closeTabs", "action", "runScript", "openTabs", "createGroup", "addToGroup",
           "getDecisionLog", "getDomainStats", "getTabTracking", "recordCleanupResult", "reloadExtension", "waitFor",
           "uploadFiles", "debugCapture", "readNetwork", "setViewport", "setProfileName", "tabHandle", "download"}
 

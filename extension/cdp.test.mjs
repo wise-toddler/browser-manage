@@ -353,7 +353,7 @@ for (const [k, r] of Object.entries(nd)) assert.ok(!r?.error || r.unsupported, `
 for (const a of ['click', 'type', 'key', 'scroll']) {
   assert.deepStrictEqual([nd[`action:${a}`].ok, nd[`action:${a}`].mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd[`action:${a}`]));
 }
-for (const k of ['action:paint', 'action:visible', 'action:reload', 'action:dialog', 'debugCapture', 'readConsole', 'setViewport', 'getTabsWithMemory', 'getTabMetrics']) {
+for (const k of ['action:paint', 'action:visible', 'action:reload', 'action:dialog', 'debugCapture', 'readConsole', 'setViewport', 'getTabsWithMemory']) {
   assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
 }
 assert.deepStrictEqual(nd.runScript, { result: 2, type: 'number', mode: 'page-eval' });

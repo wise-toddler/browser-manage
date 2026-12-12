@@ -5,7 +5,7 @@ import { doAction, isTabLevel, uploadReported } from './actions.js';
 import { screenshotTab } from './capture.js';
 import { runScript, getScriptInfo } from './script.js';
 import {
-  getTabs, getTabsWithMemory, getTabMemoryViaDebugger, closeTabs, openTabs, createGroup, addToGroup, ensureLoaded,
+  getTabs, getTabsWithMemory, closeTabs, openTabs, createGroup, addToGroup, ensureLoaded,
 } from './tabs.js';
 import {
   getTabTracking, getTabActivity, getStaleTabs, getDecisionLog, getDomainStats, recordCleanupResult, runCheckpoint,
@@ -57,8 +57,6 @@ export const ACTIONS = {
   getTabs: { inPage: false, run: async () => addHandles(await getTabs()) },
   // Attaches to tabs itself, skipping browser pages and never-loaded tabs
   getTabsWithMemory: { inPage: false, run: () => getTabsWithMemory() },
-  // getTabMetrics has no caller in the popup or the MCP server any more; kept for older callers (registry.test locks it in)
-  getTabMetrics: { inPage: true, run: p => getTabMemoryViaDebugger(p.tabId, true) },
   closeTabs: { inPage: false, run: p => closeTabs(p.tabIds) },
   // browser_action: in the page, except its tab-level sub-actions (navigate, back, forward, activate)
   action: {

@@ -93,12 +93,13 @@ for (const odd of [{ n: 1n }, cyclic]) {
 }
 
 // Every action the old background.js handled (native switch + popup listener), minus the pending-changes preview
-// (previewChanges, applyChanges, getPendingChanges, updatePendingChanges): nothing could fill it, so it was removed
-const OLD_NATIVE = ['ping', 'getTabs', 'getTabsWithMemory', 'getTabMetrics', 'closeTabs', 'action', 'reloadExtension',
+// (previewChanges, applyChanges, getPendingChanges, updatePendingChanges): nothing could fill it, so it was removed;
+// and getTabMetrics, which neither the MCP server nor the popup called any more
+const OLD_NATIVE = ['ping', 'getTabs', 'getTabsWithMemory', 'closeTabs', 'action', 'reloadExtension',
   'screenshot', 'runScript', 'getScriptInfo', 'openTabs', 'createGroup', 'addToGroup',
   'getTabActivity', 'getStaleTabs', 'getDecisionLog', 'getDomainStats', 'getTabTracking', 'recordCleanupResult'];
 const OLD_POPUP = ['getTabs', 'getTabsWithMemory', 'getDecisionLog', 'getDomainStats', 'getTabTracking'];
-for (const a of ['previewChanges', 'applyChanges', 'getPendingChanges', 'updatePendingChanges']) assert(!(a in ACTIONS), `${a} is gone`);
+for (const a of ['previewChanges', 'applyChanges', 'getPendingChanges', 'updatePendingChanges', 'getTabMetrics']) assert(!(a in ACTIONS), `${a} is gone`);
 for (const a of new Set([...OLD_NATIVE, ...OLD_POPUP])) assert(typeof ACTIONS[a]?.run === 'function', `missing action ${a}`);
 // Every action declares whether it works inside the page (dispatch derives the browser-page and unloaded-tab guards from it),
 // and one that hands its payload on whole lists the keys it reads (test_contract.py checks Python's keys against them)
@@ -159,7 +160,7 @@ r = await dispatch('openTabs', { urls: ['edge://settings/system/managePerformanc
 assert.strictEqual(r.opened, 1);
 // Sub-actions that attach the debugger (reload, paint, dialog, visible) are in-page too
 for (const [a, p] of [['screenshot', {}], ['readPage', {}], ['runScript', { code: '1' }], ['action', { action: 'click', ref: 1 }],
-  ...['reload', 'paint', 'dialog', 'visible'].map(sub => ['action', { action: sub }]), ['getTabMetrics', {}]]) {
+  ...['reload', 'paint', 'dialog', 'visible'].map(sub => ['action', { action: sub }])]) {
   r = await dispatch(a, { tabId: 6, ...p }, native);
   assert.ok(r.browserPage && /browser page/.test(r.error), `${a} ${p.action || ''} on edge:// should be refused clearly`);
 }
