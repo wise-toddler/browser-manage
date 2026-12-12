@@ -1,7 +1,7 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
 import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
-import { sleep, serialByKey, waitForComplete, stillLoading } from './util.js';
+import { sleep, serialByKey, waitForComplete, stillLoading, clampNumber } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
@@ -218,20 +218,27 @@ async function ensure(tabId) {
   return { cap: captures.get(tabId), started: true };
 }
 
+// How many of the newest entries a read returns: 0 (or less) returns none, a missing limit the default
+const READ_LIMIT = 100;
+const newest = (list, limit) => {
+  const n = Math.round(clampNumber(limit, 0, DEBUG_BUFFER_CAP, READ_LIMIT));
+  return n ? list.slice(-n) : []; // slice(-0) would be the whole list
+};
+
 function matcher(pattern) {
   if (!pattern) return () => true;
   try { const re = new RegExp(pattern, 'i'); return s => re.test(s || ''); }
   catch { const p = pattern.toLowerCase(); return s => (s || '').toLowerCase().includes(p); }
 }
 
-export async function readConsole(tabId, { pattern, onlyErrors = false, limit = 100, clear = false, pageOnly = true } = {}) {
+export async function readConsole(tabId, { pattern, onlyErrors = false, limit = READ_LIMIT, clear = false, pageOnly = true } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const { cap, started, refused } = await ensure(tabId);
   if (refused) return refused;
   const m = matcher(pattern);
   const own = pageOnly ? cap.console.filter(isPageMessage) : cap.console;
   const hits = own.filter(e => (!onlyErrors || e.level === 'error') && (m(e.text) || m(e.url)));
-  const out = { total: cap.console.length, matched: hits.length, dropped: cap.dropped.console, messages: hits.slice(-limit) };
+  const out = { total: cap.console.length, matched: hits.length, dropped: cap.dropped.console, messages: newest(hits, limit) };
   if (pageOnly) out.hiddenNoise = cap.console.length - own.length;
   if (started) out.note = STARTED_NOTE;
   else if (!cap.active) out.note = STOPPED_NOTE;
@@ -247,7 +254,7 @@ function decodeBody(body, base64, mime) {
   return { body, base64: true };
 }
 
-export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit = 100, clear = false, requestId, full = false } = {}) {
+export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit = READ_LIMIT, clear = false, requestId, full = false } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const { cap, started, refused } = await ensure(tabId);
   if (refused) return refused;
@@ -265,7 +272,7 @@ export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit
   }
   const all = [...cap.network.values()];
   const hits = all.filter(e => (!urlPattern || (e.url || '').includes(urlPattern)) && (!onlyFailed || e.error || e.status >= 400));
-  const out = { total: all.length, matched: hits.length, dropped: cap.dropped.network, requests: hits.slice(-limit).map(({ _t0, ...e }) => e) };
+  const out = { total: all.length, matched: hits.length, dropped: cap.dropped.network, requests: newest(hits, limit).map(({ _t0, ...e }) => e) };
   if (started) out.note = STARTED_NOTE_NETWORK;
   else if (!cap.active) out.note = STOPPED_NOTE + ' Response bodies are only available while capture is on.';
   if (clear) cap.network.clear();

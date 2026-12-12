@@ -3,9 +3,11 @@
 import assert from 'node:assert';
 
 const listener = () => ({ addListener() {} });
-globalThis.chrome = { debugger: { onDetach: listener(), onEvent: listener() }, tabs: { onRemoved: listener() }, scripting: {} };
+const eventFns = []; // CDP events, delivered like chrome.debugger.onEvent does
+const emit = (tabId, method, params) => eventFns.forEach(fn => fn({ tabId }, method, params));
+globalThis.chrome = { debugger: { onDetach: listener(), onEvent: { addListener: fn => eventFns.push(fn) } }, tabs: { onRemoved: listener() }, scripting: {} };
 
-const { newCapture, reduceEvent, isPageMessage, DEBUG_BUFFER_CAP, debugCapture } = await import('./src/debug.js');
+const { newCapture, reduceEvent, isPageMessage, DEBUG_BUFFER_CAP, debugCapture, readConsole, readNetwork } = await import('./src/debug.js');
 
 const cap = newCapture(0);
 const str = v => ({ type: 'string', value: v });
@@ -84,4 +86,18 @@ assert.deepStrictEqual([shot.superseded, shot.stopped], [true, false], JSON.stri
 assert.strictEqual((await debugCapture(9, { mode: 'status' })).capturing, true, 'the persistent capture survives the old timer');
 await debugCapture(9, { mode: 'stop' });
 
-console.log('debug reducer and one-shot ownership OK');
+// limit: the newest `limit` entries; 0 (or less) returns none, never all of them
+await debugCapture(10, { mode: 'start' });
+for (let i = 0; i < 3; i++) {
+  emit(10, 'Runtime.consoleAPICalled', { type: 'log', args: [str(`m${i}`)] });
+  emit(10, 'Network.requestWillBeSent', { requestId: `n${i}`, request: { method: 'GET', url: `https://t/${i}` }, timestamp: i });
+}
+for (const [limit, want] of [[2, ['m1', 'm2']], [0, []], [-1, []], [undefined, ['m0', 'm1', 'm2']]]) {
+  const c = await readConsole(10, { limit });
+  const n = await readNetwork(10, { limit });
+  assert.deepStrictEqual([c.matched, c.messages.map(m => m.text)], [3, want], `console limit ${limit}`);
+  assert.deepStrictEqual([n.matched, n.requests.map(q => q.requestId)], [3, want.map(m => m.replace('m', 'n'))], `network limit ${limit}`);
+}
+await debugCapture(10, { mode: 'stop' });
+
+console.log('debug reducer, one-shot ownership and read limits OK');
