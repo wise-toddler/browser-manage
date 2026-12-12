@@ -70,7 +70,7 @@ def samples(action: str) -> list[dict[str, Any]]:
     out = []
     names = sorted(keys)
     for combo in itertools.islice(itertools.product(*(keys[k] for k in names)), 4000):
-        out.append({k: v for k, v in zip(names, combo) if v is not None})
+        out.append({k: v for k, v in zip(names, combo, strict=True) if v is not None})
     return out or [{}]
 
 

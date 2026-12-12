@@ -31,7 +31,8 @@ const escaped = [];
 process.on('unhandledRejection', e => escaped.push(`unhandledRejection: ${e?.message ?? e}`));
 process.on('uncaughtException', e => escaped.push(`uncaughtException: ${e?.message ?? e}`));
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+// The virtual clock mocks the global setTimeout: read it at call time
+const sleep = ms => new Promise(r => globalThis.setTimeout(r, ms));
 async function until(what, cond, ms = 5 * RECONNECT_MAX_MS) {
   const end = Date.now() + ms;
   while (!cond()) {

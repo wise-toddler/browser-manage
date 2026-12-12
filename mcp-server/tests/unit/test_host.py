@@ -78,7 +78,7 @@ def drain(lk: ExtensionLink) -> list[Any]:
 
 def check_link_frames() -> None:
     """[H1] [H3] frames split anywhere come out whole and in order; undecodable or non-object frames are logged and skipped."""
-    want = [{"id": "s1-1", "result": "x" * 20000}, {"id": "ping", "result": "pong"}, {"id": 2}]
+    want = [{"id": "s1-1", "result": "x" * 20000}, {"id": "ping", "result": "pong"}, {"id": 2, "result": "SECRET-GOOD-12"}]
     stream = frame(want[0]) + frame(want[1]) + frame(b"{SECRET-BAD-31") + frame([1, 2]) + frame("str") + frame(want[2])
     for size in (1, 7, 4096, len(stream)):
         lk, r, w = link()
@@ -91,7 +91,7 @@ def check_link_frames() -> None:
         os.close(w)
         assert got == want, (size, [str(m)[:40] for m in got])
         assert len(log_text().splitlines()) >= before + 3, "each skipped frame is logged"
-    assert "SECRET-BAD-31" not in log_text()
+    assert "SECRET-BAD-31" not in log_text() and "SECRET-GOOD-12" not in log_text(), "the log must never hold message bytes (H12)"
     lk, r, w = link()
     lk.feed(frame(want[0])[:-1])
     assert drain(lk) == []
@@ -99,7 +99,7 @@ def check_link_frames() -> None:
     assert drain(lk) == [want[0]]
     os.close(r)
     os.close(w)
-    print("PASS [H1] [H3] frames split at 1/7/4096 bytes reassemble in order; bad and non-object frames logged (no bytes) and skipped")
+    print("PASS [H1] [H3] [H12] frames split at 1/7/4096 bytes reassemble in order; bad ones logged and skipped; no frame bytes logged")
 
 
 def check_link_corrupt_length() -> None:

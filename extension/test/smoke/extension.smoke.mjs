@@ -21,8 +21,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { clearTimeout, setTimeout } from 'node:timers';
 import { setTimeout as sleepMs } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { URL, fileURLToPath } from 'node:url';
 
 const CFT = process.env.CFT;
 if (!CFT || !existsSync(CFT)) { console.error(`extension.smoke: set CFT to a Chrome for Testing binary (got ${CFT})`); process.exit(1); }
@@ -75,7 +76,7 @@ async function until(what, fn, ms = 30000) {
 }
 
 const port = await new Promise(res => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
-const getJson = async path => (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(5000) })).json();
+const getJson = async path => (await globalThis.fetch(`http://127.0.0.1:${port}${path}`, { signal: globalThis.AbortSignal.timeout(5000) })).json();
 const chrome = spawn(CFT, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
   '--no-first-run', '--no-default-browser-check', `--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`, 'about:blank'],
 { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, TAB_MANAGER_DIR: tm } });
@@ -131,7 +132,7 @@ try {
 
   // The popup page, opened as a tab: an extension page, so chrome.runtime.sendMessage reaches the worker
   const { webSocketDebuggerUrl } = await getJson('/json/version');
-  ws = new WebSocket(webSocketDebuggerUrl);
+  ws = new globalThis.WebSocket(webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0;
   const waiting = new Map();

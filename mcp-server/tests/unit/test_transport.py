@@ -3,12 +3,14 @@
 # No real socket and no wall clock: ExtensionClient gets the FakeClock and fake_net's socket factory (spec §2.3), the
 # registry is a real file in a private run dir (TAB_MANAGER_DIR, set before the transport imports), and the socket paths
 # it names are real socket inodes there (the client owner-checks them before connecting, TR7).
+import atexit
 import contextlib
 import copy
 import errno
 import inspect
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,6 +23,7 @@ TESTS = os.path.dirname(HERE)
 SERVER = os.path.dirname(TESTS)
 RUN = tempfile.mkdtemp(prefix="t")
 os.chmod(RUN, 0o700)
+atexit.register(shutil.rmtree, RUN, True)
 os.environ["TAB_MANAGER_DIR"] = RUN
 sys.path.insert(0, SERVER)
 sys.path.insert(0, TESTS)
@@ -535,7 +538,7 @@ def check_wire_goldens() -> None:
                 h = net.hosts[sock]
                 assert not h.order_left, f"BASE also sent {[a for a, _ in h.order_left]}"
                 assert [x.payload for x in net.exchanges] == [w["payload"] for w in wire], [x.payload for x in net.exchanges]
-                for x, w in zip(net.exchanges, wire):
+                for x, w in zip(net.exchanges, wire, strict=True):
                     if w["reply"] == {"error": golden.TIMEOUT_ERROR}:
                         assert abs(x.elapsed - w["wait_s"]) < 1e-6, (x.action, x.elapsed, w["wait_s"])
         except AssertionError as e:
