@@ -47,7 +47,7 @@ def no_xdg() -> dict[str, None]:
 
 def why(path: str) -> str:
     """path_policy_error's reason, '' when the path is allowed."""
-    return path_policy_error(path) or ""
+    return path_policy_error(path, kit.RUN) or ""
 
 
 def check_hidden_parts() -> None:
@@ -100,7 +100,7 @@ def check_run_dir() -> None:
     with env(**no_xdg()):
         assert "inside the server's run dir" in why(registry), why(registry)
         assert "inside the server's run dir" in why(os.path.join(kit.RUN, "x", "y.png")), why(os.path.join(kit.RUN, "x", "y.png"))
-        assert any(os.path.realpath(g[0]) == os.path.realpath(kit.RUN) for g in guarded_dirs()), guarded_dirs()
+        assert any(os.path.realpath(g[0]) == os.path.realpath(kit.RUN) for g in guarded_dirs(kit.RUN)), guarded_dirs(kit.RUN)
     print("PASS [F2] the run dir is a guarded folder (registry and anything under it refused)")
 
 
@@ -154,13 +154,13 @@ def check_out_path_error() -> None:
     with open(existing, "w", encoding="utf-8") as f:
         f.write("{}")
     with env(**no_xdg()):
-        assert out_path_error("net.json") == "Error: out_path must be an absolute path in an existing directory: net.json"
+        assert out_path_error("net.json", kit.RUN) == "Error: out_path must be an absolute path in an existing directory: net.json"
         missing = os.path.join(d, "no-such-dir", "f.json")
-        assert out_path_error(missing) == f"Error: out_path must be an absolute path in an existing directory: {missing}"
-        assert out_path_error(existing) == f"Error: {existing} already exists; pass overwrite=true to replace it"
-        assert out_path_error(existing, True) is None and out_path_error(os.path.join(d, "new.json")) is None
+        assert out_path_error(missing, kit.RUN) == f"Error: out_path must be an absolute path in an existing directory: {missing}"
+        assert out_path_error(existing, kit.RUN) == f"Error: {existing} already exists; pass overwrite=true to replace it"
+        assert out_path_error(existing, kit.RUN, True) is None and out_path_error(os.path.join(d, "new.json"), kit.RUN) is None
         hidden = os.path.join(d, ".x.json")
-        assert out_path_error(hidden, True) == f"Error: refusing to write {hidden}: it is hidden or inside a hidden folder (a path part starts with '.')"
+        assert out_path_error(hidden, kit.RUN, True) == f"Error: refusing to write {hidden}: it is hidden or inside a hidden folder (a path part starts with '.')"
     print("PASS [F1-F3] out_path_error: BASE's texts for relative, missing folder, existing without overwrite, refused by the policy")
 
 

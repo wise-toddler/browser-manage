@@ -87,7 +87,7 @@ def gh_calls() -> list[list[str]]:
 def make_ctx(ext: Any, clock: fakes.FakeClock | None = None) -> Any:
     """A ToolContext on ext (FakeExtension), the clock (a fresh FakeClock by default) and this run dir's files."""
     clock = clock or fakes.FakeClock()
-    return ToolContext(ext=ext, clock=clock, files=RunDirFiles(RUN, clock))
+    return ToolContext(ext=ext, clock=clock, files=RunDirFiles(RUN, clock=clock))
 
 
 def fake(*replies: tuple[Any, ...], profiles: list[dict[str, Any]] | None = None, clock: fakes.FakeClock | None = None) -> fakes.FakeExtension:
@@ -101,7 +101,7 @@ def fake(*replies: tuple[Any, ...], profiles: list[dict[str, Any]] | None = None
 
 def input_schema(name: str) -> dict[str, Any]:
     """A registered tool's input schema (what tools/list shows)."""
-    schema: dict[str, Any] = REGISTRY[name].schema
+    schema: dict[str, Any] = REGISTRY[name].tool.input_schema
     return schema
 
 

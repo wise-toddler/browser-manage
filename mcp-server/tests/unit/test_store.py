@@ -2,8 +2,9 @@
 
 # Real files in private temp dirs. Two failure modes need the OS's help: a write past RLIMIT_FSIZE (EFBIG, as on a full
 # disk; Python ignores SIGXFSZ) and a FAT/exFAT/SMB volume, which reports rwx on every file: no such volume here, so that
-# one check wraps os.fstat for the length of one write_out call (the only stdlib patch in these tests; no server module is
-# patched).
+# check wraps os.fstat for the length of its write_out calls. A symlink planted between write_out's link check and its
+# open can't be timed either: os.path.islink says no for that one path. Those two stdlib wrappers are the only patches
+# here; no server module is patched.
 import base64
 import contextlib
 import io
@@ -23,9 +24,15 @@ import kit  # noqa: E402
 
 import fakes  # noqa: E402
 
-from browser_manage.files.store import RunDirFiles, write_out  # noqa: E402
+from browser_manage.files import store  # noqa: E402
+from browser_manage.files.store import RunDirFiles  # noqa: E402
 
 QUARANTINE = "com.apple.quarantine"
+
+
+def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False) -> str | None:
+    """files.store.write_out with this run dir (the policy's guarded run dir)."""
+    return store.write_out(path, data, kit.RUN, overwrite=overwrite, own=own)
 
 
 def read(path: str) -> bytes:
@@ -61,6 +68,17 @@ def rwx_volume() -> Iterator[None]:
         os.fstat = real
 
 
+@contextlib.contextmanager
+def link_planted_after_check(path: str) -> Iterator[None]:
+    """os.path.islink says no for path inside the block: a link planted between write_out's link check and its open."""
+    real = os.path.islink
+    os.path.islink = lambda p: False if p == path else real(p)
+    try:
+        yield
+    finally:
+        os.path.islink = real
+
+
 def check_symlink_never_followed() -> None:
     """[F5] a symlink at the path is refused, with or without overwrite, and its target keeps its bytes."""
     d = tempfile.mkdtemp()
@@ -75,6 +93,19 @@ def check_symlink_never_followed() -> None:
         assert err.startswith("Error:"), (path, overwrite, err)
     assert read(victim) == b"keep" and not os.path.exists(os.path.join(d, "nowhere"))
     print("PASS [F5] symlinks (live or dangling) are never written through, overwrite or not")
+
+
+def check_link_planted_after_check() -> None:
+    """[F5] a symlink planted after the link check is still not followed by the open (O_NOFOLLOW): refused, target and link kept."""
+    d = tempfile.mkdtemp()
+    victim, link = os.path.join(d, "victim"), os.path.join(d, "link")
+    with open(victim, "wb") as f:
+        f.write(b"keep")
+    os.symlink(victim, link)
+    with link_planted_after_check(link):
+        err = write_out(link, b"evil", overwrite=True) or ""
+    assert err.startswith("Error:") and read(victim) == b"keep" and os.path.islink(link), (err, read(victim))
+    print("PASS [F5] a link that appears between the check and the open is refused by the open itself (O_NOFOLLOW)")
 
 
 def check_no_overwrite_without_flag() -> None:
@@ -213,7 +244,7 @@ def check_prune() -> None:
     """[F9] prune deletes this server's old run-dir files and dirs, never fresh ones, other files, or a live server's recording."""
     kit.golden.clear_dir(kit.RUN)
     clock = fakes.FakeClock()
-    files = RunDirFiles(kit.RUN, clock)
+    files = RunDirFiles(kit.RUN, clock=clock)
     live_other, dead, ours = os.getppid(), dead_pid(), os.getpid()
     names = {"old shot": "tab-manager-shot-5-1700000000-abcdefgh.jpg", "fresh shot": "tab-manager-shot-5-1700000001-abcdefgh.jpg",
              "old gif": "tab-manager-rec-5-1700000000-abcdefgh.gif", "live server's frames": f"tab-manager-rec-5-p{live_other}-abcdefgh",
@@ -242,7 +273,7 @@ def check_prune() -> None:
 
 def check_new_tmp_file() -> None:
     """[F7/F9] new_tmp_file makes an empty 0600 file named prefix<random>suffix in the private run dir."""
-    files = RunDirFiles(kit.RUN, fakes.FakeClock())
+    files = RunDirFiles(kit.RUN, clock=fakes.FakeClock())
     a, b = files.new_tmp_file("tab-manager-shot-5-1-", ".jpg"), files.new_tmp_file("tab-manager-shot-5-1-", ".jpg")
     for p in (a, b):
         assert os.path.dirname(p) == kit.RUN and os.path.basename(p).startswith("tab-manager-shot-5-1-") and p.endswith(".jpg"), p
@@ -253,7 +284,7 @@ def check_new_tmp_file() -> None:
 
 def main() -> None:
     """Run every check."""
-    kit.checks(check_symlink_never_followed, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
+    kit.checks(check_symlink_never_followed, check_link_planted_after_check, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
                check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing,
                check_quarantine, check_prune, check_new_tmp_file)
 

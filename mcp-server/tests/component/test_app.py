@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import threading
+import types
 from typing import Any
 
 import kit
@@ -28,13 +29,13 @@ def served(ext: Any) -> Any:
 
 async def call(server: Any, name: str, args: dict[str, Any]) -> tuple[list[Any], bool]:
     """One MCP tools/call through the app: (content as golden content, isError)."""
-    result = await server.call_tool(name, args)
+    result = await server.on_call_tool(None, types.SimpleNamespace(name=name, arguments=args))
     return kit.golden.content_json(result.content), bool(result.is_error)
 
 
 def listed(server: Any) -> list[Any]:
     """What MCP tools/list answers."""
-    return list(asyncio.run(server.list_tools()))
+    return list(asyncio.run(server.on_list_tools(None, None)).tools)
 
 
 class Blocker:
@@ -137,6 +138,8 @@ async def cancelled_slot() -> None:
     for _ in range(3):
         await asyncio.sleep(0)
     assert not again.done(), f"refused although a cancelled waiting call had freed its slot: {again.result()}"
+    # The cancelled running call still holds its thread, so its slot too: the pool is full again
+    assert await call(server, "browser_get_tabs_ext", {"profile": "work"}) == (REFUSAL, True)
     blocker.gate.set()
     rest = await asyncio.gather(*tasks[1:-1], again)
     assert all(not failed for _, failed in rest) and tasks[0].cancelled() and tasks[-1].cancelled(), rest[:2]
