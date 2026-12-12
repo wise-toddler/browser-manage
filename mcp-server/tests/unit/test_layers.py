@@ -9,6 +9,7 @@
 # inline clamp (min(max(...)): core.numbers.clamp is the only one).
 import ast
 import os
+import re
 from collections.abc import Iterator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -261,6 +262,29 @@ def check_one_clamp() -> None:
     print("PASS [core/numbers] no min(max(...)) clamp inlined in tools/")
 
 
+# PV1 (§3.5): URL literals the server may hold. The browser's own pages, GitHub (the PR lookups gh makes when
+# check_prs=true) and Google Docs paths matched on the open tab; generated modules are checked from their sources
+URL = re.compile(r"\b([a-z][a-z0-9+.-]*)://([A-Za-z0-9.-]*)")
+URL_SCHEMES = {"chrome", "edge", "about", "devtools", "view-source", "chrome-untrusted", "chrome-extension", "extension"}
+URL_HOSTS = {"github.com", "docs.google.com"}
+GENERATED = {f"{ROOT_NAME}.shared.contract", f"{ROOT_NAME}.gen.page_fns"}
+
+
+def check_url_literals() -> None:
+    """[PV1] the server's code names no URL but the browser's own pages, github.com (gh PR lookups) and docs.google.com (Sheets tabs)."""
+    bad = []
+    for m in MODULES:
+        if m in GENERATED:
+            continue
+        for node in ast.walk(tree(m)):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                for scheme, host in URL.findall(node.value):
+                    if scheme not in URL_SCHEMES and host not in URL_HOSTS:
+                        bad.append(f"{m}:{node.lineno} {scheme}://{host}")
+    assert not bad, "\n".join(bad)
+    print("PASS [PV1] no URL literal in the server beyond browser pages, github.com and docs.google.com")
+
+
 def first_expr(src: str) -> ast.AST:
     """The expression of a one-line source."""
     stmt = ast.parse(src).body[0]
@@ -276,6 +300,7 @@ def check_rules_bite() -> None:
     assert isinstance(ext, ast.Call) and is_ext_call(ext) and isinstance(other, ast.Call) and not is_ext_call(other)
     wb, rd = first_expr("open(p, 'wb')"), first_expr("open(p)")
     assert isinstance(wb, ast.Call) and write_mode(wb) and isinstance(rd, ast.Call) and not write_mode(rd)
+    assert URL.findall("see https://evil.example/x and edge://newtab/") == [("https", "evil.example"), ("edge", "newtab")]
     assert is_ask_raw(first_expr("ask_raw(ctx, 'getTabs', {}, args)")) and is_ask_raw(first_expr("context.ask_raw(ctx, 'x', {}, a)"))
     print("PASS [§1.5] the AST helpers find a time.time, an ext.call, a write-mode open and an ask_raw call in samples")
 
@@ -285,7 +310,7 @@ def main() -> None:
     failed = []
     for check in (check_layers_known, check_import_order, check_no_cycles, check_tools_never_import_transport, check_areas_independent,
                   check_clock_only, check_sockets_only_in_transport, check_writes_only_in_files, check_every_extension_call_through_ask,
-                  check_no_raw_reply_indexing, check_one_clamp, check_rules_bite):
+                  check_no_raw_reply_indexing, check_one_clamp, check_url_literals, check_rules_bite):
         try:
             check()
         except AssertionError as e:
