@@ -376,4 +376,7 @@ markup, `main.js` as its module), `api.js` (the popup's only chrome.* use: `call
 1. browser_sheets_write's tool goldens record BASE's `runScript` `code` strings; with D7 every sheets `code` becomes a
    `js_call(...)` expression, so those `calls` differ by construction. WS5: an owner-approved `CHANGES.md` entry, or
    a comparison that maps each BASE snippet to its function and arguments.
-2. The parity sweep (spec §4.4, the WS3 test agent's) decides `key`'s `domLimits` (§6.2 above).
+2. Settled by the parity sweep: the DOM channel's `key` now parses chords as core/keys.js does (`lib/input.js`
+   `keyChord`: `Shift+Tab` is `key: "Tab"` with `shiftKey`), so `key` stays honoured on both channels with no
+   `domLimits` entry (§6.2 above). Synthetic events move no focus, as BASE's plain Tab on that channel didn't
+   (`CHANGES.md` row, owner sign-off pending).
