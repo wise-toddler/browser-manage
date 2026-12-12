@@ -21,7 +21,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | Tool | Description | Backend |
 |------|-------------|---------|
 | **Tabs** | | |
-| `browser_get_tabs_ext` | List tabs: `tab_id` (`id` stays as an alias until v3.3), title, url, group, `handle`; filter by `group` / `url_contains` / `title_contains`, pick keys with `fields` | Extension |
+| `browser_get_tabs_ext` | List tabs: `tab_id` (`id` stays as an alias until v4.0), title, url, group, `handle`; filter by `group` / `url_contains` / `title_contains`, pick keys with `fields` | Extension |
 | `browser_open_tabs` | Open URLs in the background, optionally into a group, and wait for them to load (`wait_until=none` doesn't); returns `[{tab_id, url, group_id, ready, title}]` JSON, refused URLs as `{failed}` | Extension |
 | `browser_close_by_ids` | Close tabs by id or handle name (a list, one id or `1,2,3`); ids already gone are reported, not an error | Extension |
 | `browser_create_group` | Create named/colored tab groups | Extension |
@@ -47,7 +47,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_debug` | Start/stop console + network capture (infobar shows while on); `duration_ms` = one-shot | Extension |
 | `browser_read_console` / `browser_read_network` | Read captured logs / requests, response bodies; console hides extension/browser noise unless `page_only=false` | Extension |
 
-Hidden tools (callable with unchanged results, left out of `tools/list`; all but `browser_record` go in v3.3): `browser_smart_cleanup`,
+Hidden tools (callable with unchanged results, left out of `tools/list`; all but `browser_record` go in v4.0): `browser_smart_cleanup`,
 `browser_get_stale_tabs`, `browser_get_tab_activity`, `browser_get_memory`, `browser_get_predictions`, `browser_get_decision_log`,
 `browser_get_domain_stats` (all now `browser_tab_report kind=...`), `browser_record_cleanup` (bm.py uses it), `browser_close_duplicates`,
 `browser_script_info` (now `browser_run_script info=true`), `browser_batch`, `browser_record`.

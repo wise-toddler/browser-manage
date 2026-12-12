@@ -200,7 +200,7 @@ def check_tab_report():
     tools.tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: {"error": "boom", "retryable": True}
     out = asyncio.run(dispatch("browser_tab_report", {"kind": "activity", "profile": "p"}))
     assert isinstance(out, Failed) and [c.text for c in out] == ["Error: boom", '{"retryable": true}'], out
-    # Every kind works without the old hidden tools (they go in v3.3): the report calls the functions they now wrap
+    # Every kind works without the old hidden tools (they go in v4.0): the report calls the functions they now wrap
     tools.tabs.send_extension_command = tools.learning.send_extension_command = lambda action, payload, timeout=10, profile=None: \
         [{"id": 1, "url": "https://a.test/", "title": "A"}] if action in ("getTabs", "getStaleTabs", "getTabActivity") else {"data": []}
     hidden = {n: e for n, e in REGISTRY.items() if e.hidden}

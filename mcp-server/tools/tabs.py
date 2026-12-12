@@ -56,7 +56,7 @@ async def create_group(args: Args) -> Content:
     return [text(f"Created group '{group_name}' with {len(tab_ids)} tabs")]
 
 
-@tool("browser_get_tabs_ext", "List tabs (tab_id, title, url, group, handle...; id = tab_id until v3.3). "
+@tool("browser_get_tabs_ext", "List tabs (tab_id, title, url, group, handle...; id = tab_id until v4.0). "
       "Filters: group (exact title), url_contains, title_contains.", schema({
     "group": {"type": "string"},
     "url_contains": {"type": "string"},

@@ -191,6 +191,17 @@ def main():
     assert re.search(rf"^## {re.escape(manifest)} \(\d{{4}}-\d\d-\d\d\)$", read("CHANGELOG.md"), re.M), f"CHANGELOG.md has no '## {manifest} (YYYY-MM-DD)' section"
     print(f"PASS version {manifest} lives only in manifest.json; pyproject reads it dynamically; CHANGELOG.md has its section")
 
+    # A removal promise ("until vX.Y", "go in vX.Y") in the README, a tool description or the server's code names a version
+    # still to come: agents read them (v3.4.0 still said "until v3.3")
+    current = tuple(int(n) for n in manifest.split(".")[:2])
+    texts = {"README.md": read("README.md"), **{os.path.relpath(f, ROOT): read(os.path.relpath(f, ROOT))
+                                                for f in glob.glob(os.path.join(SERVER_DIR, "**", "*.py"), recursive=True)
+                                                if f"{os.sep}tests{os.sep}" not in f and f"{os.sep}.venv{os.sep}" not in f}}
+    promises = [(name, m[0], m[1]) for name, text in texts.items() for m in re.findall(r"((?:until|go in) v(\d+\.\d+))", text)]
+    past = [(name, p) for name, p, v in promises if tuple(int(n) for n in v.split(".")) <= current]
+    assert promises and not past, f"removal promises at or before v{manifest}: {past}"
+    print(f"PASS {len(promises)} removal promises name a version after {manifest}")
+
 
 if __name__ == "__main__":
     main()

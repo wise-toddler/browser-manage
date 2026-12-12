@@ -128,5 +128,5 @@ def tab_list(result: Any) -> list[Tab]:
 
 
 def tab_row(t: Tab) -> dict[str, Any]:
-    """A tab as the tools list it: tab_id first (id stays as an alias until v3.3), handle (its name or None) last."""
+    """A tab as the tools list it: tab_id first (id stays as an alias until v4.0), handle (its name or None) last."""
     return {"tab_id": t["id"], **{k: v for k, v in t.items() if k != "handle"}, "handle": t.get("handle")}
