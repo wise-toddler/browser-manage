@@ -38,6 +38,14 @@ assert.strictEqual(keyEvent('Control+a', false).base.modifiers, CTRL);
 // "+" itself, and a shifted character adds Shift
 assert.strictEqual(keyEvent('+', false).base.key, '+');
 assert.strictEqual(keyEvent('A', false).base.modifiers, SHIFT);
+// A chord's capital letter is the letter key, not Shift too ("Control+A" is select-all, not Ctrl+Shift+A); an explicit
+// Shift still counts
+for (const [spec, mods] of [['Control+A', CTRL], ['Ctrl+C', CTRL], ['Meta+A', META], ['Shift+A', SHIFT], ['Control+Shift+A', CTRL | SHIFT]]) {
+  const { base } = keyEvent(spec, false);
+  assert.deepStrictEqual([base.key.toLowerCase(), base.code, base.modifiers], [spec.slice(-1).toLowerCase(), `Key${spec.slice(-1)}`, mods], spec);
+}
+assert.strictEqual(keyEvent('Control+A', false).base.key, 'a');
+assert.deepStrictEqual([keyEvent('Meta+A', true).base.modifiers, keyEvent('Meta+A', true).extra], [META, { commands: ['selectAll'] }]);
 // Mac editing shortcuts name their command; Cmd+Shift+Z is redo
 assert.deepStrictEqual(keyEvent('Meta+a', true).extra, { commands: ['selectAll'] });
 assert.deepStrictEqual(keyEvent('Meta+Shift+z', true).extra, { commands: ['redo'] });

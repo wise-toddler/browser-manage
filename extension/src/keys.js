@@ -50,7 +50,10 @@ const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo
 export function keyEvent(spec, isMac = IS_MAC) {
   const parts = String(spec).split('+');
   const named = parts.pop() || '+';
-  const key = KEY_ALIASES[named] ?? named;
+  // A chord's capital letter names the letter key: "Control+A" is Ctrl+A (select all), not Ctrl+Shift+A. Shift
+  // counts only when it's written out
+  const chord = parts.some(Boolean) && !parts.some(x => x.toLowerCase() === 'shift');
+  const key = chord && /^[A-Z]$/.test(named) ? named.toLowerCase() : KEY_ALIASES[named] ?? named;
   // A misspelled modifier used to count as none, so "Ctl+a" typed a plain "a" (and fired single-key site shortcuts);
   // an unknown key name was sent as a key nothing handles and still reported ok
   const badMods = parts.filter(x => x && !(x.toLowerCase() in MODIFIER_BITS)); // empty parts: the "+" key itself
