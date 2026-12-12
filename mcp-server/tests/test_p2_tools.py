@@ -172,6 +172,15 @@ def test_record():
     gif.seek(0)
     plain = gif.convert("RGB").getpixel((120 + 14, 60))
     assert abs(plain[0] - plain[1]) < 30, plain  # no marker on the start frame (grey, not red)
+    # fps outside 0.1-50 (PIL raised struct.error for -1 and 0.001) is clamped; the schema refuses it up front
+    for fps, ms in ((-1, 10000), (0.001, 10000), (1000, 20)):
+        r = record.export_gif(rec["frames"], path, fps=fps, overwrite=True)
+        assert "error" not in r and Image.open(path).info["duration"] == ms, (fps, r)
+    fps_prop = tools.REGISTRY["browser_record"].tool.input_schema["properties"]["fps"]
+    assert (fps_prop["minimum"], fps_prop["maximum"]) == record.FPS_RANGE == (0.1, 50), fps_prop
+    # A click point that isn't numbers draws no marker instead of raising (TypeError) out of export
+    odd = [{**f, "at": {"x": "a", "y": None}} for f in rec["frames"]] + [{**rec["frames"][1], "at": "x"}]
+    assert "error" not in record.export_gif(odd, path, overwrite=True)
     frames_dir = rec["dir"]
     run("browser_record", {"tab_id": 7, "action": "start", "profile": "edge-aaa"})  # restart discards old frames
     assert not os.path.exists(frames_dir) and len(record.RECORDINGS[("edge-aaa", 7)]["frames"]) == 1
