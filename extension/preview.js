@@ -25,11 +25,20 @@ function send(action, payload = {}) {
 // A reply that should be a list: anything else shows as empty
 const asList = r => (Array.isArray(r) ? r : []);
 
-// The open tabs from the worker. A failed listing throws, so the popup shows the error instead of an empty list
+// The open tabs from the worker. A failed listing throws, so the popup shows the error instead of an empty list. Each
+// row gets the tab's own favicon URL from the browser: a favicon service would be sent every open tab's host
 async function fetchTabs() {
   const r = await send('getTabs');
   if (r?.error) throw new Error(r.error);
-  return asList(r);
+  const icons = new Map((await chrome.tabs.query({}).catch(() => [])).map(t => [t.id, t.favIconUrl]));
+  return asList(r).map(t => ({ ...t, favIconUrl: icons.get(t.id) }));
+}
+
+// A favicon the popup may show: the page's own (measured hog rows carry none: the listing's), over http(s) or inline;
+// none for anything else (browser pages)
+function faviconOf(t) {
+  const url = t.favIconUrl ?? allTabs.find(a => a.id === t.id)?.favIconUrl;
+  return /^(https?:|data:image\/)/.test(url || '') ? url : null;
 }
 
 // A user action that can fail (the worker gone, a tab closed meanwhile, a refused storage write): the failure shows
@@ -243,12 +252,12 @@ function renderListMessage(text) {
 function tabItemHtml(t) {
   const disposable = disposableData.find(d => d.id === t.id);
   const domain = getDomain(t.url);
-  const favicon = `https://www.google.com/s2/favicons?sz=16&domain=${domain}`;
+  const favicon = faviconOf(t);
   const title = t.title || 'Untitled';
 
   return `
       <div class="tab-item" data-tab-id="${t.id}">
-        <img class="favicon" src="${escapeHtml(favicon)}">
+        ${favicon ? `<img class="favicon" src="${escapeHtml(favicon)}">` : '<span class="favicon"></span>'}
         <div class="info">
           <div class="title">${escapeHtml(title)}</div>
           <div class="url">${escapeHtml(domain)}</div>
