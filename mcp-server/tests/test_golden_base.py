@@ -470,24 +470,39 @@ def check_recorder_verify() -> None:
     print(f"PASS recorder self-test: record_base.py --verify replays all {len(TOOLS)} tool goldens identically on BASE")
 
 
-def check_ext_recorder_verify() -> None:
-    """Recorder self-test (§5.2 WS0): record-base.mjs --verify replays every extension golden identically on BASE's dispatch."""
+def check_ext_base_replays() -> None:
+    """Recorder self-test (§5.2 WS0): BASE's dispatch on FakeChrome (golden.mjs --run) answers every extension golden as recorded."""
     if not os.path.isfile(os.path.join(ROOT, "extension", "src", "main.js")):
-        print("SKIP record-base.mjs --verify: BASE's extension/src/main.js is gone")
+        print("SKIP extension recorder self-test: BASE's extension/src/main.js is gone")
         return
-    r = subprocess.run(["node", os.path.join(ROOT, "extension", "test", "harness", "record-base.mjs"), "--verify"], cwd=ROOT,
-                       capture_output=True, text=True)
-    out = r.stdout + r.stderr
-    assert r.returncode == 0, f"record-base.mjs --verify: exit {r.returncode}\n{out[-3000:]}"
-    assert f"{len(EXTS)} of {len(EXTS)} extension goldens replay identically" in out, out[-3000:]
-    print(f"PASS recorder self-test: record-base.mjs --verify replays all {len(EXTS)} extension goldens identically on BASE")
+    runner = os.path.join(ROOT, "extension", "test", "harness", "golden.mjs")
+    diffs = []
+    with tempfile.TemporaryDirectory(prefix="bm-ext-golden-") as tmp:
+        for i, (where, g) in enumerate(EXTS):
+            path = os.path.join(tmp, f"{i}.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(g, f)
+            r = subprocess.run(["node", runner, "--run", path], cwd=ROOT, capture_output=True, text=True)
+            lines = r.stdout.strip().splitlines()
+            got = json.loads(lines[-1]) if r.returncode == 0 and lines else {"crashed": f"exit {r.returncode}: {r.stderr[-300:]}"}
+            want = expected(g)
+            # Byte-equal JSON: key order is part of the wire result (a golden with no later calls has no then)
+            for key, empty in (("result", None), ("then", []), ("calls", None)):
+                a, b = json.dumps(want.get(key, empty)), json.dumps(got.get(key, empty))
+                if a != b:
+                    diffs.append(f"{where} ({g.get('name')}) {key}:\n  golden {a[:300]}\n  BASE   {b[:300]}")
+            if g.get("timing") == "exact" and want.get("elapsedMs") != got.get("elapsedMs"):
+                diffs.append(f"{where} ({g.get('name')}) elapsedMs: golden {want.get('elapsedMs')}, BASE {got.get('elapsedMs')}")
+    assert not diffs, f"{len(diffs)} differences between the extension goldens and BASE:\n" + "\n".join(diffs[:15])
+    print(f"PASS recorder self-test: BASE's dispatch answers all {len(EXTS)} extension goldens byte for byte as recorded "
+          "(result, then, calls; elapsed time where exact)")
 
 
 def main() -> None:
     failed = []
     for check in (check_tool_shape, check_calls_in_contract, check_payloads, check_replies_match_calls, check_waits, check_timeout_texts,
                   check_tool_coverage, check_base_replays, check_recorder_verify, check_ext_shape, check_dispatch_guards,
-                  check_failure_fields, check_reply_specs, check_ext_recorder_verify):
+                  check_failure_fields, check_reply_specs, check_ext_base_replays):
         try:
             check()
         except Exception:
