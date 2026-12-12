@@ -19,6 +19,8 @@ const ACTION_TIMEOUT_MAX_MS = 60000;
 // Caller numbers that reach CDP input events or hold the call open: absurd ones are refused before anything is sent
 const MAX_COORD = 100000; // CSS px: x/y of a click, scroll deltas
 const MAX_WAIT_MS = 30000; // the settle wait after an action
+// action=paint: how long a hidden tab is kept painting
+const PAINT_MS = 3000, PAINT_MIN_MS = 100, PAINT_MAX_MS = 15000;
 
 // In-page snippets, evaluated as strings: built here from shared parts, each still one self-contained expression
 // The focused element, followed into open shadow roots, as `a`
@@ -333,7 +335,7 @@ async function reloadTab(tabId, p) {
 // method: 'screencast' (the browser streams frames; each is acknowledged; visible mode's own stream when that is
 // on) or 'pump' (a tiny capture every ~50ms)
 async function paintFor(tabId, p) {
-  const ms = Math.min(Math.max(Number(p.ms) || 3000, 100), 15000);
+  const ms = clampNumber(Number(p.ms) || PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS, PAINT_MS);
   return withDebugger(tabId, async cmd => {
     await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
     if (p.method === 'pump') {

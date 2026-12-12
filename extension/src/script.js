@@ -3,10 +3,11 @@
 // and add domains; the list is only editable from the popup, so the MCP side cannot widen it again.
 import { withDebugger, inPage, evalValue, sendDebuggerCommand, isDebuggerUnavailable, getDialog } from './cdp.js';
 import { pageEval } from './page.js';
-import { withTimeout, isTimeout, TimeoutError, sleep } from './util.js';
+import { withTimeout, isTimeout, TimeoutError, sleep, clampNumber } from './util.js';
 import { SCRIPT_ALLOWLIST_DEFAULT } from './shared.js';
 
 const SCRIPT_TIMEOUT_MS = 20000;
+const SCRIPT_TIMEOUT_MIN_MS = 1000;
 const SCRIPT_TIMEOUT_MAX_MS = 60000;
 const SCRIPT_RESULT_CAP = 20000;
 // With full=true (run_script out_path) the result goes to a file instead of the chat: native messaging takes up to 4 GB
@@ -33,7 +34,7 @@ const isIllegalReturn = msg => /Illegal return statement/.test(msg || '');
 // Same clamp as tools/script.py: keep the two in step
 function clampScriptTimeout(ms) {
   const n = Number(ms);
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.max(n, 1000), SCRIPT_TIMEOUT_MAX_MS) : SCRIPT_TIMEOUT_MS;
+  return n > 0 ? clampNumber(n, SCRIPT_TIMEOUT_MIN_MS, SCRIPT_TIMEOUT_MAX_MS, SCRIPT_TIMEOUT_MS) : SCRIPT_TIMEOUT_MS;
 }
 
 // '*' allows every site (the default); otherwise exact host or true subdomain only

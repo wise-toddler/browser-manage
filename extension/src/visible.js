@@ -11,9 +11,10 @@ import {
   withDebugger, pin, unpin, evalValue, inEveryFrame, getDialog, SCREENCAST_TINY, ackFrame, onDebuggerEvent, onDebuggerDetach, onLeftoverCleanup,
   HAS_DEBUGGER, noDebuggerResult,
 } from './cdp.js';
-import { sleep, serialByKey } from './util.js';
+import { sleep, serialByKey, clampNumber } from './util.js';
 
 const DEFAULT_MS = 60000;
+const MIN_MS = 1000;
 const MAX_MS = 600000;
 const on = new Map(); // tabId -> { timer, scriptId, autoDiscardable, frames }
 // On, extend and off run one at a time per tab: each awaits a pin or the page between checking `on` and changing it
@@ -79,7 +80,7 @@ export function setVisible(tabId, p = {}) {
 const stopVisible = (tabId, why) => serial(tabId, () => stop(tabId, why));
 
 async function start(tabId, p) {
-  const ms = Math.min(Math.max(Number(p.ms) || DEFAULT_MS, 1000), MAX_MS);
+  const ms = clampNumber(Number(p.ms) || DEFAULT_MS, MIN_MS, MAX_MS, DEFAULT_MS);
   const cur = on.get(tabId);
   if (cur) {
     clearTimeout(cur.timer);

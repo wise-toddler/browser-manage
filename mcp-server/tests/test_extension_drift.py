@@ -74,7 +74,7 @@ def check_defaults() -> None:
     assert js_const("read.js", "WAIT_MAX_MS") == tools.page.WAIT_MAX_MS
     assert js_const("script.js", "SCRIPT_TIMEOUT_MS") == tools.script.SCRIPT_TIMEOUT_MS
     assert js_const("script.js", "SCRIPT_TIMEOUT_MAX_MS") == tools.script.SCRIPT_TIMEOUT_MAX_MS
-    assert js_num("script.js", r"Math\.max\(n, (\d+)\)") == tools.script.SCRIPT_TIMEOUT_MIN_MS
+    assert js_const("script.js", "SCRIPT_TIMEOUT_MIN_MS") == tools.script.SCRIPT_TIMEOUT_MIN_MS
     assert js_const("debug.js", "DURATION_MAX_MS") == tools.debug.DURATION_MAX_MS
     assert js_num("main.js", r"getStaleTabs\(await getTabs\(\), p\.thresholdHours \|\| (\d+)\)") == tools.tabs.STALE_HOURS
     assert js_num("tracking.js", r"getStaleTabs\(tabs, thresholdHours = (\d+)\)") == tools.tabs.STALE_HOURS
