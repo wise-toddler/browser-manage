@@ -134,6 +134,23 @@ def check_profile_filter():
     print("PASS profile filter on list_profiles and search_all_tabs (name, key part); a name matching nothing is an error")
 
 
+def check_search_errors():
+    entries = [{"browser": "edge", "profile": "a", "name": "work", "last_seen": 0}, {"browser": "edge", "profile": "b", "name": "home", "last_seen": 0}]
+    answers = {"a": {"error": "timeout waiting for extension"}, "b": [{"id": 5, "url": "https://foo.test/", "title": "Foo"}]}
+    profiles.get_active_profiles = lambda: entries
+    profiles.send_to_entry = lambda entry, action, payload, timeout=10: answers[entry["profile"]]
+    out = asyncio.run(dispatch("browser_search_all_tabs", {"query": "foo"}))
+    # The answering profile's rows, then the one that failed named: never a silent partial answer
+    assert not isinstance(out, Failed) and [t["profile"] for t in json.loads(out[0].text)] == ["edge-b"], out
+    assert json.loads(out[1].text) == {"errors": {"edge-a": "timeout waiting for extension"}}, out
+    answers["b"] = "oops"
+    out = asyncio.run(dispatch("browser_search_all_tabs", {"query": "foo"}))
+    assert isinstance(out, Failed) and out[0].text == ("Error: no profile answered: edge-a: timeout waiting for extension; "
+                                                       "edge-b: unexpected result: oops"), out
+    assert json.loads(out[1].text)["errors"]["edge-b"] == "unexpected result: oops", out
+    print("PASS search_all_tabs names a profile that didn't answer ({errors} block); none answering is an error")
+
+
 if __name__ == "__main__":
     check_coercion_table()
     check_lossy_floats()
@@ -142,3 +159,4 @@ if __name__ == "__main__":
     check_huge_numbers()
     check_unknown_tools()
     check_profile_filter()
+    check_search_errors()

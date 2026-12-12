@@ -27,7 +27,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_create_group` | Create named/colored tab groups | Extension |
 | `browser_close_group` | Close every tab in a named group | Extension |
 | `browser_tab` | Named tab handle: find the tab a name points to (also after a restart) or open it; then `--tab_id=<name>` works in every tool | Extension |
-| `browser_search_all_tabs` | Search tabs across all profiles (`profile` narrows it to one) | Extension |
+| `browser_search_all_tabs` | Search tabs across all profiles (`profile` narrows it to one); a profile that doesn't answer is named in an `{errors}` block | Extension |
 | `browser_list_profiles` | List connected browser profiles (`profile` narrows it) | Registry |
 | `browser_tab_report` | Read-only reports by `kind`: cleanup (merged/closed PRs, exact-URL duplicates, sign-in/search/new-tab pages; ids safe to close), stale, activity, memory (JS heap, hogs), predictions, decisions, domains | Extension |
 | `browser_reload_extension` | Reload extension code from disk | Extension |
