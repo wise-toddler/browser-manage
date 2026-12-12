@@ -10,7 +10,7 @@ from typing import Any
 from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S, send_extension_command
 from tools.files import path_policy_error
 from tools.registry import tool
-from tools.results import Args, Content, ext_error, fail, text
+from tools.results import Args, Content, Failed, ext_call, ext_error, fail, text
 from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, schema
 from tools.shapes import as_list
 
@@ -46,11 +46,11 @@ def _clamp(value: object, default: int, lo: int, hi: int) -> int:
     "ref": {**REF_PROP["ref"], "description": "Only this subtree"},
 }, ["tab_id"]))
 async def browser_read_page(args: Args) -> Content:
-    r = send_extension_command("readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
-                                            "maxChars": args.get("max_chars", READ_PAGE_MAX_CHARS), "ref": args.get("ref")}, profile=args.get("profile"))
-    if (err := ext_error(r, dict)):
-        return fail(err, r)
-    s = r.get("scroll") if isinstance(r.get("scroll"), dict) else {}
+    r = ext_call(send_extension_command, "readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
+                                                      "maxChars": args.get("max_chars", READ_PAGE_MAX_CHARS), "ref": args.get("ref")}, args)
+    if isinstance(r, Failed):
+        return r
+    s = r["scroll"] if isinstance(r.get("scroll"), dict) else {}
     head = (f"url: {r.get('url')}\ntitle: {r.get('title')}\n"
             f"scroll: y={s.get('y')} of {s.get('height')} (viewport {s.get('viewport')}) · {r.get('nodes')} nodes")
     body = r.get("tree") or "(no matching elements)"
@@ -66,9 +66,9 @@ async def browser_read_page(args: Args) -> Content:
 async def browser_find(args: Args) -> Content:
     if not args.get("query"):
         return fail("Error: query is required")
-    r = send_extension_command("findInPage", {"tabId": args["tab_id"], "query": args["query"]}, profile=args.get("profile"))
-    if (err := ext_error(r, dict)):
-        return fail(err, r)
+    r = ext_call(send_extension_command, "findInPage", {"tabId": args["tab_id"], "query": args["query"]}, args)
+    if isinstance(r, Failed):
+        return r
     lines = [str(line) for line in as_list(r.get("lines"))]
     if not lines:
         return [text(f"No elements match {args['query']!r} on {r.get('url')}")]
@@ -94,9 +94,9 @@ async def browser_get_page_text(args: Args) -> Content:
     timeout_ms = _clamp(args.get("timeout_ms"), PAGE_TEXT_TIMEOUT_MS, *TIMEOUT_RANGE_MS)
     payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "offset": offset,
                "maxChars": max_chars, "timeoutMs": timeout_ms}
-    r = send_extension_command("getPageText", payload, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000, profile=args.get("profile"))
-    if (err := ext_error(r, dict)):
-        return fail(err, r)
+    r = ext_call(send_extension_command, "getPageText", payload, args, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000)
+    if isinstance(r, Failed):
+        return r
     return [text(_page_text(r, offset))]
 
 
@@ -207,7 +207,7 @@ async def browser_upload(args: Args) -> Content:
     payload = {"tabId": args["tab_id"], "paths": resolved, "ref": args.get("ref"), "selector": args.get("selector"), **observe_payload(args, wait_until=False)}
     if files:
         payload["files"] = files
-    r = send_extension_command("uploadFiles", payload, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000, profile=args.get("profile"))
-    if (err := ext_error(r, dict)):
-        return fail(err, r)
+    r = ext_call(send_extension_command, "uploadFiles", payload, args, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000)
+    if isinstance(r, Failed):
+        return r
     return [text(json.dumps(r))]

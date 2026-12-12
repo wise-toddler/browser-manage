@@ -9,7 +9,7 @@ from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
 from tools.registry import tool
-from tools.results import Args, Content, Failed, ext_error, fail, text
+from tools.results import Args, Content, Failed, ext_call, ext_error, fail, text
 from tools.schemas import TAB_ID, schema
 from tools.shapes import tab_list
 
@@ -178,9 +178,9 @@ async def browser_sheets_write(args: Args) -> Content:
     bad = [k for k, v in cells.items() if not CELL_RE.match(str(k)) or not isinstance(v, str)]
     if bad:
         return fail(f"Error: bad cells {bad}: refs like F25, values strings")
-    tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs, list)):
-        return fail(err, tabs)
+    tabs = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    if isinstance(tabs, Failed):
+        return tabs
     url = next((t["url"] for t in tab_list(tabs) if t["id"] == tab_id), "")
     m = SHEET_RE.search(url)
     if "docs.google.com" not in url or not m:

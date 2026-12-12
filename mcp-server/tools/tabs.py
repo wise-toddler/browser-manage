@@ -7,7 +7,7 @@ from ipc import DEFAULT_TIMEOUT_S, send_extension_command
 from tools.dispatch import dispatch
 from tools.handles import HANDLE_RE
 from tools.registry import tool
-from tools.results import Args, Content, Failed, as_json, ext_error, ext_result, fail, text, text_of
+from tools.results import Args, Content, Failed, as_json, ext_call, ext_error, ext_result, fail, text, text_of
 from tools.schemas import TAB_IDS, schema
 from tools.shapes import as_list, tab_list, tab_row
 
@@ -36,23 +36,23 @@ def _close_timeout(n: int) -> float:
     "tab_ids": TAB_IDS,
 }, ["name", "tab_ids"]))
 async def create_group(args: Args) -> Content:
-    profile, group_name, tab_ids = args.get("profile"), args.get("name"), args.get("tab_ids", [])
+    group_name, tab_ids = args.get("name"), args.get("tab_ids", [])
     if not group_name or not tab_ids:
         return fail("Error: name and tab_ids are required")
     # Check for existing group with same name first; without that listing a new group could duplicate one
-    existing = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(existing, list)):
-        return fail(err, existing)
+    existing = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    if isinstance(existing, Failed):
+        return existing
     for t in tab_list(existing):
         gi = t['groupInfo']
         if gi and gi.get('title') == group_name:
-            result = send_extension_command("addToGroup", {"groupId": t['groupId'], "tabIds": tab_ids}, profile=profile)
-            if (err := ext_error(result)):
-                return fail(err, result)
+            result = ext_call(send_extension_command, "addToGroup", {"groupId": t['groupId'], "tabIds": tab_ids}, args, expect=object)
+            if isinstance(result, Failed):
+                return result
             return [text(f"Added {len(tab_ids)} tabs to existing group '{group_name}'")]
-    result = send_extension_command("createGroup", {"name": group_name, "color": args.get("color", GROUP_COLOR), "tabIds": tab_ids}, profile=profile)
-    if (err := ext_error(result)):
-        return fail(err, result)
+    result = ext_call(send_extension_command, "createGroup", {"name": group_name, "color": args.get("color", GROUP_COLOR), "tabIds": tab_ids}, args, expect=object)
+    if isinstance(result, Failed):
+        return result
     return [text(f"Created group '{group_name}' with {len(tab_ids)} tabs")]
 
 
@@ -68,9 +68,9 @@ async def get_tabs_ext(args: Args) -> Content:
     fields = [f.strip() for f in (fields.split(",") if isinstance(fields, str) else as_list(fields)) if isinstance(f, str) and f.strip()]
     if bad := [f for f in fields if f not in TAB_FIELDS]:
         return fail(f"Error: unknown fields {bad}; valid: {', '.join(TAB_FIELDS)}")
-    result = send_extension_command("getTabs", {}, profile=args.get("profile"))
-    if (err := ext_error(result, list)):
-        return fail(err, result)
+    result = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    if isinstance(result, Failed):
+        return result
     tabs = tab_list(result)
     group, needle, title = args.get("group"), args.get("url_contains"), (args.get("title_contains") or "").lower()
     if group is not None:
@@ -90,35 +90,34 @@ async def get_tabs_ext(args: Args) -> Content:
     "name": {"type": "string"},
 }, ["name"]))
 async def close_group(args: Args) -> Content:
-    profile, name = args.get("profile"), args.get("name")
+    name = args.get("name")
     if not isinstance(name, str) or not name:
         return fail("Error: name (group title) is required")
-    tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs, list)):
-        return fail(err, tabs)
+    tabs = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    if isinstance(tabs, Failed):
+        return tabs
     tabs = tab_list(tabs)
     ids = [t["id"] for t in tabs if (t["groupInfo"] or {}).get("title") == name]
     if not ids:
         titles = sorted({t["groupInfo"].get("title") or "(untitled)" for t in tabs if t["groupInfo"]})
         return fail(f"Error: no tab group titled {name!r}. Groups: {titles}")
-    result = send_extension_command("closeTabs", {"tabIds": ids}, timeout=_close_timeout(len(ids)), profile=profile)
-    if (err := ext_error(result)):
-        return fail(err, result)
+    result = ext_call(send_extension_command, "closeTabs", {"tabIds": ids}, args, timeout=_close_timeout(len(ids)), expect=object)
+    if isinstance(result, Failed):
+        return result
     return [text(f"Closed {len(ids)} tabs in group {name!r}")]
 
 
 @tool("browser_close_duplicates", "Find and close all duplicate tabs (same URL). Keeps one per URL.", schema(), hidden=True)
 async def close_duplicates(args: Args) -> Content:
-    profile = args.get("profile")
-    tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs, list)):
-        return fail(err, tabs)
+    tabs = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    if isinstance(tabs, Failed):
+        return tabs
     to_close = find_duplicates(tab_list(tabs))
     if not to_close:
         return [text("No duplicate tabs found")]
-    result = send_extension_command("closeTabs", {"tabIds": to_close}, timeout=_close_timeout(len(to_close)), profile=profile)
-    if (err := ext_error(result)):
-        return fail(err, result)
+    result = ext_call(send_extension_command, "closeTabs", {"tabIds": to_close}, args, timeout=_close_timeout(len(to_close)), expect=object)
+    if isinstance(result, Failed):
+        return result
     return [text(f"Closed {len(to_close)} duplicate tabs")]
 
 
@@ -165,9 +164,9 @@ async def close_by_ids(args: Args) -> Content:
     tab_ids = args.get("tab_ids", [])
     if not tab_ids:
         return fail("Error: tab_ids is required (a non-empty list)")
-    result = send_extension_command("closeTabs", {"tabIds": tab_ids}, timeout=_close_timeout(len(tab_ids)), profile=args.get("profile"))
-    if (err := ext_error(result)):
-        return fail(err, result)
+    result = ext_call(send_extension_command, "closeTabs", {"tabIds": tab_ids}, args, timeout=_close_timeout(len(tab_ids)), expect=object)
+    if isinstance(result, Failed):
+        return result
     # The extension skips ids that no longer exist (closed meanwhile, or renumbered by a browser restart)
     info = result if isinstance(result, dict) else {}
     gone = [i for i in as_list(info.get("alreadyClosed")) if isinstance(i, int)]
@@ -195,9 +194,9 @@ async def open_tabs(args: Args) -> Content:
     timeout_ms = min(max(int(args.get("timeout_ms") or OPEN_TIMEOUT_MS), 1000), OPEN_TIMEOUT_MAX_MS)
     payload = {"urls": urls, "active": args.get("active", False), "allowFocus": args.get("allow_focus", False),
                "waitUntil": wait_until, "timeoutMs": timeout_ms}
-    result = send_extension_command("openTabs", payload, timeout=DEFAULT_TIMEOUT_S + (timeout_ms / 1000 if wait_until == "load" else 0), profile=profile)
-    if (err := ext_error(result, dict)):
-        return fail(err, result)
+    result = ext_call(send_extension_command, "openTabs", payload, args, timeout=DEFAULT_TIMEOUT_S + (timeout_ms / 1000 if wait_until == "load" else 0))
+    if isinstance(result, Failed):
+        return result
     tab_ids = [i for i in as_list(result.get("tabIds")) if isinstance(i, int)]
     # URLs the browser refused; the tabs that did open are still listed
     failed = [{"url": f.get("url"), "error": f.get("error")} for f in as_list(result.get("failed")) if isinstance(f, dict)]
@@ -257,11 +256,11 @@ async def browser_tab(args: Args) -> Content:
     if op != "list" and not HANDLE_RE.fullmatch(name):
         return fail(f"Error: bad handle name {given!r}: a letter, then letters, digits, _ . - (at most 40 chars)")
     timeout_ms = min(max(int(args.get("timeout_ms") or HANDLE_TIMEOUT_MS), 1000), HANDLE_TIMEOUT_MAX_MS)
-    result = send_extension_command("tabHandle", {
+    result = ext_call(send_extension_command, "tabHandle", {
         "op": op, "name": name or None, "url": args.get("url"), "match": args.get("match"), "group": args.get("group"),
         "color": args.get("color") or GROUP_COLOR, "tabId": args.get("tab_id"), "open": args.get("open") is not False,
         "waitUntil": args.get("wait_until") or "load", "timeoutMs": timeout_ms,
-    }, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000, profile=args.get("profile"))
-    if (err := ext_error(result, dict)):
-        return fail(err, result)
+    }, args, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000)
+    if isinstance(result, Failed):
+        return result
     return [text(json.dumps(result))]

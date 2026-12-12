@@ -20,7 +20,7 @@ from mcp.types import ImageContent
 from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
 from tools.files import new_tmp_file, out_path_error, write_out
 from tools.registry import tool
-from tools.results import Args, Content, Failed, ext_error, fail, text
+from tools.results import Args, Content, Failed, ext_call, fail, text
 from tools.schemas import REF_PROP, TAB_ID, schema
 from tools.shapes import Shot
 
@@ -232,7 +232,7 @@ async def browser_set_viewport(args: Args) -> Content:
     if not args.get("reset") and (args.get("width") is None) != (args.get("height") is None):
         return fail("Error: give both width and height")
     payload: dict[str, Any] = {"tabId": tab_id, **{k: args[k] for k in ("width", "height", "dpr", "mobile", "reset") if k in args}}
-    r = send_extension_command("setViewport", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
-    if (err := ext_error(r)):
-        return fail(err, r)
+    r = ext_call(send_extension_command, "setViewport", payload, args, timeout=ACTION_TIMEOUT_S, expect=object)
+    if isinstance(r, Failed):
+        return r
     return [text(json.dumps(r))]
