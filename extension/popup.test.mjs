@@ -31,10 +31,11 @@ const tracking = {
   3: { createdAt: NOW - 30 * HOUR, lastVisitedAt: NOW - 25 * HOUR, domain: 'docs.example' },
 };
 const sent = [];
+let tabsReply = tabs; // the worker's answer to getTabs
 globalThis.chrome = {
   runtime: { sendMessage: async msg => {
     sent.push(msg);
-    return { getTabs: tabs, closeTabs: { closed: msg.tabIds?.length } }[msg.action];
+    return { getTabs: tabsReply, closeTabs: { closed: msg.tabIds?.length } }[msg.action];
   } },
   storage: { local: {
     get: async () => ({ profileId: 'abcd1234', profileName: 'work', tabTracking: tracking, decisionLog: [], scriptAllowlist: ['github.com'] }),
@@ -46,7 +47,8 @@ globalThis.chrome = {
 
 const popup = await import('./preview.js');
 const { findStale, computeDisposable, findDuplicates, temperature, escapeHtml, getDomain } = popup;
-await new Promise(r => setTimeout(r, 20)); // init(): tabs, storage
+// init() (tabs, storage) awaits only the stubs' promises: they have all settled once the event loop gets to an immediate
+await new Promise(r => setImmediate(r));
 
 // Escaping: every character that could end an attribute or open a tag
 assert.strictEqual(escapeHtml(HOSTILE), '&quot;&gt;&lt;img src=x onerror=alert(1)&gt;');
@@ -111,5 +113,15 @@ assert.deepStrictEqual(sent.at(-1), { action: 'closeTabs', tabIds: [3, 4] });
 assert.strictEqual(els['stat-total'].textContent, 2);
 assert.strictEqual(els['toast'].textContent, 'Closed 2 duplicate tabs');
 console.log('PASS close-duplicates button');
+
+// A failed tab listing shows its error, never an empty list ("No all tabs found"); no tabs at all is said plainly
+tabsReply = { error: 'the worker is gone' };
+await els['btn-refresh'].on.click();
+assert.deepStrictEqual([els['tab-list'].innerHTML, els['toast'].textContent],
+  ['<div class="empty">Error: the worker is gone</div>', 'Error: the worker is gone']);
+tabsReply = [];
+await els['btn-refresh'].on.click();
+assert.deepStrictEqual([els['tab-list'].innerHTML, els['toast'].textContent], ['<div class="empty">No tabs found</div>', 'Refreshed']);
+console.log('PASS a failed listing shows its error; no tabs says so');
 
 process.exit(0); // the toast timer would otherwise keep node alive for 2s

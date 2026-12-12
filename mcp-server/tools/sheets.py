@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
-from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, tab_list, TAB_ID
+from tools import Args, Content, tool, schema, text, fail, Failed, ext_error, tab_id_error, tab_list, TAB_ID
 
 CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
@@ -49,16 +49,18 @@ def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | 
     return None, r.get("warning")
 
 
-def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> dict | None:
-    """A Sheets dialog that came up (closed or accepted here), as {text, warning, accepted}, else None."""
-    r = send_extension_command("runScript", {"tabId": tab_id, "code": DIALOG_JS % ("true" if accept_warning else "false")}, timeout=ACTION_TIMEOUT_S, profile=profile)
-    return r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else None
+def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> tuple[dict[str, Any] | None, str | None]:
+    """(A Sheets dialog that came up, closed or accepted here, as {text, warning, accepted}, else None; the check's 'Error: ...' or None)."""
+    d, err = _js(tab_id, profile, DIALOG_JS % ("true" if accept_warning else "false"))
+    return (d if isinstance(d, dict) else None), err
 
 
-def _js(tab_id: int, profile: str | None, code: str) -> Any:
-    """Run a small read-only snippet in the tab; its result, else None."""
+def _js(tab_id: int, profile: str | None, code: str) -> tuple[Any, str | None]:
+    """Run a small snippet in the tab: (its result, None), or (None, its 'Error: ...' text: allowlist, debugger, a throw)."""
     r = send_extension_command("runScript", {"tabId": tab_id, "code": code}, timeout=ACTION_TIMEOUT_S, profile=profile)
-    return r.get("result") if isinstance(r, dict) else None
+    if (err := ext_error(r, dict)):
+        return None, err
+    return r.get("result"), None
 
 
 def _norm(ref: object) -> str:
@@ -66,24 +68,34 @@ def _norm(ref: object) -> str:
     return str(ref or "").replace("$", "").upper()
 
 
-def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: bool) -> dict | None:
+def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: bool) -> dict[str, Any] | None:
     """Select ref via the name box, verified before and after Enter, then type value; why it stopped (dict), else None."""
-    def name_box() -> str:
-        return _norm(_js(tab_id, profile, "return document.querySelector('#t-name-box').value"))
+    def name_box() -> tuple[str, str | None]:
+        value, err = _js(tab_id, profile, "return document.querySelector('#t-name-box').value")
+        return _norm(value), err
     # Cancel any cell edit left open (it would carry its text into the next cell)
     if (err := _act(tab_id, profile, action="key", key="Escape")[0]):
         return {"failed": f"Escape (to close any open edit) failed: {err}; nothing typed"}
     if (err := _act(tab_id, profile, action="type", selector="#t-name-box", clear=True, text=ref)[0]):
         return {"failed": f"typing {ref} into the name box failed: {err}; nothing typed"}
-    if name_box() != _norm(ref):
-        # The keys went somewhere else (an open cell editor took them): cancel that edit, write nothing
+    box, err = name_box()
+    if err or box != _norm(ref):
+        # The keys went somewhere else (an open cell editor took them), or where they went can't be read: cancel that edit, write nothing
         _act(tab_id, profile, action="key", key="Escape")
+        if err:
+            return {"failed": f"reading the name box failed: {err}; nothing typed"}
         return {"aborted": f"the name box didn't take {ref} (keys went elsewhere); nothing typed"}
     if (err := _act(tab_id, profile, action="key", key="Enter")[0]):
         return {"failed": f"Enter in the name box failed: {err}; nothing typed"}
-    if (d := _dialog(tab_id, profile, False)):
+    d, err = _dialog(tab_id, profile, False)
+    if err:
+        return {"failed": f"checking for a Sheets dialog failed: {err}; nothing typed"}
+    if d:
         return {"dialog": d}
-    if (now := name_box()) != _norm(ref):
+    now, err = name_box()
+    if err:
+        return {"failed": f"reading the name box failed: {err}; nothing typed"}
+    if now != _norm(ref):
         # Sheets picked another cell (a filter hides the row, or a merge): typing now would write the wrong cell
         if not CELL_RE.match(now):
             # The name box names a range instead of showing an address: a named range covers this cell
@@ -94,7 +106,10 @@ def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: 
     if err:
         _act(tab_id, profile, action="key", key="Escape")
         return {"failed": f"opening the cell editor failed: {err}; edit cancelled, cell unchanged"}
-    held = _js(tab_id, profile, PASTE_JS % json.dumps(value))
+    held, err = _js(tab_id, profile, PASTE_JS % json.dumps(value))
+    if err:
+        _act(tab_id, profile, action="key", key="Escape")
+        return {"failed": f"pasting the value failed: {err}; edit cancelled, cell unchanged"}
     if not isinstance(held, str) or held.rstrip("\n") != value:
         # The editor doesn't hold exactly the value: cancel the edit so the cell keeps what it had
         _act(tab_id, profile, action="key", key="Escape")
@@ -102,7 +117,11 @@ def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: 
     if (err := _act(tab_id, profile, action="key", key="Enter")[0]):
         # The read-back tells whether the value landed anyway; the cell may still be in edit mode
         return {"failed": f"Enter to commit the cell failed: {err}"}
-    if (d := _dialog(tab_id, profile, accept)):
+    d, err = _dialog(tab_id, profile, accept)
+    if err:
+        # The read-back tells whether the value landed anyway
+        return {"failed": f"checking for a Sheets dialog after Enter failed: {err}"}
+    if d:
         return None if d.get("accepted") else {"dialog": d}
     return {"note": note} if note else None
 
@@ -115,7 +134,7 @@ def _first_cell(csv_text: str) -> str:
     return rows[0][0] if rows and rows[0] else ""
 
 
-def _read(tab_id: int, profile: str | None, sheet_id: str, gid: str | None, refs: list) -> dict | str:
+def _read(tab_id: int, profile: str | None, sheet_id: str, gid: str | None, refs: list[str]) -> dict[str, str] | str:
     """Current values of refs via the gviz CSV endpoint, fetched inside the tab so it uses the user's session."""
     gid_q = f"&gid={gid}" if gid else ""
     code = (f"const out = {{}}; for (const ref of {json.dumps(refs)}) {{ const r = await fetch('/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&headers=0{gid_q}"
@@ -149,7 +168,7 @@ def _landed(expected: str, got: str) -> bool:
     "accept_protection_warning": {"type": "boolean", "default": False,
                                   "description": "OK Sheets' 'edit anyway?' warning (only if the user asked)"},
 }, ["tab_id", "cells"]))
-async def browser_sheets_write(args: dict) -> list:
+async def browser_sheets_write(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     tab_id, profile, cells = args["tab_id"], args.get("profile"), args.get("cells") or {}
@@ -167,8 +186,12 @@ async def browser_sheets_write(args: dict) -> list:
         return fail(f"Error: tab {tab_id} isn't a Google Sheet ({url[:80]})")
     gid = (GID_RE.search(url) or [None, None])[1]
 
-    # A basic filter hides rows; the name box can't select a hidden cell (it jumps to the next visible one)
-    filter_on = _js(tab_id, profile, "const t = document.querySelector('#t-autofilter-toggle'); return !!t && t.getAttribute('aria-pressed') === 'true'") is True
+    # A basic filter hides rows; the name box can't select a hidden cell (it jumps to the next visible one). The first
+    # snippet: one the page refuses (script allowlist, no debugger) stops here, before anything is typed
+    filter_on, err = _js(tab_id, profile, "const t = document.querySelector('#t-autofilter-toggle'); return !!t && t.getAttribute('aria-pressed') === 'true'")
+    if err:
+        return fail(f"{err} (checking the sheet before writing; nothing written)")
+    filter_on = filter_on is True
     pending, got, stops = list(cells), {}, {}
     accept = bool(args.get("accept_protection_warning"))
     for _ in range(2):
@@ -197,6 +220,6 @@ async def browser_sheets_write(args: dict) -> list:
         summary += f"; Sheets refused {blocked} with a dialog: {stops[blocked[0]]['dialog']['text'][:160]}"
     if filter_on:
         summary += "; a filter is on in this sheet tab: rows it hides can't be selected (filtered rows are also missing from the read-back)"
-    content = [text(summary), text(json.dumps({"ok": not pending, "filter_on": filter_on, "cells": report}))]
+    content: Content = [text(summary), text(json.dumps({"ok": not pending, "filter_on": filter_on, "cells": report}))]
     # A cell that didn't land fails the call (batch stops on it, MCP isError); the report stays the same
     return Failed([text(f"Error: {summary}"), content[1]]) if pending else content

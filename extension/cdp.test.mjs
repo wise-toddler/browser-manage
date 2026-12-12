@@ -6,6 +6,11 @@
 // unsupported, and a worker start detaches attachments left from before.
 import assert from 'node:assert';
 import { execFileSync } from 'node:child_process';
+import { useVirtualClock } from './virtual-clock.mjs';
+
+// Timers and Date on a virtual clock: the 8s attach timeout, idle detaches and run_script timeouts below take
+// virtual time (the subprocess checks at the end run on real time)
+useVirtualClock();
 
 const log = [];
 const detachFns = [], eventFns = [];
@@ -68,6 +73,18 @@ assert.deepStrictEqual(await slow, { method: 'A' });
 assert.strictEqual(count('detach', 1), 0, 'kept for reuse until idle');
 await withDebugger(1, cmd => cmd('C'));
 assert.strictEqual(count('attach', 1), 1, 'reused, not re-attached');
+// ...also when the fast caller drops the session: keep=false (a memory scan) or a timed-out command. The drop waits
+// for the slow caller: keep=false then leaves the session for the idle detach, a timeout ends it with the last caller
+const slowly = tab => { let go; const run = withDebugger(tab, cmd => new Promise(r => { go = r; }).then(() => cmd('A'))); return { run, go: () => go() }; };
+const s11 = slowly(11);
+assert.deepStrictEqual(await withDebugger(11, cmd => cmd('B'), { keep: false }), { method: 'B' });
+const s12 = slowly(12);
+await assert.rejects(withDebugger(12, cmd => cmd('Hang', {}, 20)), /Hang timed out after 20ms/);
+await sleep(5);
+assert.deepStrictEqual([count('detach', 11), count('detach', 12)], [0, 0], 'a dropping caller must not detach under the slow one');
+s11.go(); s12.go();
+assert.deepStrictEqual([await s11.run, await s12.run], [{ method: 'A' }, { method: 'A' }]);
+assert.deepStrictEqual([count('detach', 11), count('detach', 12)], [0, 1], 'keep=false left it for the idle detach; the timeout dropped it last');
 
 // keep=false detaches right away
 await withDebugger(2, cmd => cmd('X'), { keep: false });
@@ -191,6 +208,13 @@ evalHooks.set(24, ({ expression }) => expression === 'boom()' && Promise.resolve
   exceptionDetails: { text: 'Uncaught', exception: { description: 'ReferenceError: boom is not defined\n    at <anonymous>:1:1' } } }));
 await assert.rejects(withDebugger(24, cmd => evalValue(cmd, 'boom()')), e => e.message === 'page script failed: ReferenceError: boom is not defined');
 assert.strictEqual(await withDebugger(24, cmd => evalValue(cmd, 'fine')), 'on');
+// upload: a target lookup that threw in the page answers with the page's error and releases the thrown object (it
+// would stay in the page's object table until the session ends)
+const { uploadFiles } = await import('./src/read.js');
+evalHooks.set(25, () => Promise.resolve({ result: { type: 'object', subtype: 'error', objectId: 'thrown-1' },
+  exceptionDetails: { text: 'Uncaught', exception: { type: 'object', subtype: 'error', objectId: 'thrown-1', description: 'TypeError: nope\n    at x' } } }));
+assert.deepStrictEqual(await uploadFiles(25, { selector: '#f', paths: ['/x/a.txt'] }), { error: 'page script failed: TypeError: nope' });
+assert.ok(sent.some(([t, m, p]) => t === 25 && m === 'Runtime.releaseObject' && p.objectId === 'thrown-1'), 'the thrown object was not released');
 
 // Oversized sizes never reach the browser (a 40000px viewport plus a screenshot crashed Edge): set_viewport, a
 // screenshot clip and input numbers are refused before any CDP call, a crop or viewport too big for one image is
@@ -213,6 +237,11 @@ for (const p of [{ action: 'click', x: 1e9, y: 5 }, { action: 'click', x: -1, y:
   assert.match((await doAction(61, p, { source: 'native' })).error, /must be/, JSON.stringify(p));
 }
 untouched(61);
+// key: an unknown key name, a misspelled modifier or no key at all is refused before the selector's element is focused
+for (const [p, re] of [[{ key: 'Escp' }, /unknown key "Escp"/], [{ key: 'Ctl+a' }, /unknown modifier "Ctl"/], [{}, /key needs key/]]) {
+  assert.match((await doAction(63, { action: 'key', selector: '#q', ...p }, { source: 'native' })).error, re, JSON.stringify(p));
+}
+untouched(63);
 // In the page: a 2x screen, a 40000x100000 CSS px page, an element as big as the page
 evalHooks.set(62, ({ expression }) => (expression.includes('devicePixelRatio, iw') ? Promise.resolve({ result: { value: { vis: 'hidden', dpr: 2, iw: 1200, ih: 800 } } })
   : expression.includes('cropBox') || expression.includes('function cropBox') ? Promise.resolve({ result: { value: { x: 0, y: 0, width: 40000, height: 100000, sx: 0, sy: 0, inView: false } } })
@@ -299,10 +328,11 @@ const NO_DEBUGGER = `
       func.name === 'pageEval' ? { ok: true, s: '2', t: 'number' } : ['domAction', 'setInputFiles'].includes(func.name) ? 'ok' : 'example.com' }]; } },
   };
   const { ACTIONS, dispatch } = await import(${JSON.stringify(new URL('./src/main.js', import.meta.url).href)});
+  const { SUB_ACTION_NAMES, isTabLevel } = await import(${JSON.stringify(new URL('./src/actions.js', import.meta.url).href)});
   // Every in-page action (each browser_action sub-action that works in the page), with a payload it accepts
+  const SUB = { click: { selector: '#b' }, type: { selector: '#b', text: 'x' }, key: { key: 'Enter' }, paint: { ms: 100 }, visible: { ms: 1000 } };
   const PAYLOADS = {
-    action: [{ action: 'click', selector: '#b', wait: 0 }, { action: 'type', selector: '#b', text: 'x', wait: 0 }, { action: 'paint', ms: 100 },
-      { action: 'visible', ms: 1000 }, { action: 'reload' }, { action: 'dialog' }],
+    action: SUB_ACTION_NAMES.filter(a => !isTabLevel(a)).map(a => ({ action: a, wait: 0, ...SUB[a] })),
     runScript: [{ code: '1 + 1' }], findInPage: [{ query: 'x' }], waitFor: [{ urlContains: 'example', timeoutMs: 0 }],
     uploadFiles: [{ selector: '#f', paths: ['/x/a.txt'], files: [{ name: 'a.txt', b64: '' }] }], debugCapture: [{ mode: 'start' }],
     setViewport: [{ width: 400, height: 400 }], download: [{ url: 'data:text/plain;base64,aGk=' }],
@@ -320,7 +350,9 @@ const { out: nd, scripted } = JSON.parse(execFileSync(process.execPath, ['--inpu
 assert.ok(Object.keys(nd).length >= 18, Object.keys(nd).join(' '));
 // Every in-page action either works through its debugger-free fallback or says unsupported: none fails another way
 for (const [k, r] of Object.entries(nd)) assert.ok(!r?.error || r.unsupported, `${k}: ${JSON.stringify(r)}`);
-assert.deepStrictEqual([nd['action:click'].ok, nd['action:click'].mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd['action:click']));
+for (const a of ['click', 'type', 'key', 'scroll']) {
+  assert.deepStrictEqual([nd[`action:${a}`].ok, nd[`action:${a}`].mode], [true, 'dom-fallback (no debugger in this browser)'], JSON.stringify(nd[`action:${a}`]));
+}
 for (const k of ['action:paint', 'action:visible', 'action:reload', 'action:dialog', 'debugCapture', 'readConsole', 'setViewport', 'getTabsWithMemory', 'getTabMetrics']) {
   assert.ok(nd[k].unsupported && /needs the debugger, which this browser doesn't have/.test(nd[k].error), `${k}: ${JSON.stringify(nd[k])}`);
 }

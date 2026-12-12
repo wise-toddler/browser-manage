@@ -1,10 +1,13 @@
 """Argument hygiene, pure: shell-typed values coerced by schema, unknown arguments and tools refused with a did-you-mean. Run: cd mcp-server && uv run python3 tests/test_args.py"""
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
+import types
 
 # Must be set before ipc/tools import: they read it once
 os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-args-")
@@ -82,6 +85,27 @@ def check_empty_tab_id():
     print("PASS empty tab_id / tab_ids (an unset shell variable) is named as such")
 
 
+def check_huge_numbers():
+    # Python refuses int() of a string past 4300 digits: such a value stays a string for the schema check, never an exception
+    huge = "9" * 5000
+    assert coerce(huge, INTEGER) == huge and coerce(huge, {"type": ["integer", "string"]}) == huge
+    r = asyncio.run(server._on_call_tool(None, types.SimpleNamespace(name="browser_get_page_text", arguments={"tab_id": 1, "offset": huge, "profile": "p"})))
+    assert r.is_error and r.content[0].text.startswith("Input validation error: '999"), r
+    out = asyncio.run(dispatch("browser_read_page", {"tab_id": huge, "profile": "p"}))
+    assert isinstance(out, Failed) and out[0].text == "Error: tab_id has 5000 digits: not a tab id", out
+    # Anything prepare raises is an error result too, not a JSON-RPC error
+    saved = server.prepare
+    server.prepare = lambda name, args: 1 / 0
+    try:
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            r = asyncio.run(server._on_call_tool(None, types.SimpleNamespace(name="browser_read_page", arguments={"tab_id": 1})))
+    finally:
+        server.prepare = saved
+    assert r.is_error and r.content[0].text == "Error: ZeroDivisionError: division by zero", r
+    assert "ZeroDivisionError" in err.getvalue()  # the traceback is logged to stderr
+    print("PASS a 5000-digit number is a validation error (offset) or a named tab_id error, and a prepare failure is an error result")
+
+
 def check_unknown_tools():
     for guess, meant in (("browser_list_tabs", "browser_get_tabs_ext"), ("list_tabs", "browser_get_tabs_ext"), ("browser_tabs", "browser_get_tabs_ext"),
                          ("browser_close_tabs", "browser_close_by_ids"), ("browser_snapshot", "browser_read_page"),
@@ -115,5 +139,6 @@ if __name__ == "__main__":
     check_lossy_floats()
     check_unknown_arguments()
     check_empty_tab_id()
+    check_huge_numbers()
     check_unknown_tools()
     check_profile_filter()

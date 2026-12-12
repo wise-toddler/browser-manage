@@ -8,12 +8,13 @@
 // session meanwhile; the next worker start detaches it and undoes the live page's spoof (cdp.js reconcile), but the
 // tab stays exempt from discarding (autoDiscardable is not restored)
 import {
-  withDebugger, pin, unpin, evalValue, inEveryFrame, getDialog, SCREENCAST_TINY, ackFrame, onDebuggerEvent, onDebuggerDetach, onLeftoverCleanup,
-  HAS_DEBUGGER, noDebuggerResult,
+  withDebugger, pin, unpin, evalValue, inEveryFrame, getDialog, SCREENCAST_TINY, ackFrame, onDebuggerEvent, onDebuggerDetach,
+  onLeftoverCleanup, HAS_DEBUGGER, noDebuggerResult,
 } from './cdp.js';
-import { sleep, serialByKey } from './util.js';
+import { sleep, serialByKey, clampNumber } from './util.js';
 
 const DEFAULT_MS = 60000;
+const MIN_MS = 1000;
 const MAX_MS = 600000;
 const on = new Map(); // tabId -> { timer, scriptId, autoDiscardable, frames }
 // On, extend and off run one at a time per tab: each awaits a pin or the page between checking `on` and changing it
@@ -31,7 +32,11 @@ const SPOOF = `(() => {
   let allow = false;
   const swallow = e => { if (!allow) e.stopImmediatePropagation(); };
   window.addEventListener('visibilitychange', swallow, true);
-  const wake = () => { if (!window.__bmVisible) return; allow = true; try { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); } finally { allow = false; } };
+  const wake = () => {
+    if (!window.__bmVisible) return;
+    allow = true;
+    try { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); } finally { allow = false; }
+  };
   window.__bmVisible = { off: () => {
     for (const k of Object.keys(props)) delete document[k];
     window.removeEventListener('visibilitychange', swallow, true);
@@ -79,7 +84,7 @@ export function setVisible(tabId, p = {}) {
 const stopVisible = (tabId, why) => serial(tabId, () => stop(tabId, why));
 
 async function start(tabId, p) {
-  const ms = Math.min(Math.max(Number(p.ms) || DEFAULT_MS, 1000), MAX_MS);
+  const ms = clampNumber(Number(p.ms) || DEFAULT_MS, MIN_MS, MAX_MS, DEFAULT_MS);
   const cur = on.get(tabId);
   if (cur) {
     clearTimeout(cur.timer);
@@ -95,25 +100,7 @@ async function start(tabId, p) {
     await pin(tabId, 'visible');
     pinned = true;
     on.set(tabId, v);
-    const live = await withDebugger(tabId, async cmd => {
-      await cmd('Page.enable');
-      v.scriptId = (await cmd('Page.addScriptToEvaluateOnNewDocument', { source: SPOOF })).identifier;
-      // Not fatal, but the caller hears about it: the page then may not believe it is focused, or stays frozen
-      await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(e => warnings.push(`focus emulation failed (${e.message})`));
-      await cmd('Page.setWebLifecycleState', { state: 'active' }).catch(e => warnings.push(`waking the page failed (${e.message})`));
-      // A tab that is still loading its first page refuses ("Unable to capture screenshot"): retry while it loads
-      for (let i = 0; ; i++) {
-        try {
-          await cmd('Page.startScreencast', SCREENCAST_TINY);
-          break;
-        } catch (e) {
-          if (i >= 8 || !/capture screenshot/i.test(e?.message || '')) throw e;
-          await sleep(750);
-        }
-      }
-      // The live page: not fatal (new documents get the script anyway), but the caller hears about it
-      return evalValue(cmd, SPOOF).catch(e => { warnings.push(`the live page was not told it is visible (${e.message})`); return 'failed'; });
-    });
+    const live = await withDebugger(tabId, cmd => enterMode(cmd, v, warnings));
     await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(e => warnings.push(`the tab can still be discarded (${e.message})`));
     // The session ended meanwhile (tab closed, infobar cancelled): the detach handler already forgot the mode
     if (on.get(tabId) !== v) {
@@ -133,6 +120,29 @@ async function start(tabId, p) {
   }
 }
 
+// The mode set up in its pinned session: the spoof for new documents (v.scriptId), focus emulation, the page woken,
+// the screencast, then the spoof in the live page. Resolves what the live page answered ('on', 'already', 'failed');
+// what isn't fatal goes to warnings
+async function enterMode(cmd, v, warnings) {
+  await cmd('Page.enable');
+  v.scriptId = (await cmd('Page.addScriptToEvaluateOnNewDocument', { source: SPOOF })).identifier;
+  // Not fatal, but the caller hears about it: the page then may not believe it is focused, or stays frozen
+  await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(e => warnings.push(`focus emulation failed (${e.message})`));
+  await cmd('Page.setWebLifecycleState', { state: 'active' }).catch(e => warnings.push(`waking the page failed (${e.message})`));
+  // A tab that is still loading its first page refuses ("Unable to capture screenshot"): retry while it loads
+  for (let i = 0; ; i++) {
+    try {
+      await cmd('Page.startScreencast', SCREENCAST_TINY);
+      break;
+    } catch (e) {
+      if (i >= 8 || !/capture screenshot/i.test(e?.message || '')) throw e;
+      await sleep(750);
+    }
+  }
+  // The live page: not fatal (new documents get the script anyway), but the caller hears about it
+  return evalValue(cmd, SPOOF).catch(e => { warnings.push(`the live page was not told it is visible (${e.message})`); return 'failed'; });
+}
+
 // Undo the mode in its session and in the live page; false when the page may still be spoofed. allowDialog: a
 // dialog open at stop doesn't block the session commands, only the page itself, which is left alone then
 async function teardown(tabId, v) {
@@ -141,7 +151,8 @@ async function teardown(tabId, v) {
     clean = await withDebugger(tabId, async cmd => {
       // The screencast ends with the session anyway; only the spoof can outlive a failure here
       await cmd('Page.stopScreencast').catch(() => {});
-      const removed = !v.scriptId || await cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier: v.scriptId }).then(() => true, () => false);
+      const removed = !v.scriptId
+        || await cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier: v.scriptId }).then(() => true, () => false);
       const page = getDialog(tabId) ? null : await evalValue(cmd, UNSPOOF).catch(() => null);
       return removed && (page === 'off' || page === 'none');
     }, { allowDialog: true });
@@ -163,7 +174,8 @@ async function stop(tabId, why) {
   // Read now: the unpin below can detach, and that forgets the dialog
   const reason = getDialog(tabId) ? 'a dialog blocks the page, so it could not be told' : 'undoing the spoof failed';
   // Fails quietly for a closed tab; logged since an open one stays exempt from discarding
-  await chrome.tabs.update(tabId, { autoDiscardable: v.autoDiscardable }).catch(e => console.warn('visible mode: autoDiscardable not restored', e?.message));
+  await chrome.tabs.update(tabId, { autoDiscardable: v.autoDiscardable })
+    .catch(e => console.warn('visible mode: autoDiscardable not restored', e?.message));
   unpin(tabId, 'visible');
   const warning = clean ? {} : { warning: `the page may still think it is visible (${reason}); reload it to be sure` };
   return { ok: true, visible: false, [why]: true, frames: v.frames, ...warning };

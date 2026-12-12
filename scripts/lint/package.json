@@ -1,0 +1,11 @@
+{
+  "name": "browser-manage-lint",
+  "private": true,
+  "description": "Pinned ESLint for scripts/test.sh lint (npm ci here; the extension itself has no npm dependencies)",
+  "type": "module",
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.0"
+  }
+}

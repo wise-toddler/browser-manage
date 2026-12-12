@@ -120,6 +120,31 @@ def check_tab_tools():
     out = asyncio.run(dispatch("browser_open_tabs", {"profile": "p", "urls": ["https://a.test/"], "wait_until": "none"}))
     assert len(out) == 2 and sent[-1][1]["waitUntil"] == "none" and sent[-1][2] == 10, (out, sent[-1])
 
+    # Grouping: rows carry the group id; a failed listing never makes a second group of the same title, and a failed grouping
+    # fails open_tabs (the opened tabs still listed); group ids that couldn't be read are null, not -1
+    tabs_after = [{"id": 21, "groupId": 5, "url": "https://a.test/"}, {"id": 22, "groupId": 5, "url": "https://b.test/"}]
+    listings = [answers["getTabs"], tabs_after]
+    answers["createGroup"] = {"groupId": 5}
+    tools.tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: (
+        sent.append((action, payload, timeout)), listings.pop(0) if action == "getTabs" else answers[action])[1]
+    out = asyncio.run(dispatch("browser_open_tabs", {"profile": "p", "urls": ["https://a.test/", "https://b.test/"], "group": "new"}))
+    assert out[0].text == "Opened 2 tabs; Created group 'new' with 2 tabs" and [t["group_id"] for t in json.loads(out[1].text)] == [5, 5], out
+    lost = {"error": "getTabs got no answer within 10s", "retryable": True}
+    listings[:] = [answers["getTabs"], lost]
+    out = asyncio.run(dispatch("browser_open_tabs", {"profile": "p", "urls": ["https://a.test/", "https://b.test/"], "group": "new"}))
+    assert not isinstance(out, Failed) and out[0].text.endswith("; group ids unknown (Error: getTabs got no answer within 10s)"), out[0].text
+    assert [t["group_id"] for t in json.loads(out[1].text)] == [None, None], out[1].text
+    listings[:] = [lost]
+    n = len(sent)
+    out = asyncio.run(dispatch("browser_open_tabs", {"profile": "p", "urls": ["https://a.test/", "https://b.test/"], "group": "agent"}))
+    # Not the grouping's retryable flag: calling open_tabs again would open every tab twice
+    assert isinstance(out, Failed) and out[0].text == ("Error: Opened 2 tabs, but grouping them failed: getTabs got no answer within 10s. "
+                                                       "The tabs are open and only the grouping failed: group them with browser_create_group "
+                                                       "tab_ids=[21, 22], don't open them again"), out
+    assert [t["tab_id"] for t in json.loads(out[1].text)] == [21, 22], out
+    assert json.loads(out[2].text) == {"retryable": False, "opened_tab_ids": [21, 22]} and len(out) == 3, out
+    assert [a for a, _, _ in sent[n:]] == ["openTabs", "getTabs"], sent[n:]  # no createGroup without the listing
+
     out = asyncio.run(dispatch("browser_close_by_ids", {"profile": "p", "tab_ids": [1, 2, 1234]}))
     assert not isinstance(out, Failed) and out[0].text == "Closed 2 tabs; 1 was already closed: [1234]", out
     answers["closeTabs"] = {"closed": 0, "alreadyClosed": [5, 6]}
@@ -127,7 +152,8 @@ def check_tab_tools():
     answers["closeTabs"] = {"closed": 3}
     assert asyncio.run(dispatch("browser_close_by_ids", {"profile": "p", "tab_ids": [5, 6, 7]}))[0].text == "Closed 3 tabs"
     tools.tabs.send_extension_command = fake_send
-    print("PASS tab rows: tab_id first + id alias + handle last, fields subset and title filter; open_tabs ready/title + failed block; already-closed ids")
+    print("PASS tab rows: tab_id first + id alias + handle last, fields subset and title filter; open_tabs ready/title + failed block, "
+          "group ids, failed grouping fails the call; already-closed ids")
 
 
 def check_tab_report():
@@ -160,8 +186,21 @@ def check_tab_report():
     tools.tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: {"error": "boom", "retryable": True}
     out = asyncio.run(dispatch("browser_tab_report", {"kind": "activity", "profile": "p"}))
     assert isinstance(out, Failed) and [c.text for c in out] == ["Error: boom", '{"retryable": true}'], out
+    # Every kind works without the old hidden tools (they go in v3.3): the report calls the functions they now wrap
+    tools.tabs.send_extension_command = tools.learning.send_extension_command = lambda action, payload, timeout=10, profile=None: \
+        [{"id": 1, "url": "https://a.test/", "title": "A"}] if action in ("getTabs", "getStaleTabs", "getTabActivity") else {"data": []}
+    hidden = {n: e for n, e in REGISTRY.items() if e.hidden}
+    for n in hidden:
+        del REGISTRY[n]
+    try:
+        for kind in tools.report.KINDS:
+            out = asyncio.run(dispatch("browser_tab_report", {"kind": kind, "profile": "p"}))
+            assert not isinstance(out, Failed) and json.loads(out[0].text), (kind, out)
+    finally:
+        REGISTRY.update(hidden)
     tools.tabs.send_extension_command = tools.learning.send_extension_command = fake_send
-    print("PASS tab_report: kind=stale equals get_stale_tabs with id -> tab_id; memory/cleanup rows renamed, decisions/domains as is; wrong-kind options refused")
+    print("PASS tab_report: kind=stale equals get_stale_tabs with id -> tab_id; memory/cleanup rows renamed, decisions/domains as is; wrong-kind options refused; "
+          "no hidden tool needed")
 
 
 if __name__ == "__main__":

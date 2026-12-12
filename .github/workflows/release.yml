@@ -1,0 +1,50 @@
+name: Release
+
+# On a published GitHub release: the tag must be the manifest's version with a CHANGELOG.md section, every check
+# runs on the tagged commit, and the extension (without its tests) is attached to the release as a zip
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write   # upload the zip to the release
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tag is v<manifest version>, and CHANGELOG.md has that version's section
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
+          if [[ $TAG != "v$version" ]]; then echo "::error::tag $TAG is not v$version (extension/manifest.json)"; exit 1; fi
+          if ! grep -q "^## $version (" CHANGELOG.md; then echo "::error::CHANGELOG.md has no section for $version"; exit 1; fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py39
+        with:
+          python-version: "3.9"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Let Chrome's sandbox start on Ubuntu 24.04 (AppArmor blocks unprivileged user namespaces)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Every check (scripts/test.sh all; capture.test needs macOS, as in CI)
+        env:
+          PY39: ${{ steps.py39.outputs.python-path }}
+          SKIP_TESTS: capture.test.mjs
+          CFT_CACHE: ${{ runner.temp }}/chrome-for-testing
+        run: scripts/test.sh all
+      - name: Attach the extension as a zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip -r "browser-manage-extension-$TAG.zip" extension -x 'extension/*.test.*' 'extension/*.smoke.mjs' \
+            'extension/virtual-clock.mjs' 'extension/features.fixture.json'
+          unzip -l "browser-manage-extension-$TAG.zip"
+          gh release upload "$TAG" "browser-manage-extension-$TAG.zip" --clobber

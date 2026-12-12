@@ -2,6 +2,7 @@
 // Decision log + domain stats under bulk tab closes: no lost writes, reads flush the queue first, log capped. Then the
 // focus still running when a worker stopped is restored or ended once, never counted on forever.
 import assert from 'node:assert';
+import { useVirtualClock } from './virtual-clock.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Seeded jitter: a failure prints its seed, and BM_SEED=<seed> replays the same interleaving
@@ -16,6 +17,9 @@ const random = () => {
 };
 process.on('exit', code => { if (code) console.log(`tracking.test failed with BM_SEED=${seed}`); });
 const jitter = () => sleep(random() * 4);
+// Timers and Date on a virtual clock: the jitter (at most 4ms per storage call), the waits below and the 250ms flush
+// debounce all run on it, so each wait outlasts what it waits for on every run, however busy the machine
+useVirtualClock();
 // Stored from an earlier run: 5000's tab is gone (ids are reused after a browser restart), 5001's is still open
 const store = { tabTracking: { 5000: { createdAt: 1, domain: 'gone.com' }, 5001: { createdAt: 2, domain: 'kept.com', lastVisitedAt: 2 } } };
 const liveTabs = [{ id: 5001, url: 'https://kept.com/' }, { id: 5002, url: 'https://new.com/' }];
@@ -73,6 +77,15 @@ for (const d of domains) {
   assert.deepStrictEqual([stats[d].totalClosed, stats[d].decisionCount], [10, 10]);
 }
 assert.deepStrictEqual(log.filter(e => e.domain === 'a.com').map(e => e.features.domainTabCount), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+// Our close of a tab that isn't logged (a new-tab page) still drops its mark: the mark doesn't outlive the tab, so a
+// later close of that id (ids come back after a browser restart) is the user's own
+on.created({ id: 300, url: 'chrome://newtab/' });
+markExtensionClosing([300]);
+on.removed(300);
+on.created({ id: 300, url: 'https://reused.com/' });
+on.removed(300);
+assert.deepStrictEqual((await getDecisionLog()).filter(d => d.domain === 'reused.com').map(d => d.source), ['manual']);
 
 // Cleanup 'kept' results are written before recordCleanupResult returns
 open(100, 'keep.com');

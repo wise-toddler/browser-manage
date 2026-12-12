@@ -51,6 +51,14 @@ export function serialByKey() {
   };
 }
 
+// One such queue for everything (serialByKey with a single key): queue(fn) runs fn once every call queued before it
+// has settled, and returns fn's promise; a call that fails doesn't stop the ones after it. For read-modify-writes of
+// one storage key and other one-at-a-time work
+export function serialQueue() {
+  const serial = serialByKey();
+  return fn => serial(0, fn);
+}
+
 // Poll until the tab's page has loaded: true, or false when ms ran out or the tab is gone (the caller's next
 // chrome.tabs call reports a closed tab)
 export async function waitForComplete(tabId, ms) {
@@ -62,14 +70,22 @@ export async function waitForComplete(tabId, ms) {
   return false;
 }
 
+// Whether a tab (a chrome.tabs.Tab) paints frames of its own, i.e. the user can see it: only the active tab of the
+// focused window surely does (an active tab in a window behind other apps is occluded, i.e. hidden). The one rule for
+// input (real or synthetic) and for pumping frames; capture.js decides differently, and says why
+export const isPainting = async tab => !!tab.active && (await chrome.windows.get(tab.windowId)).focused;
+
 // The tab's url, or null once it's gone: an action that closed its own tab (a "close" button) still worked
 export const tabUrl = tabId => chrome.tabs.get(tabId).then(t => t.url || t.pendingUrl || '', () => null);
 
 // The fields a result gets when its page was still loading after waiting ms for it (the url may not be final yet)
-export const stillLoading = ms => ({ loading: true, warning: `the page was still loading after ${ms / 1000}s; read it again before relying on it` });
+export const stillLoading = ms => ({
+  loading: true, warning: `the page was still loading after ${ms / 1000}s; read it again before relying on it`,
+});
 
 // Pages the browser keeps every extension out of (no debugger, no scripts): its own pages and the web stores
-const BROWSER_PAGE_RE = /^(chrome|edge|devtools|view-source|chrome-untrusted|about):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons)/;
+const BROWSER_PAGE_RE = new RegExp('^(chrome|edge|devtools|view-source|chrome-untrusted|about):'
+  + '|^https://(chromewebstore\\.google\\.com|chrome\\.google\\.com/webstore|microsoftedge\\.microsoft\\.com/addons)');
 export const isBrowserPage = url => !!url && url !== 'about:blank' && BROWSER_PAGE_RE.test(url);
 
 // Hostname without a leading "www." (only there: "foowww.bar.com" keeps its letters)

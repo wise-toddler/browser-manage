@@ -1,15 +1,16 @@
 """Multi-profile tools: list connected profiles, search across them, reload the extension."""
 
 import json
+from typing import Any
 
 from ipc import get_active_profiles, match_profiles, profile_key, profile_label, send_extension_command, send_to_entry
-from tools import tool, schema, text, fail, as_json, ext_error, tab_list, tab_row
+from tools import Args, Content, tool, schema, text, fail, as_json, ext_error, tab_list, tab_row
 
 # An optional filter here, not the target every other tool requires
 PROFILE_FILTER = {"profile": {"type": "string", "description": "Only this profile"}}
 
 
-def _profiles(profile: str | None) -> list[dict] | str:
+def _profiles(profile: str | None) -> list[dict[str, Any]] | str:
     """Active profiles, only those `profile` names when given; 'Error: ...' text when it names none."""
     active = get_active_profiles()
     if not profile:
@@ -18,7 +19,7 @@ def _profiles(profile: str | None) -> list[dict] | str:
 
 
 @tool("browser_list_profiles", "List the connected browser profiles.", schema(PROFILE_FILTER, profile=False))
-async def list_profiles(args: dict) -> list:
+async def list_profiles(args: Args) -> Content:
     profiles = _profiles(args.get("profile"))
     return fail(profiles) if isinstance(profiles, str) else as_json(profiles)
 
@@ -27,7 +28,7 @@ async def list_profiles(args: dict) -> list:
     "query": {"type": "string"},
     **PROFILE_FILTER,
 }, ["query"], profile=False))
-async def search_all_tabs(args: dict) -> list:
+async def search_all_tabs(args: Args) -> Content:
     query = args.get("query", "").lower()
     profiles = _profiles(args.get("profile"))
     if isinstance(profiles, str):
@@ -43,7 +44,7 @@ async def search_all_tabs(args: dict) -> list:
 
 
 @tool("browser_reload_extension", "Reload the extension from disk in one profile (after extension code changes).", schema())
-async def reload_extension(args: dict) -> list:
+async def reload_extension(args: Args) -> Content:
     result = send_extension_command("reloadExtension", {}, profile=args.get("profile"))
     if (err := ext_error(result)):
         return fail(err, result)

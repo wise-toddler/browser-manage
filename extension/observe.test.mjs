@@ -20,12 +20,24 @@ assert.deepStrictEqual(ch, {
 });
 console.log('PASS navigation: url, title, appeared only');
 
+// An in-page anchor (only the #fragment changes) is the same document: the url change is reported, and only what
+// really changed on the page
+const docs = (hash, extra = {}) => page({ url: `https://x.example/docs#${hash}`, notes: ['heading "Intro"', 'heading "API"'], ...extra });
+ch = diffState(docs('intro'), docs('api'));
+assert.deepStrictEqual(ch, { url: { from: 'https://x.example/docs#intro', to: 'https://x.example/docs#api' } });
+ch = diffState(docs('intro'), docs('api', { notes: ['heading "API"'], elements: 12 }));
+assert.deepStrictEqual(ch, { url: { from: 'https://x.example/docs#intro', to: 'https://x.example/docs#api' }, disappeared: ['heading "Intro"'], elements: 2 });
+console.log('PASS hash-only url change: same document');
+
 // A click that opens a dialog, shows an alert, moves focus and adds elements
 ch = diffState(page(), page({ dialogs: ['Download statement'], notes: ['alert "Choose a format"', 'heading "Home"'], focus: 'button "PDF"', elements: 24, text: 530 }));
 assert.deepStrictEqual(ch, { dialog_opened: ['Download statement'], appeared: ['alert "Choose a format"'], focus: 'button "PDF"', elements: 14, text: 30 });
 // ... and closing it again; a text change of 20 chars or less isn't mentioned
 ch = diffState(page({ dialogs: ['Download statement'], notes: ['alert "Saved"', 'heading "Home"'] }), page({ text: 515, elements: 8 }));
 assert.deepStrictEqual(ch, { dialog_closed: ['Download statement'], disappeared: ['alert "Saved"'], elements: -2 });
+// Text lost counts like text gained: a list that emptied is reported as a negative delta
+ch = diffState(page(), page({ text: 120, elements: 4 }));
+assert.deepStrictEqual(ch, { elements: -6, text: -380 });
 console.log('PASS dialogs, alerts, focus, element and text deltas');
 
 // Counted, not set-wise: one of two equal headings gone is one disappeared

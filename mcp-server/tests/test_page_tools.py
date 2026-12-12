@@ -264,7 +264,14 @@ with tempfile.TemporaryDirectory() as d:
     assert write_out(new, b"abc") is None and read(new) == b"abc" and os.stat(new).st_mode & 0o777 == 0o600
     os.chmod(new, 0o644)
     assert write_out(new, b"x") == f"Error: {new} already exists; pass overwrite=true to replace it" and read(new) == b"abc"
-    assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # keeps the mode
+    # A replaced file ends up 0600 too: what a page sent is this user's only
+    assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o600
+    # Page bytes never replace a program or script: a file with any execute bit is refused, untouched
+    for mode in (0o755, 0o744, 0o601):
+        os.chmod(new, mode)
+        assert write_out(new, b"evil", overwrite=True) == f"Error: refusing to write {new}: it is executable", mode
+        assert read(new) == b"x" and os.stat(new).st_mode & 0o777 == mode, mode
+    os.chmod(new, 0o600)
     victim, link, hard, fifo = (os.path.join(d, n) for n in ("victim", "link", "hard", "fifo"))
     with open(victim, "wb") as f:
         f.write(b"keep")
@@ -279,7 +286,25 @@ with tempfile.TemporaryDirectory() as d:
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith(f"Error: {link} already exists; pass overwrite=true")
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link, "overwrite": True}).startswith("Error: refusing to write")
     assert read(victim) == b"keep"
-print("PASS write_out: 0600, no overwrite without overwrite=true, symlink/hard link/FIFO refused, errors as text")
+    # FAT/exFAT/SMB volumes report rwx for every file, also one this call just made: a new file is written; a refused
+    # write never leaves a file it created behind (a hard link made between the check and the open, here)
+    real_fstat, real_open = os.fstat, os.open
+    os.fstat = lambda fd: os.stat_result((real_fstat(fd).st_mode | 0o111, *real_fstat(fd)[1:10]))
+    try:
+        fat = os.path.join(d, "fat.json")
+        assert write_out(fat, b"{}") is None and read(fat) == b"{}", os.listdir(d)
+        assert write_out(fat, b"evil", overwrite=True) == f"Error: refusing to write {fat}: it is executable" and read(fat) == b"{}"
+    finally:
+        os.fstat = real_fstat
+    raced = os.path.join(d, "raced")
+    os.open = lambda p, flags, mode=0o777: (fd := real_open(p, flags, mode), os.link(p, p + ".2"), fd)[2] if p == raced else real_open(p, flags, mode)
+    try:
+        assert write_out(raced, b"x") == f"Error: refusing to write {raced}: not a regular file, or it has other hard links"
+    finally:
+        os.open = real_open
+    assert not os.path.exists(raced), os.listdir(d)
+print("PASS write_out: 0600 (also a replaced file), no overwrite without overwrite=true, executable/symlink/hard link/FIFO refused, errors as text, "
+      "new files on rwx volumes written, a refused new file not left behind")
 
 # Path policy: hidden paths and ~/Library are never written or read; the server's own run-dir files are exempt
 with tempfile.TemporaryDirectory() as d:
@@ -349,7 +374,8 @@ def key_of(p):
     return p and ipc.profile_key(p)
 
 
-with tempfile.TemporaryDirectory() as d:
+# Socket dirs under /tmp: a long TMPDIR passes AF_UNIX's 104-byte path limit
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
     now = time.time()
     with open(ipc.REGISTRY_FILE, "w") as f:
@@ -366,9 +392,10 @@ with tempfile.TemporaryDirectory() as d:
     dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     dead.bind(os.path.join(d, "w.sock"))
     dead.close()
-    t0 = time.time()
+    t0 = time.monotonic()
     r = ipc.send_extension_command("getTabs", {}, profile="work")
-    assert "native host for profile work (edge-54f24d93) isn't running" in r["error"] and r["retryable"] and time.time() - t0 < 1, r
+    # At once, not after a timeout (3s: room for a busy runner, still far under the 10s call timeout)
+    assert "native host for profile work (edge-54f24d93) isn't running" in r["error"] and r["retryable"] and time.monotonic() - t0 < 3, r
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(os.path.join(d, "p.sock"))
     srv.listen(1)
@@ -378,14 +405,29 @@ with tempfile.TemporaryDirectory() as d:
         conn = srv.accept()[0]
         conn.recv(1 << 16)
         conn.close()
-    threading.Thread(target=hang_up, daemon=True).start()
-    assert ipc.send_extension_command("getTabs", {}, profile="59a2") == {"error": "native host closed the connection"}
+    # A host gone mid-call (an extension reload restarts it): a read may be retried, an action may have run already
+    for action, payload, retryable in (("getTabs", {}, True), ("action", {"tabId": 1}, False), ("readConsole", {"clear": True}, False)):
+        threading.Thread(target=hang_up, daemon=True).start()
+        r = ipc.send_extension_command(action, payload, profile="59a2")
+        assert r["error"].startswith("native host closed the connection before answering (it restarts on an extension reload)") and r["retryable"] is retryable, r
+        assert ("check the page before retrying" in r["error"]) is not retryable, r
+    saved = ipc._send_to_socket
+    ipc._send_to_socket = lambda *a, **kw: (_ for _ in ()).throw(BrokenPipeError(32, "Broken pipe"))
+    r = ipc.send_extension_command("readPage", {"tabId": 1}, profile="59a2")
+    assert r == {"error": "native host socket error: [Errno 32] Broken pipe (it restarts on an extension reload); retry in a few seconds", "retryable": True}, r
+    # An aborted connection is a host gone mid-call too, not a socket the OS refused
+    ipc._send_to_socket = lambda *a, **kw: (_ for _ in ()).throw(ConnectionAbortedError(53, "Software caused connection abort"))
+    r = ipc.send_extension_command("action", {"tabId": 1}, profile="59a2")
+    assert r["error"].startswith("native host socket error: [Errno 53] Software caused connection abort (it restarts on an extension reload); check the page") \
+        and r["retryable"] is False, r
+    assert ipc.send_extension_command("readPage", {"tabId": 1}, profile="59a2")["retryable"] is True
+    ipc._send_to_socket = saved
     srv.close()
     ipc.REGISTRY_FILE = registry_file
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
 
 # Deadline: the reply must start within the timeout; bytes still flowing extend it (big replies finish), a dribble is cut at the cap
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     srv_path = os.path.join(d, "h.sock")
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(srv_path)
@@ -407,23 +449,25 @@ with tempfile.TemporaryDirectory() as d:
     def call(chunks, gap, timeout):
         """One request against serve(); (result, seconds)."""
         threading.Thread(target=serve, args=(chunks, gap), daemon=True).start()
-        t0 = time.time()
-        return ipc.send_to_entry({"sock": srv_path}, "x", {}, timeout), time.time() - t0
+        t0 = time.monotonic()
+        return ipc.send_to_entry({"sock": srv_path}, "x", {}, timeout), time.monotonic() - t0
     idle, transfer = ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S
     ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = 0.3, 0.8
     r, dt = call([], 0, 0.3)
-    assert r == {"error": ipc.TIMEOUT_ERROR} and 0.25 < dt < 0.6, (r, dt)
+    # Upper bounds have 3x room for a busy runner and still tell the cap from the uncapped wait
+    assert r == {"error": ipc.TIMEOUT_ERROR} and 0.25 < dt < 0.9, (r, dt)
     body = json.dumps({"id": 1, "result": "y" * 600_000}).encode() + b"\n"
     r, dt = call([body[i:i + 100_000] for i in range(0, len(body), 100_000)], 0.1, 0.3)
     assert r == "y" * 600_000 and dt > 0.6, dt  # still arriving past the timeout: kept
     r, dt = call([b"x"] * 100, 0.05, 0.3)
-    assert r == {"error": ipc.TIMEOUT_ERROR} and 1.0 < dt < 1.5, (r, dt)  # timeout + transfer cap, not 100 x 0.05s
+    assert r == {"error": ipc.TIMEOUT_ERROR} and 1.0 < dt < 3, (r, dt)  # timeout + transfer cap (1.1s), not 100 x 0.05s
     ipc.REPLY_IDLE_S, ipc.REPLY_TRANSFER_S = idle, transfer
     srv.close()
 print("PASS socket deadline: no reply times out on time, a flowing big reply completes, a dribble is cut at the cap")
 
 # A corrupt registry entry (last_seen not a number) is skipped, not a TypeError
-with tempfile.TemporaryDirectory() as d:
+# Socket dirs under /tmp: a long TMPDIR passes AF_UNIX's 104-byte path limit
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
     with open(ipc.REGISTRY_FILE, "w") as f:
         json.dump({"edge-a": {"browser": "edge", "profile": "a", "last_seen": "yesterday"},
@@ -447,39 +491,47 @@ print("PASS registry entry with a non-numeric last_seen is skipped; another user
 import tools.tabs as tabs  # noqa: E402
 
 
+both_in = threading.Barrier(2)
+loop_ticked = threading.Event()
+
+
 def slow_send(action, payload, timeout=10, profile=None):
-    """An extension call that blocks like a busy tab."""
-    time.sleep(0.5)
+    """An extension call that blocks like a busy tab, until the other call is in too and the event loop ticked meanwhile."""
+    # Calls run one after another: the barrier breaks (after 5s) and the call fails
+    both_in.wait(timeout=5)
+    # Calls run on the event loop: the ticker can't tick while one blocks
+    if not loop_ticked.wait(timeout=5):
+        return {"error": "the event loop never ticked while the call blocked"}
     return {"ok": action}
 
 
 async def overlapped():
-    """Two concurrent call_tool()s plus a ticker; (elapsed s, ticks, results)."""
+    """Two concurrent call_tool()s plus a ticker that marks the loop as live; (ticks, results)."""
     ticks = 0
 
     async def tick():
         nonlocal ticks
         while True:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.01)
             ticks += 1
+            if ticks == 3:
+                loop_ticked.set()
     ticker = asyncio.create_task(tick())
-    t0 = time.time()
     out = await asyncio.gather(server.call_tool("browser_get_tab_activity", {"profile": "p"}),
                                server.call_tool("browser_get_stale_tabs", {"profile": "p"}))
     ticker.cancel()
-    return time.time() - t0, ticks, out
+    return ticks, out
 
 
 tabs.send_extension_command = slow_send
-elapsed, ticks, out = asyncio.run(overlapped())
-assert elapsed < 0.9 and ticks >= 5, (elapsed, ticks)
+ticks, out = asyncio.run(overlapped())
 assert [json.loads(o[0].text) for o in out] == [{"ok": "getTabActivity"}, {"ok": "getStaleTabs"}], out
-print(f"PASS two slow tool calls overlap ({elapsed:.2f}s for 2 x 0.5s) and the loop stays live ({ticks} ticks)")
+print(f"PASS two blocking tool calls overlap (both inside at once) and the loop stays live ({ticks} ticks)")
 
 # A lost answer: a ping tells a stuck command (extension alive) from a silent extension; reads are retried once it's back
 replies = []
-ipc.send_to_entry = lambda entry, action, payload, timeout=10: replies.pop(0)
-ipc.RECOVER_WAIT_S = 2
+ipc.send_to_entry = lambda entry, action, payload, timeout=10, **kw: replies.pop(0)
+recover_wait, ipc.RECOVER_WAIT_S = ipc.RECOVER_WAIT_S, 2
 replies[:] = ["pong"]
 r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "action", {}, 18)
 assert r["extension_alive"] and not r["retryable"] and "may still have run" in r["error"], r
@@ -492,4 +544,59 @@ replies[:] = [{"error": ipc.TIMEOUT_ERROR}] * 10
 r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "runScript", {}, 18)
 assert not r["extension_alive"] and not r["retryable"] and "still silent" in r["error"], r
 print("PASS timeout diagnosis")
+
+
+class Clock:
+    """A fake clock for ipc: moved only by sleeps and by each fake send's own wait."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def time(self) -> float:
+        return 1e9 + self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+def hung_send(entry, action, payload, timeout=10, **kw):
+    """An extension that answers pings again from 5s on and never answers anything else (a reply that dribbles to its cap)."""
+    sends.append((action, timeout))
+    if action == "ping":
+        alive = clock.t >= 5
+        clock.t += 0.01 if alive else timeout
+        return "pong" if alive else {"error": ipc.TIMEOUT_ERROR}
+    clock.t += timeout + kw.get("transfer", ipc.REPLY_TRANSFER_S)
+    return {"error": ipc.TIMEOUT_ERROR}
+
+
+# The whole after-timeout path stays within AFTER_TIMEOUT_S, and a call with a long timeout isn't sent again
+saved_time, ipc.RECOVER_WAIT_S, ipc.send_to_entry = ipc.time, recover_wait, hung_send
+try:
+    for action, timeout, resent in (("getTabs", 10, True), ("readPage", 30, True), ("screenshot", 60, False), ("getPageText", 45, False)):
+        clock, sends = Clock(), []
+        ipc.time = clock
+        r = ipc._after_timeout({"pid": 1, "last_seen": 1e9}, action, {}, timeout)
+        assert clock.t <= ipc.AFTER_TIMEOUT_S, (action, clock.t, sends)
+        assert (action in [a for a, _ in sends]) is resent and r["retryable"] and r["extension_alive"], (action, sends, r)
+finally:
+    ipc.time = saved_time
+print(f"PASS after a timeout: ping, recovery wait and resend all within {ipc.AFTER_TIMEOUT_S}s; no resend past {ipc.RESEND_MAX_S}s timeouts")
+
+# A backlog of tool calls is refused at once (retryable) instead of queueing behind calls that may each take minutes
+held = [server._SLOTS.acquire(blocking=False) for _ in range(server.TOOL_WORKERS + server.TOOL_QUEUE)]
+try:
+    assert all(held)
+    out = asyncio.run(server.call_tool("browser_get_tab_activity", {"profile": "p"}))
+    assert isinstance(out, Failed) and "tool calls are already running or waiting" in out[0].text and json.loads(out[1].text) == {"retryable": True}, out
+finally:
+    for _ in held:
+        server._SLOTS.release()
+# One call alone: slow_send would wait for a second one at its barrier
+tabs.send_extension_command = lambda action, payload, timeout=10, profile=None: {"ok": action}
+assert json.loads(asyncio.run(server.call_tool("browser_get_tab_activity", {"profile": "p"}))[0].text) == {"ok": "getTabActivity"}
+print(f"PASS tool calls run on their own pool: past {server.TOOL_WORKERS} running + {server.TOOL_QUEUE} waiting one is refused, retryable")
 print("ALL PASS")

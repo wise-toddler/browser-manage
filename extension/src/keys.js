@@ -1,6 +1,8 @@
 // Keyboard tables and the key events real CDP input sends. Pure (no chrome.*), so keys.test.mjs runs it in node
 
-export const KEY_CODES = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Insert: 45, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32,
+export const KEY_CODES = {
+  Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Insert: 45, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39,
+  Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32,
   ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`F${i + 1}`, 112 + i])) };
 // Common short names for keys, as the DOM key values events need (an unknown name would send a key nothing handles)
 const KEY_ALIASES = { Esc: 'Escape', Space: ' ', Spacebar: ' ', Del: 'Delete', Return: 'Enter' };
@@ -10,7 +12,8 @@ export const IS_MAC = /Mac/.test(globalThis.navigator?.userAgent || '');
 // US-layout keystroke for a printable character: apps that react to keydown (Google Sheets opens a cell's editor
 // on it) need key, code and keyCode like a real keyboard sends, not just text. Shifted chars carry Shift
 const PUNCT = { '-': ['Minus', 189, '_'], '=': ['Equal', 187, '+'], '[': ['BracketLeft', 219, '{'], ']': ['BracketRight', 221, '}'],
-  '\\': ['Backslash', 220, '|'], ';': ['Semicolon', 186, ':'], "'": ['Quote', 222, '"'], ',': ['Comma', 188, '<'], '.': ['Period', 190, '>'],
+  '\\': ['Backslash', 220, '|'], ';': ['Semicolon', 186, ':'], "'": ['Quote', 222, '"'], ',': ['Comma', 188, '<'],
+  '.': ['Period', 190, '>'],
   '/': ['Slash', 191, '?'], '`': ['Backquote', 192, '~'] };
 const DIGIT_SHIFTED = ')!@#$%^&*(';
 export function charKey(ch) {
@@ -34,13 +37,16 @@ export function charKey(ch) {
 export function charEvent(ch) {
   const k = ch === '\n' ? { key: 'Enter', code: 'Enter', vk: KEY_CODES.Enter, shift: false } : charKey(ch);
   if (!k) return null;
-  const ev = { key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, modifiers: k.shift ? MODIFIER_BITS.shift : 0 };
+  const ev = {
+    key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, modifiers: k.shift ? MODIFIER_BITS.shift : 0,
+  };
   return { ev, text: ch === '\n' ? '\r' : ch };
 }
 
 // Cmd/Ctrl+A (type clear=true): the select-all keystroke, without its editing command
 export const selectAllEvent = (isMac = IS_MAC) =>
-  ({ key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers: isMac ? MODIFIER_BITS.meta : MODIFIER_BITS.ctrl });
+  ({ key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65,
+    modifiers: isMac ? MODIFIER_BITS.meta : MODIFIER_BITS.ctrl });
 
 // Mac editing shortcuts only act when the key event names the editing command (the renderer doesn't map them)
 const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo' };
@@ -50,13 +56,20 @@ const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo
 export function keyEvent(spec, isMac = IS_MAC) {
   const parts = String(spec).split('+');
   const named = parts.pop() || '+';
-  const key = KEY_ALIASES[named] ?? named;
+  // A chord's capital letter names the letter key: "Control+A" is Ctrl+A (select all), not Ctrl+Shift+A. Shift
+  // counts only when it's written out
+  const chord = parts.some(Boolean) && !parts.some(x => x.toLowerCase() === 'shift');
+  const key = chord && /^[A-Z]$/.test(named) ? named.toLowerCase() : KEY_ALIASES[named] ?? named;
   // A misspelled modifier used to count as none, so "Ctl+a" typed a plain "a" (and fired single-key site shortcuts);
   // an unknown key name was sent as a key nothing handles and still reported ok
   const badMods = parts.filter(x => x && !(x.toLowerCase() in MODIFIER_BITS)); // empty parts: the "+" key itself
-  if (badMods.length) throw new Error(`unknown modifier ${badMods.map(x => `"${x}"`).join(', ')} in key "${spec}": use Shift, Control (Ctrl), Alt (Option) or Meta (Cmd)`);
+  if (badMods.length) {
+    throw new Error(`unknown modifier ${badMods.map(x => `"${x}"`).join(', ')} in key "${spec}": `
+      + 'use Shift, Control (Ctrl), Alt (Option) or Meta (Cmd)');
+  }
   if (key.length > 1 && !(key in KEY_CODES) && !(key.toLowerCase() in MODIFIER_BITS)) {
-    throw new Error(`unknown key "${named}": use one character or Enter, Tab, Escape, Backspace, Delete, Insert, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12, Space, or a bare modifier`);
+    throw new Error(`unknown key "${named}": use one character or Enter, Tab, Escape, Backspace, Delete, Insert, `
+      + 'ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12, Space, or a bare modifier');
   }
   const ck = key.length === 1 ? charKey(key) : null;
   const vk = KEY_CODES[key] ?? ck?.vk;

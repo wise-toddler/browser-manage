@@ -3,7 +3,7 @@
 import json
 
 from ipc import ACTION_TIMEOUT_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
+from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
 from tools.capture import screenshot
 
 
@@ -39,7 +39,7 @@ from tools.capture import screenshot
     "screenshot": {"type": "boolean", "default": False},
     "allow_focus": {"type": "boolean", "default": False},
 }, ["tab_id", "action"]))
-async def browser_action(args: dict) -> list:
+async def browser_action(args: Args) -> Content:
     tab_id, profile = args.get("tab_id"), args.get("profile")
     if (err := tab_id_error(args)):
         return fail(err)
@@ -53,13 +53,13 @@ async def browser_action(args: dict) -> list:
     # A failed expectation keeps its `changed`, `expect` (met: false, last), url and title in the second block
     if (err := ext_error(result, dict)):
         return fail(err, result)
-    out = [text(json.dumps(result))]
+    out: Content = [text(json.dumps(result))]
     if args.get("screenshot", False) and args["action"] != "activate":
         out = screenshot(args["tab_id"], profile, label=_label(args), at=result.get("at")) + out
     return out
 
 
-def _label(args: dict) -> str:
+def _label(args: Args) -> str:
     """Short caption for a recorded frame, e.g. 'click ref 12', "type 'hello'", 'key Enter'."""
     a = args.get("action", "")
     if args.get("ref") is not None:

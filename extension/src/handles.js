@@ -5,7 +5,7 @@
 // the browser clears when it restarts (a worker restart keeps it), so an id from before a restart, which may now be
 // another tab, is never trusted; the tab is found again by the handle's last URL, then its match. Resolving a name
 // for another tool never opens a tab; browser_tab opens one, always in the background
-import { clampNumber } from './util.js';
+import { clampNumber, stillLoading, serialQueue } from './util.js';
 import { openTabs, joinGroupByTitle } from './tabs.js';
 import { waitLoaded } from './observe.js';
 
@@ -32,7 +32,7 @@ function defaultMatch(url) {
 }
 
 // match: a URL substring, case-insensitive, where * stands for any run of characters
-function matcher(match) {
+function globMatcher(match) {
   const re = new RegExp(String(match).toLowerCase().split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*'));
   return url => re.test(String(url || '').toLowerCase());
 }
@@ -54,29 +54,30 @@ async function bootId() {
 let bound = new Set();
 const boundIn = (all, boot) => new Set(Object.values(all).filter(h => h.tabId != null && h.boot === boot).map(h => h.tabId));
 
-// Read-modify-writes one at a time: concurrent binds and the tab events would drop each other's changes
-let chain = Promise.resolve();
+// Read-modify-writes one at a time: concurrent binds and the tab events would drop each other's changes. A read waits
+// in the same queue, so it sees every write queued before it
+const queue = serialQueue();
 function update(fn) {
-  const run = chain.then(async () => {
+  return queue(async () => {
     const { [KEY]: all = {} } = await chrome.storage.local.get(KEY);
     const out = await fn(all);
     await chrome.storage.local.set({ [KEY]: all });
     bound = boundIn(all, await bootId());
     return out;
   });
-  chain = run.catch(() => {});
-  return run;
 }
-async function readAll() {
-  await chain;
-  const { [KEY]: all = {} } = await chrome.storage.local.get(KEY);
-  return all;
+function readAll() {
+  return queue(async () => {
+    const { [KEY]: all = {} } = await chrome.storage.local.get(KEY);
+    return all;
+  });
 }
 
 // Point name at tab (fields: url, match, group, color), dropping the least recently updated past MAX_HANDLES
 function bind(name, tab, boot, fields) {
   return update(all => {
-    all[name] = { ...all[name], ...fields, name, tabId: tab.id, boot, lastUrl: urlOf(tab) || all[name]?.lastUrl || fields.url || null, updated: Date.now() };
+    const lastUrl = urlOf(tab) || all[name]?.lastUrl || fields.url || null;
+    all[name] = { ...all[name], ...fields, name, tabId: tab.id, boot, lastUrl, updated: Date.now() };
     const names = Object.keys(all);
     if (names.length > MAX_HANDLES) {
       names.sort((a, b) => all[a].updated - all[b].updated);
@@ -87,14 +88,16 @@ function bind(name, tab, boot, fields) {
 
 // The tab a handle points at among tabs, without opening one: its bound tab when that still exists and was bound in
 // this browser session (how 'bound'); else an open tab at its last URL, then any tab its match finds, preferring tabs
-// in its group, then the most recently used (how 'found', matches: how many matched). null when none
-async function locate(h, boot, tabs) {
+// in its group, then the most recently used (how 'found', matches: how many matched). null when none. strict (a new
+// url re-pointed the handle): the bound tab and the last URL count only while they still fit the match
+async function locate(h, boot, tabs, { strict = false } = {}) {
+  const test = h.match ? globMatcher(h.match) : null;
+  const fits = url => !strict || !test || test(url);
   if (h.tabId != null && h.boot === boot) {
     const t = tabs.find(x => x.id === h.tabId);
-    if (t) return { tab: t, how: 'bound', matches: 1 };
+    if (t && fits(urlOf(t))) return { tab: t, how: 'bound', matches: 1 };
   }
-  const exact = h.lastUrl ? tabs.filter(t => urlOf(t) === h.lastUrl) : [];
-  const test = h.match ? matcher(h.match) : null;
+  const exact = h.lastUrl && fits(h.lastUrl) ? tabs.filter(t => urlOf(t) === h.lastUrl) : [];
   const found = exact.length ? exact : test ? tabs.filter(t => test(urlOf(t))) : [];
   if (!found.length) return null;
   const inGroup = h.group ? new Set((await chrome.tabGroups.query({ title: h.group })).map(g => g.id)) : new Set();
@@ -103,7 +106,8 @@ async function locate(h, boot, tabs) {
   return { tab, how: 'found', matches: found.length };
 }
 
-const groupTitle = async t => (t.groupId != null && t.groupId !== -1 ? (await chrome.tabGroups.get(t.groupId).catch(() => null))?.title ?? null : null);
+const groupTitle = async t => (t.groupId != null && t.groupId !== -1
+  ? (await chrome.tabGroups.get(t.groupId).catch(() => null))?.title ?? null : null);
 
 async function answer(name, tab, how, extra = {}) {
   return {
@@ -136,7 +140,12 @@ async function getHandle(name, p) {
   const [boot, all] = await Promise.all([bootId(), readAll()]);
   const h = all[name];
   const url = p.url ?? h?.url ?? null;
-  const fields = { url, match: p.match || h?.match || defaultMatch(url), group: p.group ?? h?.group ?? null, color: p.color ?? h?.color ?? 'blue' };
+  // A new url re-points the handle: the match comes from it (the old match would keep finding the old tab). Not when the
+  // handle has a match of its own (not its url's default) that already covers the new url: that one is kept
+  const custom = !!h?.match && h.match !== defaultMatch(h.url);
+  const repointed = !!h && p.url != null && p.url !== h.url && !(custom && globMatcher(h.match)(p.url));
+  const match = p.match || (repointed ? defaultMatch(p.url) : h?.match) || defaultMatch(url);
+  const fields = { url, match, group: p.group ?? h?.group ?? null, color: p.color ?? h?.color ?? 'blue' };
   if (p.tabId != null) {
     const tab = await chrome.tabs.get(p.tabId).catch(() => null);
     if (!tab) return { error: `tab ${p.tabId} not found (closed?); find it with browser_get_tabs_ext` };
@@ -144,13 +153,16 @@ async function getHandle(name, p) {
     return answer(name, tab, 'named');
   }
   if (!h && !fields.match) return { error: `no tab handle '${name}' yet: give url (opened when no tab matches it) or match` };
-  const found = await locate({ ...h, ...fields }, boot, await chrome.tabs.query({}));
+  const found = await locate({ ...h, ...fields }, boot, await chrome.tabs.query({}), { strict: repointed });
   if (found) {
     await bind(name, found.tab, boot, fields);
-    const strayed = found.how === 'bound' && fields.match && !matcher(fields.match)(urlOf(found.tab));
+    const strayed = found.how === 'bound' && fields.match && !globMatcher(fields.match)(urlOf(found.tab));
     return answer(name, found.tab, found.how, {
       ...(found.matches > 1 ? { matches: found.matches } : {}),
-      ...(strayed ? { warning: `the tab no longer matches "${fields.match}" (it is at ${urlOf(found.tab).slice(0, 120)}); returned as it is, not navigated back` } : {}),
+      ...(strayed ? {
+        warning: `the tab no longer matches "${fields.match}" (it is at ${urlOf(found.tab).slice(0, 120)}); `
+          + 'returned as it is, not navigated back',
+      } : {}),
     });
   }
   if (!url || p.open === false) {
@@ -165,14 +177,16 @@ async function openHandle(name, p, boot, fields) {
   if (opened.error) return { error: opened.error };
   const tabId = opened.tabIds[0];
   // A nicety: the tab is open and named whether or not it could be grouped
-  if (fields.group) await joinGroupByTitle(tabId, opened.tabs[0].windowId, fields.group, fields.color).catch(e => console.warn('handle group failed:', e?.message));
+  if (fields.group) {
+    await joinGroupByTitle(tabId, opened.tabs[0].windowId, fields.group, fields.color)
+      .catch(e => console.warn('handle group failed:', e?.message));
+  }
   await bind(name, { id: tabId, url: fields.url }, boot, fields);
   let extra = {};
   if (p.waitUntil !== 'none') {
     const timeoutMs = clampNumber(p.timeoutMs, 1000, OPEN_TIMEOUT_MAX_MS, OPEN_TIMEOUT_MS);
     const w = await waitLoaded(tabId, { timeoutMs, paint: p.paint });
-    extra = w.loaded ? { settled_ms: w.settled_ms, painted: w.painted }
-      : { warning: `the page was still loading after ${timeoutMs / 1000}s; read it again before relying on it` };
+    extra = w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : stillLoading(timeoutMs);
   }
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return { error: `the tab opened for handle '${name}' closed right away` };
@@ -203,7 +217,11 @@ export async function resolveTab(p = {}) {
   const h = all[name];
   if (!h) {
     const names = Object.keys(all).sort();
-    return { error: `no tab handle '${name}' in profile ${await profileLabel()}. Handles: ${names.join(', ') || 'none'}. Create it: browser_tab name=${name} url=<URL>`, handle: null };
+    return {
+      error: `no tab handle '${name}' in profile ${await profileLabel()}. Handles: ${names.join(', ') || 'none'}. `
+        + `Create it: browser_tab name=${name} url=<URL>`,
+      handle: null,
+    };
   }
   const found = await locate(h, boot, await chrome.tabs.query({}));
   if (!found) {
@@ -243,4 +261,5 @@ chrome.tabs.onReplaced.addListener((added, removed) => onBoundTab(removed, h => 
 chrome.tabs.onRemoved.addListener(tabId => onBoundTab(tabId, h => { h.tabId = null; }));
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) onBoundTab(tabId, h => { h.lastUrl = info.url; }); });
 // Worker start: the bound set from storage (every write keeps it current after that)
-Promise.all([bootId(), readAll()]).then(([boot, all]) => { bound = boundIn(all, boot); }, e => console.warn('tab handles unreadable:', e?.message));
+Promise.all([bootId(), readAll()])
+  .then(([boot, all]) => { bound = boundIn(all, boot); }, e => console.warn('tab handles unreadable:', e?.message));

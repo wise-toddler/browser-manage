@@ -18,29 +18,34 @@ permissions:
   contents: read
 
 # Every job runs a scripts/test.sh target, which finds the test files by glob: a new test file runs here without
-# editing this file, and `scripts/test.sh` locally runs the same checks
+# editing this file, and `scripts/test.sh` locally runs the same checks. Actions are pinned by commit SHA (the tag in
+# the comment); Dependabot bumps both
 jobs:
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: ruff + mypy (pinned in test.sh; ruff.toml, mypy.ini), node --check, shellcheck
+          cache: npm
+          cache-dependency-path: scripts/lint/package-lock.json
+      - name: ruff + mypy (pinned in test.sh; ruff.toml, mypy.ini), node --check, eslint (scripts/lint), shellcheck
         run: scripts/test.sh lint
 
   node-unit:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24   # >= 22.4: global WebSocket + ESM syntax detection for src/*.js
-      - name: Browserless tests (every extension/*.test.* that doesn't need Chrome)
+      - name: Browserless tests (every extension/*.test.* that doesn't need Chrome), with a c8 coverage report (no floor yet)
+        env:
+          COVERAGE: "1"
         run: scripts/test.sh js
 
   node-chrome:
@@ -51,8 +56,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Let Chrome's sandbox start on Ubuntu 24.04 (AppArmor blocks unprivileged user namespaces)
@@ -61,10 +66,34 @@ jobs:
       # test.sh finds the runner's Chrome and fails (not skips) when there is none.
       # capture.test drives a hidden tab, and headless Chrome on Linux never paints one after viewport emulation
       # (captureScreenshot hangs there). Hidden-tab behaviour is what users hit on macOS, so it runs there
-      - name: Headless-Chrome tests
+      - name: Headless-Chrome tests, with a c8 coverage report of the node side (page.js runs in Chrome, unmeasured)
         env:
           SKIP_TESTS: ${{ runner.os == 'Linux' && 'capture.test.mjs' || '' }}
+          COVERAGE: "1"
         run: scripts/test.sh chrome
+
+  extension-smoke:
+    # The real extension loaded into Chrome for Testing (manifest, module service worker, chrome.runtime messaging).
+    # test.sh downloads Chrome for Testing with @puppeteer/browsers (pinned there): the runners' branded Chrome
+    # ignores --load-extension
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Let Chrome's sandbox start on Ubuntu 24.04 (AppArmor blocks unprivileged user namespaces)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Load the extension in headless Chrome for Testing
+        env:
+          CFT_CACHE: ${{ runner.temp }}/chrome-for-testing
+        run: scripts/test.sh smoke
 
   python:
     runs-on: ubuntu-24.04
@@ -72,10 +101,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.13"]
+        # "python (3.10)" and "python (3.13)" are required checks by these names: add versions, don't rename
+        python: ["3.10", "3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
@@ -85,17 +115,36 @@ jobs:
           COVERAGE: ${{ matrix.python == '3.13' && '1' || '' }}
         run: scripts/test.sh py
 
+  python-macos:
+    # The owner's platform: the path policy (~/Library, firmlinks), the runtime dir and AF_UNIX limits differ there.
+    # Its own job, so the Linux job's required check names stay as they are
+    runs-on: macos-15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+          cache-dependency-glob: mcp-server/uv.lock
+      - name: Tests (plain scripts, not pytest)
+        run: scripts/test.sh py
+
   host-py39:
     # Native messaging can start host.py with the macOS system Python (3.9), so the host must stay 3.9-safe
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: py39
         with:
           python-version: "3.9"
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           python-version: "3.13"   # the test client and the MCP server side
           enable-cache: true
@@ -104,3 +153,23 @@ jobs:
         env:
           PY39: ${{ steps.py39.outputs.python-path }}
         run: scripts/test.sh py39
+
+  host-py39-macos:
+    # What the browser really runs on a Mac: host.py under /usr/bin/python3 (the Xcode tools' 3.9); uv's 3.9 only if
+    # the runner's system Python isn't 3.9 any more
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          python-version: "3.13"   # the test client and the MCP server side
+          enable-cache: true
+          cache-dependency-glob: mcp-server/uv.lock
+      - name: host.py imported and run as the native host under the macOS system Python
+        run: |
+          if /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info[:2] != (3, 9))'; then PY39=/usr/bin/python3
+          else uv python install 3.9 && PY39=$(uv python find 3.9); fi
+          export PY39
+          "$PY39" --version
+          scripts/test.sh py39

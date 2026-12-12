@@ -1,19 +1,20 @@
 // Console + network capture for a tab over a pinned debugger session. CDP events are folded into
 // per-tab ring buffers; the "debugging this browser" infobar stays visible while a capture is on
 import { withDebugger, pin, unpin, onDebuggerEvent, onDebuggerDetach, isDebuggerUnavailable, debuggerRefusal } from './cdp.js';
-import { sleep, serialByKey, waitForComplete, stillLoading } from './util.js';
+import { sleep, serialByKey, waitForComplete, stillLoading, clampNumber } from './util.js';
 
 export const DEBUG_BUFFER_CAP = 500;
 const BODY_CAP = 20000;
 // full=true (read_network out_path): the body goes to a file, so only the worker's memory limits it
-const BODY_FULL_CAP = 64 * 1024 * 1024;
+const BODY_FULL_CAP = 60 * 1024 * 1024; // room under the 64 MiB native message for escaping
 const LOAD_WAIT_MS = 10000;
 const DURATION_MAX_MS = 60000;
 // tabId -> capture. A stopped capture keeps its buffers (active=false) so it can still be read after the
 // session is released and the infobar is gone; it's replaced by the next start, dropped when the tab closes
 const captures = new Map();
 const STARTED_NOTE = 'Capture started just now: only what was logged before this (console) is here. Reproduce, then read again.';
-const STARTED_NOTE_NETWORK = 'Capture started just now: only what was logged before this (nothing for network) is here. Reproduce, then read again.';
+const STARTED_NOTE_NETWORK = 'Capture started just now: only what was logged before this (nothing for network) is here. '
+  + 'Reproduce, then read again.';
 const STOPPED_NOTE = 'Capture is stopped: showing what it recorded. browser_debug action=start begins a new one.';
 // Start and stop run one at a time per tab: two starts racing past the "already on" check would both pin, and
 // the single stop leaves one pin behind (infobar forever, no idle detach)
@@ -40,7 +41,8 @@ function formatArg(a) {
   if (a.unserializableValue) return a.unserializableValue;
   const props = a.preview?.properties;
   if (props?.length) {
-    const body = props.map(p => (a.subtype === 'array' ? '' : `${p.name}: `) + (p.type === 'string' ? JSON.stringify(p.value) : p.value)).join(', ');
+    const body = props.map(p => (a.subtype === 'array' ? '' : `${p.name}: `) + (p.type === 'string' ? JSON.stringify(p.value) : p.value))
+      .join(', ');
     const more = a.preview.overflow ? ', …' : '';
     return a.subtype === 'array' ? `[${body}${more}]` : `{${body}${more}}`;
   }
@@ -73,7 +75,10 @@ export function reduceEvent(cap, method, params, now = Date.now()) {
       // First non-extension frame: another extension wrapping console.* puts its own frame on top of the page's call
       const frames = params.stackTrace?.callFrames || [];
       const frame = frames.find(f => !EXTENSION_URL.test(f.url || '')) || frames[0];
-      const entry = { ts: params.timestamp || now, level, source: 'console', text: (params.args || []).map(formatArg).join(' '), url: frame?.url, line: frame ? frame.lineNumber + 1 : undefined };
+      const entry = {
+        ts: params.timestamp || now, level, source: 'console', text: (params.args || []).map(formatArg).join(' '),
+        url: frame?.url, line: frame ? frame.lineNumber + 1 : undefined,
+      };
       // Messages logged before capture started replay with only the top frame, so a page call through a wrapper
       // looks like the extension's own log: keep those visible rather than hide real page output
       if (frames.length === 1) entry.shallow = true;
@@ -82,18 +87,27 @@ export function reduceEvent(cap, method, params, now = Date.now()) {
     }
     case 'Runtime.exceptionThrown': {
       const d = params.exceptionDetails || {};
-      pushConsole(cap, { ts: params.timestamp || now, level: 'error', source: 'exception', text: d.exception?.description || d.text || 'Uncaught exception', url: d.url, line: d.lineNumber != null ? d.lineNumber + 1 : undefined });
+      pushConsole(cap, {
+        ts: params.timestamp || now, level: 'error', source: 'exception', text: d.exception?.description || d.text || 'Uncaught exception',
+        url: d.url, line: d.lineNumber != null ? d.lineNumber + 1 : undefined,
+      });
       return true;
     }
     case 'Log.entryAdded': {
       const e = params.entry || {};
-      pushConsole(cap, { ts: e.timestamp || now, level: e.level, source: e.source, text: e.text, url: e.url, line: e.lineNumber != null ? e.lineNumber + 1 : undefined });
+      pushConsole(cap, {
+        ts: e.timestamp || now, level: e.level, source: e.source, text: e.text,
+        url: e.url, line: e.lineNumber != null ? e.lineNumber + 1 : undefined,
+      });
       return true;
     }
     case 'Network.requestWillBeSent': {
       const e = netEntry(cap, params.requestId, now);
       if (params.redirectResponse) e.redirects = (e.redirects || 0) + 1; // same requestId reused for the hop
-      Object.assign(e, { method: params.request?.method, url: params.request?.url, type: params.type, ts: params.wallTime ? params.wallTime * 1000 : now, _t0: params.timestamp });
+      Object.assign(e, {
+        method: params.request?.method, url: params.request?.url, type: params.type, ts: params.wallTime ? params.wallTime * 1000 : now,
+        _t0: params.timestamp,
+      });
       delete e.status; delete e.error;
       return true;
     }
@@ -138,7 +152,9 @@ const refusal = e => (isDebuggerUnavailable(e) ? debuggerRefusal('Console/networ
 function status(tabId) {
   const cap = captures.get(tabId);
   if (!cap) return { capturing: false };
-  const s = { capturing: cap.active, startedAt: cap.startedAt, console: cap.console.length, network: cap.network.size, dropped: cap.dropped };
+  const s = {
+    capturing: cap.active, startedAt: cap.startedAt, console: cap.console.length, network: cap.network.size, dropped: cap.dropped,
+  };
   if (!cap.active) s.endedAt = cap.endedAt;
   return s;
 }
@@ -157,8 +173,10 @@ async function start(tabId, reload, durationMs) {
   await sleep(Math.min(durationMs, DURATION_MAX_MS));
   // Only this call's capture: if it was stopped and a newer one started meanwhile, that one keeps running
   const superseded = await serial(tabId, () => (captures.get(tabId) === mine ? end(tabId).then(() => false) : true));
-  return { ...status(tabId), started: true, reloaded: !!reload, ...loading, stopped: !superseded, durationMs: Math.min(durationMs, DURATION_MAX_MS),
-    ...(superseded ? { superseded: true } : {}) };
+  return {
+    ...status(tabId), started: true, reloaded: !!reload, ...loading, stopped: !superseded,
+    durationMs: Math.min(durationMs, DURATION_MAX_MS), ...(superseded ? { superseded: true } : {}),
+  };
 }
 
 // Pin the session and turn the domains on: null once capturing, else the result to return (already on, error)
@@ -218,20 +236,29 @@ async function ensure(tabId) {
   return { cap: captures.get(tabId), started: true };
 }
 
-function matcher(pattern) {
+// How many of the newest entries a read returns: 0 (or less) returns none, a missing limit the default
+const READ_LIMIT = 100;
+const newest = (list, limit) => {
+  const n = Math.round(clampNumber(limit, 0, DEBUG_BUFFER_CAP, READ_LIMIT));
+  return n ? list.slice(-n) : []; // slice(-0) would be the whole list
+};
+
+// pattern: a case-insensitive regex, or a plain substring when it isn't a valid regex (handles.js globMatcher is the
+// other kind: a URL glob)
+function patternMatcher(pattern) {
   if (!pattern) return () => true;
   try { const re = new RegExp(pattern, 'i'); return s => re.test(s || ''); }
   catch { const p = pattern.toLowerCase(); return s => (s || '').toLowerCase().includes(p); }
 }
 
-export async function readConsole(tabId, { pattern, onlyErrors = false, limit = 100, clear = false, pageOnly = true } = {}) {
+export async function readConsole(tabId, { pattern, onlyErrors = false, limit = READ_LIMIT, clear = false, pageOnly = true } = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const { cap, started, refused } = await ensure(tabId);
   if (refused) return refused;
-  const m = matcher(pattern);
+  const m = patternMatcher(pattern);
   const own = pageOnly ? cap.console.filter(isPageMessage) : cap.console;
   const hits = own.filter(e => (!onlyErrors || e.level === 'error') && (m(e.text) || m(e.url)));
-  const out = { total: cap.console.length, matched: hits.length, dropped: cap.dropped.console, messages: hits.slice(-limit) };
+  const out = { total: cap.console.length, matched: hits.length, dropped: cap.dropped.console, messages: newest(hits, limit) };
   if (pageOnly) out.hiddenNoise = cap.console.length - own.length;
   if (started) out.note = STARTED_NOTE;
   else if (!cap.active) out.note = STOPPED_NOTE;
@@ -247,25 +274,37 @@ function decodeBody(body, base64, mime) {
   return { body, base64: true };
 }
 
-export async function readNetwork(tabId, { urlPattern, onlyFailed = false, limit = 100, clear = false, requestId, full = false } = {}) {
+export async function readNetwork(tabId, {
+  urlPattern, onlyFailed = false, limit = READ_LIMIT, clear = false, requestId, full = false,
+} = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const { cap, started, refused } = await ensure(tabId);
   if (refused) return refused;
   if (requestId) {
-    if (!cap.active) return { error: 'Capture is stopped, and the browser drops response bodies with it. Start a capture (browser_debug action=start) and repeat the request.' };
+    if (!cap.active) {
+      return {
+        error: 'Capture is stopped, and the browser drops response bodies with it. '
+          + 'Start a capture (browser_debug action=start) and repeat the request.',
+      };
+    }
     const e = cap.network.get(requestId);
     try {
       const r = await withDebugger(tabId, cmd => cmd('Network.getResponseBody', { requestId }));
       const { body, base64 } = decodeBody(r.body, r.base64Encoded, e?.mime);
       const bodyCap = full ? BODY_FULL_CAP : BODY_CAP;
-      return { requestId, url: e?.url, status: e?.status, mime: e?.mime, base64: !!base64, length: body.length, truncated: body.length > bodyCap, body: body.slice(0, bodyCap) };
+      return {
+        requestId, url: e?.url, status: e?.status, mime: e?.mime, base64: !!base64,
+        length: body.length, truncated: body.length > bodyCap, body: body.slice(0, bodyCap),
+      };
     } catch (err) {
       return { error: `no body for ${requestId}: ${err.message}` };
     }
   }
   const all = [...cap.network.values()];
   const hits = all.filter(e => (!urlPattern || (e.url || '').includes(urlPattern)) && (!onlyFailed || e.error || e.status >= 400));
-  const out = { total: all.length, matched: hits.length, dropped: cap.dropped.network, requests: hits.slice(-limit).map(({ _t0, ...e }) => e) };
+  const out = {
+    total: all.length, matched: hits.length, dropped: cap.dropped.network, requests: newest(hits, limit).map(({ _t0, ...e }) => e),
+  };
   if (started) out.note = STARTED_NOTE_NETWORK;
   else if (!cap.active) out.note = STOPPED_NOTE + ' Response bodies are only available while capture is on.';
   if (clear) cap.network.clear();

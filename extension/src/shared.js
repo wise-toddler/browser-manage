@@ -1,11 +1,18 @@
 // Shared by the worker (tabs.js, tracking.js) and the popup (preview.js, loaded as a module): pure constants and
 // functions only. No chrome.* and nothing that runs at import, so the popup can load it.
-// The arrays stay one-line JSON-compatible literals, so they can be parsed from outside (the MCP server's drift test
-// reads NEW_TAB_URLS).
+// NEW_TAB_URLS and FEATURE_KEYS stay one-line JSON-compatible literals: the MCP server's tests parse them from this
+// file (test_analysis, test_classifier), which is why FEATURE_KEYS is a line past 140 chars.
 
-// Memory-heavy apps by URL substring: flagged as hogs before (popup) or alongside (worker) measured memory
-export const HOG_URL_PATTERNS = ["console.cloud.google.com/logs", "console.cloud.google.com/bigquery", "console.cloud.google.com/sql", "console.cloud.google.com/kubernetes", "vscode.dev", "github.dev", "colab.research.google.com", "sentry.io", "app.datadoghq.com", "one.newrelic.com", "grafana.com", "figma.com/design", "stackblitz.com", "replit.com", "idx.google.com"];
-export const HOG_REASONS = { "console.cloud.google.com/logs": "GCP Logs Explorer", "console.cloud.google.com/bigquery": "BigQuery", "console.cloud.google.com/sql": "Cloud SQL Studio", "console.cloud.google.com/kubernetes": "GKE Workloads", "vscode.dev": "VS Code Web", "github.dev": "GitHub Codespace", "colab.research.google.com": "Google Colab", "sentry.io": "Sentry", "app.datadoghq.com": "Datadog", "one.newrelic.com": "New Relic", "grafana.com": "Grafana", "figma.com/design": "Figma Design", "stackblitz.com": "StackBlitz", "replit.com": "Replit", "idx.google.com": "Project IDX" };
+// Memory-heavy apps by URL substring: flagged as hogs before (popup) or alongside (worker) measured memory. Pattern ->
+// what it is, in the order the patterns are tried
+export const HOG_REASONS = {
+  "console.cloud.google.com/logs": "GCP Logs Explorer", "console.cloud.google.com/bigquery": "BigQuery",
+  "console.cloud.google.com/sql": "Cloud SQL Studio", "console.cloud.google.com/kubernetes": "GKE Workloads",
+  "vscode.dev": "VS Code Web", "github.dev": "GitHub Codespace", "colab.research.google.com": "Google Colab", "sentry.io": "Sentry",
+  "app.datadoghq.com": "Datadog", "one.newrelic.com": "New Relic", "grafana.com": "Grafana", "figma.com/design": "Figma Design",
+  "stackblitz.com": "StackBlitz", "replit.com": "Replit", "idx.google.com": "Project IDX",
+};
+export const HOG_URL_PATTERNS = Object.keys(HOG_REASONS);
 
 // Why a URL is a known memory hog, or null
 export function hogReason(url) {
@@ -18,6 +25,10 @@ export const NEW_TAB_URLS = ["edge://newtab/", "chrome://newtab/", "about:newtab
 
 // Tabs are duplicates when this matches: the exact full URL (query and hash included), and those are always closed
 export const duplicateKey = url => url;
+
+// The script allowlist (run_script, and download's fetches) when the user never set one in the popup: every site. The
+// one definition, read by the worker and the popup alike, so tightening the default is one edit, not four
+export const SCRIPT_ALLOWLIST_DEFAULT = Object.freeze(['*']);
 
 // The dispose classifier's numeric features (the popup's nearest-centroid model reads these from the decision log)
 export const FEATURE_KEYS = ["ageMinutes", "idleMinutes", "activationCount", "avgGapMinutes", "maxGapMinutes", "totalFocusMs", "avgFocusPerVisit", "sessionCount", "domainTabCount", "redirectCount"];

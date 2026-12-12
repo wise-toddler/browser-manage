@@ -1,7 +1,8 @@
 // Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage.
-// A module: the hog list, new-tab URLs, duplicate rule and classifier maths come from src/shared.js (the worker uses its hog list and feature maths too).
+// A module: the hog list, new-tab URLs, duplicate rule and classifier maths come from src/shared.js (the worker uses its
+// hog list and feature maths too).
 // Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
-import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance } from './src/shared.js';
+import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance, SCRIPT_ALLOWLIST_DEFAULT } from './src/shared.js';
 // The pure helpers marked `export` are exported only for popup.test.mjs; the page itself never imports them
 
 let allTabs = [];
@@ -21,8 +22,15 @@ function send(action, payload = {}) {
   return chrome.runtime.sendMessage({ action, ...payload });
 }
 
-// A reply that should be a list: anything else (an { error } reply) shows as empty
+// A reply that should be a list: anything else shows as empty
 const asList = r => (Array.isArray(r) ? r : []);
+
+// The open tabs from the worker. A failed listing throws, so the popup shows the error instead of an empty list
+async function fetchTabs() {
+  const r = await send('getTabs');
+  if (r?.error) throw new Error(r.error);
+  return asList(r);
+}
 
 // A user action that can fail (the worker gone, a tab closed meanwhile, a refused storage write): the failure shows
 // as a toast instead of an unhandled rejection nobody sees
@@ -32,13 +40,13 @@ const guard = fn => (...args) => Promise.resolve().then(() => fn(...args)).catch
 
 async function init() {
   try {
-    allTabs = asList(await send('getTabs'));
-
-    // Set profile badge
+    // Set profile badge (first: it still shows when the tab listing fails)
     const data = await chrome.storage.local.get(['profileId', 'profileName']);
     const browser = navigator.userAgent.includes('Edg/') ? 'Edge' : 'Chrome';
     $('profile-badge').textContent = `${browser} · ${data.profileId || 'unknown'}`;
     $('profile-name').value = data.profileName || '';
+
+    allTabs = await fetchTabs();
 
     renderStats();
     renderStatsLoading();
@@ -54,7 +62,7 @@ async function init() {
 
 // Re-fetch tabs and everything derived from them (Refresh)
 async function reloadTabs() {
-  allTabs = asList(await send('getTabs'));
+  allTabs = await fetchTabs();
   memoryData = null; // stale after a refetch; measured again only on demand
   renderStats();
   renderStatsLoading();
@@ -85,7 +93,9 @@ async function loadExtendedData() {
     renderStaleStat();
 
   } catch (e) {
-    console.log('Extended data load error:', e);
+    // The stale and disposable views stay empty: say why
+    console.warn('Extended data load error:', e);
+    showToast('Error loading tracking data: ' + (e?.message || e));
   }
 }
 
@@ -219,7 +229,7 @@ function tabsForView(view) {
 function renderTabs() {
   const tabs = tabsForView(currentView);
   if (tabs.length === 0) {
-    renderListMessage(`No ${currentView} tabs found`);
+    renderListMessage(currentView === 'all' ? 'No tabs found' : `No ${currentView} tabs found`);
     return;
   }
   $('tab-list').innerHTML = tabs.map(tabItemHtml).join('');
@@ -393,9 +403,9 @@ $('btn-refresh').addEventListener('click', guard(async () => {
 // --- Script allowlist: the only place it can be edited (deliberately not exposed over MCP) ---
 const DOMAIN_RE = /^(\*|([a-z0-9-]+\.)+[a-z]{2,}|localhost|\d{1,3}(\.\d{1,3}){3})$/;
 
-// Unset means allowed everywhere, same default as src/script.js
+// Unset means the default (allowed everywhere), the one the worker uses too
 async function getScriptAllowlist() {
-  const { scriptAllowlist = ['*'] } = await chrome.storage.local.get('scriptAllowlist');
+  const { scriptAllowlist = SCRIPT_ALLOWLIST_DEFAULT } = await chrome.storage.local.get('scriptAllowlist');
   return scriptAllowlist;
 }
 
@@ -404,7 +414,8 @@ async function renderScriptAllowlist() {
   $('script-allow-count').textContent = scriptAllowlist.length;
   const el = $('script-allow-list');
   el.innerHTML = scriptAllowlist.map(d =>
-    `<div class="tab-item"><div class="info"><div class="title">${escapeHtml(d)}</div></div><button class="btn-close-tab" data-domain="${escapeHtml(d)}" title="Remove">&times;</button></div>`
+    `<div class="tab-item"><div class="info"><div class="title">${escapeHtml(d)}</div></div>`
+    + `<button class="btn-close-tab" data-domain="${escapeHtml(d)}" title="Remove">&times;</button></div>`
   ).join('') || '<div class="empty">No domains allowed — scripts are blocked everywhere</div>';
 }
 

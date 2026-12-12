@@ -23,8 +23,9 @@ const FORMATS = ['jpeg', 'png'];
 function oversize(w, h, dpr = 1) {
   const W = w * dpr, H = h * dpr;
   if (W <= MAX_SIDE_PX && H <= MAX_SIDE_PX && W * H <= MAX_AREA_PX) return null;
-  return `capture area ${Math.round(w)}x${Math.round(h)} CSS px at dpr ${dpr} is too large for one image (max ${MAX_SIDE_PX} device px per side, `
-    + `${MAX_AREA_PX / 1048576}M px in all); crop a smaller element or clip, or use full_page (tiled)`;
+  return `capture area ${Math.round(w)}x${Math.round(h)} CSS px at dpr ${dpr} is too large for one image `
+    + `(max ${MAX_SIDE_PX} device px per side, ${MAX_AREA_PX / 1048576}M px in all); `
+    + 'crop a smaller element or clip, or use full_page (tiled)';
 }
 
 const rounded = b => ({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
@@ -38,19 +39,27 @@ export async function screenshotTab(tabId, p = {}) {
   const quality = Math.round(clampNumber(p.quality, 1, 100, 85));
   const target = captureTarget(p);
   if (target.error) return target;
-  const shot = { ...target, fullPage, format, q: format === 'jpeg' ? { quality } : {}, crop: !fullPage && !!(target.selector || target.clip) };
+  const shot = {
+    ...target, fullPage, format, q: format === 'jpeg' ? { quality } : {}, crop: !fullPage && !!(target.selector || target.clip),
+  };
   const viewport = getViewportOverride(tabId);
   try {
     return await withDebugger(tabId, async (cmd) => {
       // dpr: image px per CSS px, so callers (recordings) can map viewport coordinates onto the image
-      const { vis, dpr, iw, ih } = await evalValue(cmd, '({ vis: document.visibilityState, dpr: devicePixelRatio, iw: innerWidth, ih: innerHeight })');
+      const { vis, dpr, iw, ih } = await evalValue(cmd,
+        '({ vis: document.visibilityState, dpr: devicePixelRatio, iw: innerWidth, ih: innerHeight })');
       shot.dpr = dpr;
       // The viewport itself (an emulated one too) must fit in one image before either path captures it
       const big = !fullPage && !shot.crop && oversize(iw, ih, dpr);
       if (big) return { error: big };
       // Emulated focus (hidden-tab input, paint) makes a background page report visible for the rest of the session,
       // and a plain capture of a tab that paints no frames hangs: trust 'visible' only for the active tab, or one
-      // whose frames visible mode streams
+      // whose frames visible mode streams. Deliberately not util.js isPainting, which also wants the window focused:
+      // while an agent works, its terminal has the focus, and the tab the user looks at would then always take the
+      // offscreen path, which resizes that very page's viewport under their eyes. An active tab of an unfocused
+      // window that is still on screen paints; a covered one is normally reported hidden by the browser's occlusion
+      // tracking. The gap left (covered, and its visibility spoofed by emulated focus) costs a capture timeout, not
+      // a hang
       const painting = isVisibleMode(tabId) || (await chrome.tabs.get(tabId)).active;
       const onScreen = vis === 'visible' && painting && !fullPage ? await captureOnScreen(cmd, shot) : null;
       const out = onScreen || await captureOffscreen(cmd, shot, p.tileY);
@@ -70,8 +79,12 @@ function captureTarget(p) {
   const clip = p.clip && typeof p.clip === 'object' ? p.clip : null;
   if (clip) {
     const { x = 0, y = 0, width: w, height: h } = clip;
-    if (![w, h].every(n => typeof n === 'number' && Number.isFinite(n) && n > 0)) return { error: 'clip is empty or malformed: it needs width and height > 0 (CSS px)' };
-    if (![x, y].every(n => typeof n === 'number' && Math.abs(n) <= MAX_CLIP_OFFSET)) return { error: `clip x and y must be numbers within ±${MAX_CLIP_OFFSET} CSS px` };
+    if (![w, h].every(n => typeof n === 'number' && Number.isFinite(n) && n > 0)) {
+      return { error: 'clip is empty or malformed: it needs width and height > 0 (CSS px)' };
+    }
+    if (![x, y].every(n => typeof n === 'number' && Math.abs(n) <= MAX_CLIP_OFFSET)) {
+      return { error: `clip x and y must be numbers within ±${MAX_CLIP_OFFSET} CSS px` };
+    }
     const big = oversize(w, h);
     if (big) return { error: big };
   }
@@ -86,7 +99,8 @@ async function cropArea(cmd, shot, scroll) {
     const big = oversize(b.width, b.height, shot.dpr);
     return big ? { error: big } : b;
   }
-  return { error: b.error === 'not found' ? shot.notFound : b.error === 'empty box' ? 'crop area is empty (zero-size element or clip)' : b.error };
+  if (b.error === 'not found') return { error: shot.notFound };
+  return { error: b.error === 'empty box' ? 'crop area is empty (zero-size element or clip)' : b.error };
 }
 
 // A tab that paints: grab the composited frame as-is. No clip/captureBeyondViewport means no viewport
@@ -142,7 +156,8 @@ async function offscreenShot(cmd, shot, tileY) {
     }
   }
   // Offscreen capture renders the whole page even with a viewport clip, so long pages need more time
-  const { data } = await cmd('Page.captureScreenshot', { format: shot.format, clip, captureBeyondViewport: true, ...shot.q }, OFFSCREEN_SHOT_TIMEOUT_MS);
+  const params = { format: shot.format, clip, captureBeyondViewport: true, ...shot.q };
+  const { data } = await cmd('Page.captureScreenshot', params, OFFSCREEN_SHOT_TIMEOUT_MS);
   return { data, fullPage: shot.fullPage, ...extra };
 }
 
@@ -154,10 +169,12 @@ function fullPageTile(content, tileY, dpr = 1) {
   if (y >= pageHeight) return { error: `tileY ${y} is past the page height ${pageHeight}` };
   const pageWidth = Math.round(content.width);
   const width = Math.max(1, Math.min(pageWidth, Math.floor(MAX_SIDE_PX / dpr)));
-  const maxHeight = Math.max(1, Math.min(FULL_PAGE_MAX_HEIGHT, Math.floor(MAX_SIDE_PX / dpr), Math.floor(MAX_AREA_PX / (width * dpr * dpr))));
+  const maxHeight = Math.max(1,
+    Math.min(FULL_PAGE_MAX_HEIGHT, Math.floor(MAX_SIDE_PX / dpr), Math.floor(MAX_AREA_PX / (width * dpr * dpr))));
   const h = Math.min(pageHeight - y, maxHeight);
   const truncated = pageHeight > maxHeight ? { truncated: y + h < pageHeight } : {};
-  const narrowed = width < pageWidth ? { truncatedWidth: true, warning: `the page is ${pageWidth} CSS px wide; only its left ${width} fit in one image` } : {};
+  const narrowed = width < pageWidth
+    ? { truncatedWidth: true, warning: `the page is ${pageWidth} CSS px wide; only its left ${width} fit in one image` } : {};
   return { clip: { x: 0, y, width, height: h, scale: 1 }, extra: { pageHeight, tileY: y, tileHeight: h, ...truncated, ...narrowed } };
 }
 
@@ -168,10 +185,16 @@ async function captureVisibleWindow(tabId, shot, refusal) {
   const win = await chrome.windows.get(tab.windowId);
   if (!tab.active || win.state === 'minimized') {
     const missing = isDebuggerMissing(refusal);
-    return { error: `Screenshot: ${unavailableReason(refusal)}, so the only capture path is the visible window. The tab must be visible; bringing it to front takes focus of the user's window and needs browser_action action=activate with allow_focus=true.`, ...(missing ? { unsupported: true } : {}) };
+    return {
+      error: `Screenshot: ${unavailableReason(refusal)}, so the only capture path is the visible window. The tab must be visible; `
+        + "bringing it to front takes focus of the user's window and needs browser_action action=activate with allow_focus=true.",
+      ...(missing ? { unsupported: true } : {}),
+    };
   }
-  const url = await withTimeout(chrome.tabs.captureVisibleTab(tab.windowId, { format: shot.format, ...shot.q }), CDP_TIMEOUT_MS, 'captureVisibleTab');
+  const url = await withTimeout(chrome.tabs.captureVisibleTab(tab.windowId, { format: shot.format, ...shot.q }), CDP_TIMEOUT_MS,
+    'captureVisibleTab');
   const dpr = await inPage(tabId, () => devicePixelRatio).catch(() => undefined);
-  const unsupported = shot.fullPage ? ' (full_page unsupported here, viewport only)' : shot.crop ? ' (crop unsupported here, whole viewport)' : '';
+  const unsupported = shot.fullPage ? ' (full_page unsupported here, viewport only)'
+    : shot.crop ? ' (crop unsupported here, whole viewport)' : '';
   return { data: url.split(',')[1], format: shot.format, fullPage: false, dpr, mode: `captureVisibleTab${unsupported}` };
 }

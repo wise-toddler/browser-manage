@@ -4,13 +4,12 @@ import {
   isDebuggerUnavailable, unavailableReason, debuggerRefusal,
 } from './cdp.js';
 import { domAction, selectorCenter, focusForTyping, markByText, unmarkText, describePoint } from './page.js';
-import { sleep, focusBlocked, isTimeout, TimeoutError, stillLoading, clampNumber, tabUrl } from './util.js';
+import { sleep, focusBlocked, isTimeout, TimeoutError, stillLoading, clampNumber, tabUrl, isPainting } from './util.js';
 import { refSelector, notFound, targetSelector, waitFor, uploadFiles } from './read.js';
 import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
 import { pumpFrames, paintWhile, observeAround, waitLoaded } from './observe.js';
 
-const INPUT_ACTIONS = ['click', 'type', 'key', 'scroll'];
 const HIDDEN_KEY_TIMEOUT_MS = 3000;
 // How long type waits for its target to exist, take focus and be editable (a slow app may still be booting)
 const TYPE_READY_MS = 5000;
@@ -20,15 +19,20 @@ const ACTION_TIMEOUT_MAX_MS = 60000;
 // Caller numbers that reach CDP input events or hold the call open: absurd ones are refused before anything is sent
 const MAX_COORD = 100000; // CSS px: x/y of a click, scroll deltas
 const MAX_WAIT_MS = 30000; // the settle wait after an action
+// action=paint: how long a hidden tab is kept painting
+const PAINT_MS = 3000, PAINT_MIN_MS = 100, PAINT_MAX_MS = 15000;
 
 // In-page snippets, evaluated as strings: built here from shared parts, each still one self-contained expression
 // The focused element, followed into open shadow roots, as `a`
-const DEEP_ACTIVE = 'let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;';
+const DEEP_ACTIVE = 'let a = document.activeElement; '
+  + 'while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;';
 // `a` takes text. An iframe counts: its document can't be inspected from here
-const A_EDITABLE = "!!a && (a.tagName === 'IFRAME' || a.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled))";
+const A_EDITABLE = "!!a && (a.tagName === 'IFRAME' || a.isContentEditable "
+  + "|| (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled))";
 const CLEAR_EDITOR_MARK = "document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));";
 // Counts trusted input events reaching the page, so type can tell when its text went nowhere
-const INPUT_COUNTER = `(() => { if (!window.__bmInputs) { window.__bmInputs = { n: 0 }; addEventListener('input', e => { if (e.isTrusted) window.__bmInputs.n++; }, true); } window.__bmInputs.n = 0; return 0; })()`;
+const INPUT_COUNTER = `(() => { if (!window.__bmInputs) { window.__bmInputs = { n: 0 }; `
+  + "addEventListener('input', e => { if (e.isTrusted) window.__bmInputs.n++; }, true); } window.__bmInputs.n = 0; return 0; })()";
 const INPUT_COUNT = 'window.__bmInputs ? window.__bmInputs.n : -1';
 // Whether the focused element takes text
 const ACTIVE_EDITABLE = `(() => { ${DEEP_ACTIVE} return ${A_EDITABLE}; })()`;
@@ -41,16 +45,17 @@ const IN_EDITOR = `(() => { ${DEEP_ACTIVE}
   if (root && a && (root === a || root.contains(a))) return true;
   return ${A_EDITABLE}; })()`;
 
-const SHORTCUT_RISK = 'typing would press keys on the page itself, and many sites map single keys to shortcuts (Gmail: e archives, # deletes). '
-  + 'Pass selector/ref for the field, or use key for a deliberate shortcut';
-const NO_INPUT_WARNING = 'no input event reached the page while typing: the text probably went nowhere (focus lost, or the app still loading). '
-  + 'Read the result back; retry after waiting for the page';
+const SHORTCUT_RISK = 'typing would press keys on the page itself, and many sites map single keys to shortcuts '
+  + '(Gmail: e archives, # deletes). Pass selector/ref for the field, or use key for a deliberate shortcut';
+const NO_INPUT_WARNING = 'no input event reached the page while typing: the text probably went nowhere '
+  + '(focus lost, or the app still loading). Read the result back; retry after waiting for the page';
 // DOM-fallback results say so: untrusted events fill plain forms but editors ignore them, so ok alone isn't proof
-const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs and canvas apps '
-  + 'ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden tabs too)';
+const SYNTHETIC_WARNING = 'synthetic DOM events, not real input: plain forms take them, but editors like Google Sheets/Docs '
+  + 'and canvas apps ignore them. Read the result back; for editors focus with type/key + selector (real input, works on hidden '
+  + 'tabs too)';
 // A DOM-fallback click that changed nothing: never retried by itself, since a retry could toggle something twice
-const NOTHING_CHANGED_WARNING = 'no visible change detected: if the click should have changed the page, retry with real=true or action=visible first; '
-  + 'if it toggles state, check before retrying';
+const NOTHING_CHANGED_WARNING = 'no visible change detected: if the click should have changed the page, retry with real=true '
+  + 'or action=visible first; if it toggles state, check before retrying';
 
 async function settled(tabId, p, extra = {}) {
   await sleep(p.wait ?? 400);
@@ -68,7 +73,8 @@ const actionTimeout = p => clampNumber(p.timeoutMs, 1000, ACTION_TIMEOUT_MAX_MS,
 async function afterNavigation(tabId, p) {
   if (p.waitUntil === 'none') {
     const t = await chrome.tabs.get(tabId).catch(() => null);
-    return t ? { ok: true, url: t.pendingUrl || t.url, ready: t.status === 'complete' ? 'complete' : 'loading' } : { ok: true, url: null, tabClosed: true };
+    if (!t) return { ok: true, url: null, tabClosed: true };
+    return { ok: true, url: t.pendingUrl || t.url, ready: t.status === 'complete' ? 'complete' : 'loading' };
   }
   const timeoutMs = actionTimeout(p);
   const end = Date.now() + timeoutMs;
@@ -77,7 +83,9 @@ async function afterNavigation(tabId, p) {
   const w = await waitLoaded(tabId, { timeoutMs: end - Date.now(), paint: p.paint });
   const url = await tabUrl(tabId);
   if (url === null) return { ok: true, url, tabClosed: true };
-  const out = { ok: true, url, ready: w.loaded ? 'complete' : 'loading', ...(w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : {}) };
+  const out = {
+    ok: true, url, ready: w.loaded ? 'complete' : 'loading', ...(w.loaded ? { settled_ms: w.settled_ms, painted: w.painted } : {}),
+  };
   return w.loaded ? out : { ...out, ...stillLoading(timeoutMs) };
 }
 
@@ -88,12 +96,11 @@ function domResult(tabId, p, r, mode) {
 }
 
 // The page's own answer can't be trusted alone: emulated focus makes it report visible, and that emulation can
-// outlive this worker's memory of turning it on. Only the active tab of the focused window is surely painting
-// (an active tab in a window behind other apps is occluded, i.e. hidden)
+// outlive this worker's memory of turning it on. So it must also be the tab that paints (util.js isPainting)
 async function isHidden(tabId, cmd) {
   const t = await chrome.tabs.get(tabId);
   const vis = await evalValue(cmd, 'document.visibilityState');
-  return vis !== 'visible' || !t.active || !(await chrome.windows.get(t.windowId)).focused;
+  return vis !== 'visible' || !(await isPainting(t));
 }
 
 // A JS dialog (alert/confirm/prompt) the input raises blocks the page, and with it the input command, until someone
@@ -110,7 +117,11 @@ async function cdpAction(tabId, p, cmd) {
   try {
     const first = await Promise.race([cdpActionRun(tabId, p, cmd, stop).then(r => ({ r })), opened.then(d => ({ d }))]);
     if (first.r) return first.r;
-    return { ok: true, warning: `the ${p.action} opened a ${first.d.type} dialog ("${first.d.message.slice(0, 120)}"), which blocks the page; answer it with action=dialog accept=true|false` };
+    return {
+      ok: true,
+      warning: `the ${p.action} opened a ${first.d.type} dialog ("${first.d.message.slice(0, 120)}"), which blocks the page; `
+        + 'answer it with action=dialog accept=true|false',
+    };
   } finally {
     off();
   }
@@ -118,7 +129,7 @@ async function cdpAction(tabId, p, cmd) {
 
 // With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
 async function cdpActionRun(tabId, p, cmd, stop) {
-  const hidden = INPUT_ACTIONS.includes(p.action) && await isHidden(tabId, cmd);
+  const hidden = isInput(p.action) && await isHidden(tabId, cmd);
   // Keys and text don't need a rendered frame: real CDP key events move focus and set :focus-visible on hidden
   // tabs too (Tab/Shift+Tab traversal), and Input.insertText reaches editors (Google Sheets) that ignore
   // synthetic events. Only mouse actions need hit-testing on a frame, so click/scroll take the DOM path there.
@@ -151,7 +162,8 @@ async function cdpInput(tabId, p, cmd, hidden, stop) {
     case 'type': return typeText(tabId, p, cmd, hidden, input);
     case 'key': return pressKey(tabId, p, hidden, input);
     case 'scroll':
-      await cmd('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x ?? 400, y: point.y ?? 300, deltaX: p.deltaX || 0, deltaY: p.deltaY ?? 600 });
+      await cmd('Input.dispatchMouseEvent',
+        { type: 'mouseWheel', x: point.x ?? 400, y: point.y ?? 300, deltaX: p.deltaX || 0, deltaY: p.deltaY ?? 600 });
       return settled(tabId, p);
     default:
       return { error: `unknown action: ${p.action}` };
@@ -167,7 +179,9 @@ function guardedInput(cmd, hidden, stop) {
       await cmd(method, params, hidden ? HIDDEN_KEY_TIMEOUT_MS : undefined);
     } catch (e) {
       // Still a TimeoutError, so the stuck session is dropped
-      if (hidden && isTimeout(e)) throw new TimeoutError(`${what} timed out on a hidden tab; not retried (it may still arrive when the tab wakes)`);
+      if (hidden && isTimeout(e)) {
+        throw new TimeoutError(`${what} timed out on a hidden tab; not retried (it may still arrive when the tab wakes)`);
+      }
       throw e;
     }
   };
@@ -206,7 +220,10 @@ async function resolvePoint(p, cmd) {
   // overlay, the target off-screen) it would land on something else, on X a feed post. Refuse instead
   if (p.action === 'click' && !c.onTop) {
     const what = p.ref != null ? `ref ${p.ref}` : p.byText ? `the element with text "${p.text}"` : p.selector;
-    return { error: `click refused: ${what} is not what's on top at its centre (${c.top} is); nothing was clicked. Read the page again for the right element` };
+    return {
+      error: `click refused: ${what} is not what's on top at its centre (${c.top} is); nothing was clicked. `
+        + 'Read the page again for the right element',
+    };
   }
   return { x: c.x, y: c.y };
 }
@@ -263,7 +280,10 @@ async function typeText(tabId, p, cmd, hidden, input) {
       if (ch === '\n' && hidden) await pumpFrames(cmd, 1);
       // Enter can submit a form and drop focus; then the rest would land on the page as shortcuts, so stop
       if (ch === '\n' && i < chars.length - 1 && !(await backInField(cmd, hidden))) {
-        return { error: `type: focus left the field after typing ${JSON.stringify(chars.slice(0, i + 1).join(''))} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}` };
+        const typed = JSON.stringify(chars.slice(0, i + 1).join(''));
+        return {
+          error: `type: focus left the field after typing ${typed} (Enter may have submitted a form); stopped, since ${SHORTCUT_RISK}`,
+        };
       }
     }
     const mode = hidden ? { mode: 'cdp (tab hidden)' } : {};
@@ -294,8 +314,8 @@ async function backInField(cmd, hidden) {
   return false;
 }
 
+// p.key was checked by badKey before anything was sent
 async function pressKey(tabId, p, hidden, input) {
-  if (!p.key) return { error: 'key needs key (e.g. Enter, Tab, Escape, ArrowDown, Shift+Tab, Meta+a)' };
   const { base, extra } = keyEvent(p.key);
   await input('Input.dispatchKeyEvent', { type: extra.text ? 'keyDown' : 'rawKeyDown', ...base, ...extra }, `key ${p.key}`);
   await input('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, `key ${p.key}`);
@@ -316,7 +336,9 @@ async function reloadTab(tabId, p) {
   try {
     const r = await withDebugger(tabId, async cmd => {
       const open = getDialog(tabId);
-      if (open && open.type !== 'beforeunload') return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
+      if (open && open.type !== 'beforeunload') {
+        return { error: `the page is showing a ${open.type} dialog; close it with action=dialog first` };
+      }
       if (open && await answerDialog(tabId, cmd, { accept: true })) { accepted = true; return {}; }
       await cmd('Page.enable');
       await cmd('Page.reload', { ignoreCache: !!p.hard });
@@ -335,7 +357,7 @@ async function reloadTab(tabId, p) {
 // method: 'screencast' (the browser streams frames; each is acknowledged; visible mode's own stream when that is
 // on) or 'pump' (a tiny capture every ~50ms)
 async function paintFor(tabId, p) {
-  const ms = Math.min(Math.max(Number(p.ms) || 3000, 100), 15000);
+  const ms = clampNumber(Number(p.ms) || PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS, PAINT_MS);
   return withDebugger(tabId, async cmd => {
     await cmd('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
     if (p.method === 'pump') {
@@ -382,9 +404,24 @@ async function handleDialog(tabId, p) {
 function badNumbers(p) {
   const num = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi; // false for NaN too
   for (const k of ['x', 'y']) if (p[k] != null && !num(p[k], 0, MAX_COORD)) return `${k} must be a number of CSS px in 0..${MAX_COORD}`;
-  for (const k of ['deltaX', 'deltaY']) if (p[k] != null && !num(p[k], -MAX_COORD, MAX_COORD)) return `${k} must be a number of px within ±${MAX_COORD}`;
+  for (const k of ['deltaX', 'deltaY']) {
+    if (p[k] != null && !num(p[k], -MAX_COORD, MAX_COORD)) return `${k} must be a number of px within ±${MAX_COORD}`;
+  }
   if (p.wait != null && !num(p.wait, 0, MAX_WAIT_MS)) return `wait must be 0..${MAX_WAIT_MS} ms`;
   return null;
+}
+
+// What's wrong with a key action's key, or null: checked before anything is sent, since key with a selector focuses
+// that element first, and an unknown key name or modifier would then fail after the focus had already moved
+function badKey(p) {
+  if (p.action !== 'key') return null;
+  if (!p.key) return 'key needs key (e.g. Enter, Tab, Escape, ArrowDown, Shift+Tab, Meta+a)';
+  try {
+    keyEvent(p.key);
+    return null;
+  } catch (e) {
+    return e.message;
+  }
 }
 
 async function activateTab(tabId, p, ctx) {
@@ -420,43 +457,50 @@ async function goHistory(tabId, p) {
   return afterNavigation(tabId, p);
 }
 
-// browser_action's sub-actions other than input (click/type/key/scroll), each with its traits. tabLevel: it acts
-// on the tab itself through chrome.tabs (no page script, no debugger), so it works on a browser page and needs no
-// loaded page; the others attach the debugger to the page, so main.js refuses browser pages and loads a
-// never-loaded tab first (isTabLevel). A new sub-action goes here, with its tabLevel
-const SUB_ACTIONS = {
-  activate: { tabLevel: true, run: activateTab },
-  navigate: { tabLevel: true, run: navigateTab },
-  back: { tabLevel: true, run: goHistory },
-  forward: { tabLevel: true, run: goHistory },
-  reload: { tabLevel: false, run: reloadTab },
-  paint: { tabLevel: false, run: paintFor },
-  visible: { tabLevel: false, run: setVisible },
-  dialog: { tabLevel: false, run: handleDialog },
+// browser_action's sub-actions, each with all of its traits:
+// - input: real mouse/keyboard input (inputAction: CDP input events, or the DOM fallback); the others have their run
+// - tabLevel: it acts on the tab itself through chrome.tabs (no page script, no debugger), so it works on a browser
+//   page and needs no loaded page; the others attach the debugger to the page, so main.js refuses browser pages and
+//   loads a never-loaded tab first (isTabLevel)
+// - navigation: it loads another page; its result waits for that load, and with wait_until=none there is no report
+// - reported: its result says what it changed (`changed`, expect_*); paint, visible and activate change nothing there
+// A new sub-action goes here with all four (registry.test checks), and in tools/actions.py's enum
+export const SUB_ACTIONS = {
+  click: { input: true, tabLevel: false, navigation: false, reported: true },
+  type: { input: true, tabLevel: false, navigation: false, reported: true },
+  key: { input: true, tabLevel: false, navigation: false, reported: true },
+  scroll: { input: true, tabLevel: false, navigation: false, reported: true },
+  activate: { input: false, tabLevel: true, navigation: false, reported: false, run: activateTab },
+  navigate: { input: false, tabLevel: true, navigation: true, reported: true, run: navigateTab },
+  back: { input: false, tabLevel: true, navigation: true, reported: true, run: goHistory },
+  forward: { input: false, tabLevel: true, navigation: true, reported: true, run: goHistory },
+  reload: { input: false, tabLevel: false, navigation: true, reported: true, run: reloadTab },
+  paint: { input: false, tabLevel: false, navigation: false, reported: false, run: paintFor },
+  visible: { input: false, tabLevel: false, navigation: false, reported: false, run: setVisible },
+  dialog: { input: false, tabLevel: false, navigation: false, reported: true, run: handleDialog },
 };
-export const SUB_ACTION_NAMES = [...Object.keys(SUB_ACTIONS), ...INPUT_ACTIONS];
-export const isTabLevel = action => !!SUB_ACTIONS[action]?.tabLevel;
-const NAVIGATIONS = ['navigate', 'back', 'forward', 'reload'];
-// Sub-actions whose result says what they changed (paint, visible and activate change nothing on the page)
-const REPORTED = [...INPUT_ACTIONS, ...NAVIGATIONS, 'dialog'];
+export const SUB_ACTION_NAMES = Object.keys(SUB_ACTIONS);
+const trait = name => action => !!SUB_ACTIONS[action]?.[name];
+export const isTabLevel = trait('tabLevel');
+const isInput = trait('input'), isNavigation = trait('navigation'), isReported = trait('reported');
 
 export async function doAction(tabId, p, ctx) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  const bad = badNumbers(p);
+  const bad = badNumbers(p) || badKey(p);
   if (bad) return { error: bad };
   if (p.ref != null) {
     const selector = refSelector(p.ref);
     if (!selector) return { error: `bad ref: ${p.ref}` };
     p = { ...p, selector };
   }
-  if (!REPORTED.includes(p.action)) return runAction(tabId, p, ctx);
+  if (!isReported(p.action)) return runAction(tabId, p, ctx);
   return reported(tabId, p, () => runAction(tabId, p, ctx));
 }
 
 async function runAction(tabId, p, ctx) {
   if (p.action === 'click' && p.selector == null && p.x == null) return clickByText(tabId, p);
   const sub = SUB_ACTIONS[p.action];
-  if (!sub) return inputAction(tabId, p);
+  if (!sub || sub.input) return inputAction(tabId, p);
   try {
     return await sub.run(tabId, p, ctx);
   } catch (e) {
@@ -466,7 +510,9 @@ async function runAction(tabId, p, ctx) {
 
 // expect_*: the condition waited for after the action (read.js waitFor's), or null
 function expectation(p) {
-  const e = { selector: p.expectSelector || undefined, text: p.expectText || undefined, urlContains: p.expectUrl || undefined, gone: !!p.expectGone };
+  const e = {
+    selector: p.expectSelector || undefined, text: p.expectText || undefined, urlContains: p.expectUrl || undefined, gone: !!p.expectGone,
+  };
   return e.selector || e.text || e.urlContains ? e : null;
 }
 
@@ -475,9 +521,17 @@ function expectation(p) {
 // dialog blocking the page
 function expectError(what, e, w, ms, dialog) {
   const tail = `The ${what} was sent; don't repeat it blindly.`;
-  if (dialog) return `${what} done, but it opened a ${dialog.type} dialog ("${String(dialog.message || '').slice(0, 120)}") that blocks the page, so the expectation could not be checked; answer it with action=dialog. ${tail}`;
+  if (dialog) {
+    return `${what} done, but it opened a ${dialog.type} dialog ("${String(dialog.message || '').slice(0, 120)}") that blocks the page, `
+      + `so the expectation could not be checked; answer it with action=dialog. ${tail}`;
+  }
   const last = w.last;
-  if (!last) return `${what} done, but the expectation could not be checked: ${String(w.error).replace(/No tab with id: \d+\.?/, 'the tab closed')}. ${tail}`;
+  // No answer at all (the tab closed), or every poll failed (a page that takes no scripts): nothing was compared
+  const unchecked = !last ? w.error : w.lastError && !Object.keys(last).length ? w.lastError : null;
+  if (unchecked) {
+    const why = String(unchecked).replace(/No tab with id: \d+\.?/, 'the tab closed');
+    return `${what} done, but the expectation could not be checked: ${why}. ${tail}`;
+  }
   const missed = [
     e.text && last.text !== !e.gone && `expect_text ${JSON.stringify(e.text)} did not ${e.gone ? 'disappear' : 'appear'}`,
     e.selector && last.selector !== !e.gone && `expect_selector ${JSON.stringify(e.selector)} did not ${e.gone ? 'disappear' : 'match'}`,
@@ -486,13 +540,20 @@ function expectError(what, e, w, ms, dialog) {
   return `${what} done, but ${missed.join(' and ') || 'the expectation was not met'} within ${ms}ms. ${tail}`;
 }
 
+// A click, key, dialog answer or upload that started a navigation: out with that load waited for the way navigate
+// waits, until deadline (its ready, settle and paint keys; its warning added to out's)
+async function followNavigation(tabId, p, out, deadline) {
+  const { ok, url, warning, ...loaded } = await afterNavigation(tabId, { ...p, timeoutMs: deadline - Date.now() });
+  return { ...out, ...loaded, ...(warning ? { warning: out.warning ? `${out.warning}; ${warning}` : warning } : {}) };
+}
+
 // An action with its change report: the page before and after it (observe.js). A click, key, dialog answer or upload
 // that started a navigation waits for it the way navigate does; expect_* is then waited for within what is left of
 // timeout_ms (navigations count their load in it). The result starts with action, tab_id, url, title and ready
 // (actionKeys; upload keeps its own keys), then the action's own keys, then changed (none with report=false) and
 // expect. An error result is returned as it is; an expectation not met is an error that keeps changed
 async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys = true, pause = 0 } = {}) {
-  const nav = NAVIGATIONS.includes(p.action);
+  const nav = isNavigation(p.action);
   // wait_until=none on a navigation: there is no new page to look at yet
   const report = p.report !== false && !(nav && p.waitUntil === 'none');
   const exp = expectation(p);
@@ -504,8 +565,7 @@ async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys
     const deadline = (nav ? t0 : Date.now()) + timeoutMs;
     if (!nav && !getDialog(tabId) && p.waitUntil !== 'none' && !out.tabClosed
       && (watch.seen.navigated || (await chrome.tabs.get(tabId).catch(() => null))?.status === 'loading')) {
-      const { ok, url, warning, ...loaded } = await afterNavigation(tabId, { ...p, timeoutMs: deadline - Date.now() });
-      out = { ...out, ...loaded, ...(warning ? { warning: out.warning ? `${out.warning}; ${warning}` : warning } : {}) };
+      out = await followNavigation(tabId, p, out, deadline);
     }
     if (pause) await sleep(pause);
     let expect, painted = out.painted;
@@ -517,13 +577,19 @@ async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys
       if (w.painted) painted = true;
       if (!w.ok) {
         const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
-        return { error: expectError(p.action, exp, w, timeoutMs, dialog), ...(changed ? { changed } : {}), expect, url: tab ? tab.pendingUrl || tab.url : null, title: tab?.title };
+        return {
+          error: expectError(p.action, exp, w, timeoutMs, dialog), ...(changed ? { changed } : {}), expect,
+          url: tab ? tab.pendingUrl || tab.url : null, title: tab?.title,
+        };
       }
     }
     const { tab, changed } = await watch.changes({ loading: out.ready === 'loading' });
     const { ok, url, ...rest } = out;
     if (p.action === 'click' && /^dom-fallback/.test(rest.mode || '') && changed?.nothing) rest.warning = NOTHING_CHANGED_WARNING;
-    const tail = { ...(painted != null ? { painted } : {}), ...(tab ? {} : { tabClosed: true }), ...(changed ? { changed } : {}), ...(expect ? { expect } : {}) };
+    const tail = {
+      ...(painted != null ? { painted } : {}), ...(tab ? {} : { tabClosed: true }),
+      ...(changed ? { changed } : {}), ...(expect ? { expect } : {}),
+    };
     if (!actionKeys) return { ok: true, ...rest, ...tail };
     return {
       ok: true, action: p.action, tab_id: tabId,
@@ -538,7 +604,8 @@ async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys
 // page is given a moment to react before the second snapshot (a preview, a status line)
 export async function uploadReported(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
-  return reported(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p), { target: targetSelector(p) ?? null, actionKeys: false, pause: 400 });
+  return reported(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p),
+    { target: targetSelector(p) ?? null, actionKeys: false, pause: 400 });
 }
 
 // click text=...: mark the element with an attribute of this call's own, click it through the selector path, then
@@ -571,7 +638,7 @@ async function inputAction(tabId, p) {
     refused = e;
   }
   // Debugger refused by another extension's frame, or none in this browser: DOM fallback through chrome.scripting
-  if (!INPUT_ACTIONS.includes(p.action)) return debuggerRefusal(p.action, refused);
+  if (!isInput(p.action)) return debuggerRefusal(p.action, refused);
   const mode = `dom-fallback (${unavailableReason(refused)})`;
   try {
     return await domResult(tabId, p, await inPage(tabId, domAction, [p]), mode);

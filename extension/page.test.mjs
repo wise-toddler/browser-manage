@@ -49,8 +49,12 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
       r.innerHTML = '<button id="s">Shadow Save</button><input placeholder="Shadow input">';
       r.getElementById('s').addEventListener('click', () => window.shadowClicks++); }
   });
-  setTimeout(() => { const d = document.createElement('div'); d.id = 'late'; d.textContent = 'Loaded later'; document.body.append(d); }, 1200);
-  setTimeout(() => document.getElementById('spinner').remove(), 1500);
+  // Started by the wait_for checks, not at load: these change the page height, and on a slow runner a change landing
+  // between an action's hit test and its click moved the target away from the click (CI flake, macos-15)
+  window.startLate = () => {
+    setTimeout(() => { const d = document.createElement('div'); d.id = 'late'; d.textContent = 'Loaded later'; document.body.append(d); }, 300);
+    setTimeout(() => document.getElementById('spinner').remove(), 500);
+  };
 </script></body></html>`);
 
 // Local http pages (127.0.0.1 only) for navigation: navigate takes http(s) URLs, and the test page is a file
@@ -138,8 +142,14 @@ try {
   };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
-  // A page handler can run a beat after the input command returns on a slow CI runner: poll briefly for the count
-  const settles = async (expr, want) => { let v; for (let i = 0; i < 20 && (v = await evaluate(expr)) !== want; i++) await new Promise(r => setTimeout(r, 100)); return v; };
+  // A page handler can run a beat after the input command returns on a slow CI runner: poll for the count, up to 5s
+  // (it returns as soon as the value is there)
+  const settles = async (expr, want) => {
+    const end = performance.now() + 5000;
+    let v;
+    while ((v = await evaluate(expr)) !== want && performance.now() < end) await new Promise(r => setTimeout(r, 50));
+    return v;
+  };
   // Up to 30s for the test page itself to finish parsing: the target starts on about:blank (already 'complete'),
   // and a slow CI runner read the page half-built at 5s
   for (let i = 0; i < 300 && (await evaluate("location.protocol + document.readyState").catch(() => '')) !== 'file:complete'; i++) await new Promise(r => setTimeout(r, 100));
@@ -169,6 +179,7 @@ try {
       update: async (_id, props) => { if (props.url) { navLoading = true; send('Page.navigate', { url: props.url }).catch(() => {}); } return {}; },
       // Edge's answer on a tab nobody clicked in (history intervention): back then goes through the page's history.go
       goBack: async () => { throw new Error('Cannot find a next page in history.'); },
+      goForward: async () => { throw new Error('Cannot find a next page in history.'); },
       onCreated: noop(), onUpdated: noop(),
     },
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
@@ -339,8 +350,16 @@ try {
   assert.deepStrictEqual([r.ok, r.target, r.matches], [true, 'input[data-testid="dlgFile"] (in dialog)', 2], JSON.stringify(r));
   assert.strictEqual(await evaluate("document.getElementById('dfile').files.length"), 1);
   assert.match((await uploadFiles(TAB, { selector: '#nope', paths: [f1] })).error, /no element matches #nope/);
+  // An invalid selector says so, on both paths (not CDP's "Object id doesn't reference a Node")
+  assert.match((await uploadFiles(TAB, { selector: '##f', paths: [f1] })).error, /^bad selector: .*'##f' is not a valid selector/);
+  block(true);
+  r = await uploadFiles(TAB, { selector: '##f', paths: [f1], files: [{ name: 'c.txt', type: 'text/plain', b64: 'eA==' }] });
+  block(false);
+  assert.match(r.error, /^bad selector: .*'##f' is not a valid selector/, JSON.stringify(r));
 
-  // wait_for (page adds #late at 1.2s, removes #spinner at 1.5s; timings are from page load)
+  // wait_for (from here the page adds #late at 0.3s and removes #spinner at 0.5s)
+  assert.deepStrictEqual(await evaluate("[!!document.getElementById('late'), !!document.getElementById('spinner')]"), [false, true]);
+  await evaluate('window.startLate(), 1');
   r = await waitFor(TAB, { selector: '#late', timeoutMs: 5000 }); assert(r.ok, JSON.stringify(r));
   r = await waitFor(TAB, { selector: '#spinner', gone: true, timeoutMs: 5000 }); assert(r.ok, JSON.stringify(r));
   r = await waitFor(TAB, { text: 'Loaded later', urlContains: 'page.html' }); assert(r.ok && r.matched.includes('url'), JSON.stringify(r));
@@ -398,6 +417,15 @@ try {
   assert.deepStrictEqual(r.changed, { url: { from: `${base}/a`, to: `${base}/b` }, title: { from: 'Page A', to: 'Page B' }, appeared: ['heading "Beta"', 'heading "Second"'] });
   r = await doAction(TAB, { action: 'back' }, native);
   assert.deepStrictEqual([r.ok, r.url, r.ready, r.changed.url], [true, `${base}/a`, 'complete', { from: `${base}/b`, to: `${base}/a` }], JSON.stringify(r));
+  // forward takes the same way round; with really nothing to go to (no later entry; no earlier one once the history
+  // is cleared) the browser's own error stands and the tab stays where it is
+  r = await doAction(TAB, { action: 'forward' }, native);
+  assert.deepStrictEqual([r.ok, r.url, r.changed.url], [true, `${base}/b`, { from: `${base}/a`, to: `${base}/b` }], JSON.stringify(r));
+  assert.deepStrictEqual(await doAction(TAB, { action: 'forward' }, native), { error: 'Cannot find a next page in history.' });
+  await send('Page.resetNavigationHistory');
+  assert.strictEqual(await evaluate('navigation.canGoBack'), false, 'the history was cleared');
+  assert.deepStrictEqual(await doAction(TAB, { action: 'back' }, native), { error: 'Cannot find a next page in history.' });
+  assert.strictEqual(await evaluate('location.href'), `${base}/b`);
   // report=false: no snapshots, no changed
   r = await doAction(TAB, { action: 'navigate', url: `${base}/b`, report: false }, native);
   assert.deepStrictEqual([r.ok, r.title, 'changed' in r], [true, 'Page B', false], JSON.stringify(r));

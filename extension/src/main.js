@@ -23,11 +23,33 @@ let reconnectTimer = null;
 const RECONNECT_MIN_MS = 2000, RECONNECT_MAX_MS = 30000;
 let reconnectDelay = RECONNECT_MIN_MS;
 
-// Every action is { inPage, run }. run(payload, ctx): ctx.source is 'native' (an agent via the host) or 'popup' (a
-// human, via an extension page); ctx.sender is the runtime sender for popup calls. inPage: the action works inside
-// the tab's page (page scripts or the debugger), so dispatch first refuses a browser page (it would only hit the
-// browser's refusal, or hang) and loads a never-loaded tab (ensureLoaded); true, false, or a function of the payload.
-// Every entry declares it (registry.test checks)
+// Every action is { inPage, run }, plus keys where run passes the payload on whole. run(payload, ctx): ctx.source is
+// 'native' (an agent via the host) or 'popup' (a human, via an extension page); ctx.sender is the runtime sender for
+// popup calls. inPage: the action works inside the tab's page (page scripts or the debugger), so dispatch first
+// refuses a browser page (it would only hit the browser's refusal, or hang) and loads a never-loaded or discarded tab
+// (ensureLoaded); true, false, or a function of the payload. Every entry declares it (registry.test checks).
+// keys: every payload key the handler reads, for a handler that hands the payload on (`p` rather than `p.<key>`):
+// mcp-server/tests/test_contract.py checks each key Python sends against them (and against the p.<key> reads of the
+// other handlers), so a misspelt key fails a test instead of being dropped silently. Literal strings only (it parses
+// them)
+// One message to the native host carries at most 64 MiB (Chrome's limit; host.py refuses bigger frames too). A bigger
+// reply was dropped and the caller waited out its whole timeout as if the tab hung: answer with what went wrong instead
+export const NATIVE_REPLY_MAX = 64 * 1024 * 1024 - 64 * 1024;
+export function sizedReply(id, result, max = NATIVE_REPLY_MAX) {
+  let size;
+  try {
+    size = new Blob([JSON.stringify({ id, result })]).size;
+  } catch (e) {
+    // A BigInt or a cycle (TypeError) is not JSON at all, whatever its size; only a RangeError means too big to encode
+    if (!(e instanceof RangeError)) return { id, result: { error: `the answer can't be encoded as JSON (${e?.message ?? e}): return plain data` } };
+    size = Infinity;
+  }
+  if (size <= max) return { id, result };
+  const what = size === Infinity ? 'too big to encode' : `${Math.round(size / 1048576)} MB`;
+  const error = `the answer is ${what}, over the 64 MB one native message can carry: narrow it (a smaller selection or filter) or split it`;
+  return { id, result: { error } };
+}
+
 export const ACTIONS = {
   // native + popup
   ping: { inPage: false, run: () => 'pong' },
@@ -39,13 +61,25 @@ export const ACTIONS = {
   getTabMetrics: { inPage: true, run: p => getTabMemoryViaDebugger(p.tabId, true) },
   closeTabs: { inPage: false, run: p => closeTabs(p.tabIds) },
   // browser_action: in the page, except its tab-level sub-actions (navigate, back, forward, activate)
-  action: { inPage: p => !isTabLevel(p.action), run: (p, ctx) => doAction(p.tabId, p, ctx) },
-  screenshot: { inPage: true, run: p => screenshotTab(p.tabId, p) },
+  action: {
+    inPage: p => !isTabLevel(p.action),
+    keys: ['tabId', 'action', 'x', 'y', 'selector', 'ref', 'text', 'clear', 'key', 'url', 'deltaX', 'deltaY', 'double', 'button',
+      'real', 'hard', 'accept', 'ms', 'method', 'wait', 'allowFocus',
+      'timeoutMs', 'paint', 'report', 'waitUntil', 'expectText', 'expectSelector', 'expectUrl', 'expectGone'],
+    run: (p, ctx) => doAction(p.tabId, p, ctx),
+  },
+  screenshot: {
+    inPage: true,
+    keys: ['tabId', 'fullPage', 'format', 'quality', 'selector', 'ref', 'clip', 'tileY'],
+    run: p => screenshotTab(p.tabId, p),
+  },
   runScript: { inPage: true, run: p => runScript(p.tabId, p.code, p.timeoutMs, !!p.full) }, // full: no result cap (out_path)
   getScriptInfo: { inPage: false, run: () => getScriptInfo() },
   openTabs: {
     inPage: false,
-    run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true')) || openTabs(p.urls, p.active, { waitUntil: p.waitUntil, timeoutMs: p.timeoutMs }),
+    keys: ['urls', 'active', 'allowFocus', 'waitUntil', 'timeoutMs'],
+    run: (p, ctx) => (p.active && focusBlocked(p, ctx, 'open_tabs active=true'))
+      || openTabs(p.urls, p.active, { waitUntil: p.waitUntil, timeoutMs: p.timeoutMs }),
   },
   createGroup: { inPage: false, run: p => createGroup(p.name, p.color, p.tabIds) },
   addToGroup: { inPage: false, run: p => addToGroup(p.groupId, p.tabIds) },
@@ -65,23 +99,54 @@ export const ACTIONS = {
     },
   },
   // page reading, wait_for, upload
-  readPage: { inPage: true, run: p => readPage(p.tabId, p) },
+  readPage: { inPage: true, keys: ['tabId', 'filter', 'maxChars', 'ref'], run: p => readPage(p.tabId, p) },
   findInPage: { inPage: true, run: p => findInPage(p.tabId, p.query) },
-  getPageText: { inPage: true, run: p => getPageText(p.tabId, p) },
-  waitFor: { inPage: true, run: p => waitFor(p.tabId, p) },
+  getPageText: {
+    inPage: true,
+    keys: ['tabId', 'selector', 'ref', 'offset', 'maxChars', 'timeoutMs'],
+    run: p => getPageText(p.tabId, p),
+  },
+  // url_contains alone reads only the tab's URL: a discarded tab isn't reloaded for it
+  waitFor: {
+    inPage: p => !!(p.selector || p.ref || p.text),
+    keys: ['tabId', 'selector', 'ref', 'text', 'urlContains', 'gone', 'timeoutMs', 'paint'],
+    run: p => waitFor(p.tabId, p),
+  },
   // with browser_action's change report and expect_* (actions.js)
-  uploadFiles: { inPage: true, run: p => uploadReported(p.tabId, p) },
+  uploadFiles: {
+    inPage: true,
+    keys: ['tabId', 'selector', 'ref', 'paths', 'files',
+      'timeoutMs', 'paint', 'report', 'waitUntil', 'expectText', 'expectSelector', 'expectUrl', 'expectGone'],
+    run: p => uploadReported(p.tabId, p),
+  },
   // console/network capture
-  debugCapture: { inPage: true, run: p => debugCapture(p.tabId, p) },
-  readConsole: { inPage: true, run: p => readConsole(p.tabId, p) },
-  readNetwork: { inPage: true, run: p => readNetwork(p.tabId, p) },
+  // Only start works in the page: status and stop read the extension's own state, so a discarded tab stays as it is
+  debugCapture: { inPage: p => p.mode === 'start', keys: ['tabId', 'mode', 'reload', 'durationMs'], run: p => debugCapture(p.tabId, p) },
+  readConsole: {
+    inPage: true,
+    keys: ['tabId', 'pattern', 'onlyErrors', 'limit', 'clear', 'pageOnly'],
+    run: p => readConsole(p.tabId, p),
+  },
+  readNetwork: {
+    inPage: true,
+    keys: ['tabId', 'urlPattern', 'onlyFailed', 'limit', 'clear', 'requestId', 'full'],
+    run: p => readNetwork(p.tabId, p),
+  },
   // viewport / device emulation
-  setViewport: { inPage: true, run: p => setViewport(p.tabId, p) },
+  setViewport: {
+    inPage: true,
+    keys: ['tabId', 'width', 'height', 'dpr', 'mobile', 'reset'],
+    run: p => setViewport(p.tabId, p),
+  },
   // named tab handles (handles.js): browser_tab, and a name in another tool's tab_id
-  tabHandle: { inPage: false, run: p => tabHandle(p) },
-  resolveTab: { inPage: false, run: p => resolveTab(p) },
+  tabHandle: {
+    inPage: false,
+    keys: ['op', 'name', 'url', 'match', 'group', 'color', 'tabId', 'open', 'waitUntil', 'timeoutMs', 'paint'],
+    run: p => tabHandle(p),
+  },
+  resolveTab: { inPage: false, keys: ['name'], run: p => resolveTab(p) },
   // fetch with the page's session (download.js); the server writes the file
-  download: { inPage: true, run: p => download(p.tabId, p) },
+  download: { inPage: true, keys: ['tabId', 'url', 'selector', 'ref', 'text', 'timeoutMs'], run: p => download(p.tabId, p) },
 
   // popup / extension pages
   // Popup: name this profile; the host puts it in the registry so --profile=<name> finds it
@@ -107,7 +172,11 @@ async function browserPageError(action, payload) {
   const tab = await chrome.tabs.get(payload.tabId).catch(() => null);
   const url = tab && (tab.url || tab.pendingUrl);
   if (!isBrowserPage(url)) return null;
-  return { error: `${url.slice(0, 80)} is a browser page: browsers let no extension read, screenshot or click their own pages (settings, new tab, web store). Ask the user to do it there, set it by browser policy, or navigate the tab elsewhere.`, browserPage: true };
+  return {
+    error: `${url.slice(0, 80)} is a browser page: browsers let no extension read, screenshot or click their own pages `
+      + '(settings, new tab, web store). Ask the user to do it there, set it by browser policy, or navigate the tab elsewhere.',
+    browserPage: true,
+  };
 }
 
 // Chrome's "No tab with id: N." means the tab closed, or the id is from before a browser restart (ids are renumbered
@@ -115,7 +184,8 @@ async function browserPageError(action, payload) {
 function goneTab(message) {
   const m = /No tab with id: (\d+)/.exec(message || '');
   return m && {
-    error: `tab ${m[1]} no longer exists (closed, or the browser restarted and renumbered its tabs). Find it: browser_get_tabs_ext url_contains=<part of its URL>, or name it so it survives restarts: browser_tab name=<name> url=<URL>`,
+    error: `tab ${m[1]} no longer exists (closed, or the browser restarted and renumbered its tabs). Find it: `
+      + 'browser_get_tabs_ext url_contains=<part of its URL>, or name it so it survives restarts: browser_tab name=<name> url=<URL>',
     gone: true,
   };
 }
@@ -137,7 +207,10 @@ export async function dispatch(action, payload = {}, ctx = { source: 'native' })
     // No debugger in this browser, or another extension's frame blocks it: one answer (with unsupported: true where
     // there is none) for every action that needs it, also those without a debugger-free fallback of their own
     if (isDebuggerUnavailable(err)) return debuggerRefusal(action, err);
-    return goneTab(err.message) || { error: err.message };
+    // Not always an Error (a thrown string, undefined): reading .message off it must not make dispatch reject, or
+    // the native caller never gets its reply
+    const message = err?.message ?? String(err);
+    return goneTab(message) || { error: message };
   }
 }
 
@@ -191,7 +264,7 @@ function connectNative() {
     console.log('Received from native:', action);
     const result = await dispatch(action, payload || {}, { source: 'native' });
     // Back to the host that asked; it may have gone meanwhile
-    try { p.postMessage({ id, result }); } catch (e) { console.warn(`reply to ${action} dropped:`, e?.message); }
+    try { p.postMessage(sizedReply(id, result)); } catch (e) { console.warn(`reply to ${action} dropped:`, e?.message); }
   });
 
   p.onDisconnect.addListener(() => {

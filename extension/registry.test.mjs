@@ -2,6 +2,10 @@
 // Imports the service worker modules against a minimal chrome stub; checks the action registry and the focus gate.
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
+import { useVirtualClock } from './virtual-clock.mjs';
+
+// Timers and Date on a virtual clock: the load, reconnect and wait_for waits below take virtual time, measured exactly
+const clock = useVirtualClock();
 
 const calls = [];
 const reloaded = new Set();
@@ -46,9 +50,11 @@ globalThis.chrome = {
     },
     get: async id => {
       if (id === 404 || (id === 405 && closed405)) throw new Error(`No tab with id: ${id}.`);
+      // 10, 11, 12: discarded by the browser to save memory, until reloaded
+      const discarded = (id === 10 || id === 11 || id === 12) && !reloaded.has(id);
       return { id, windowId: 1, active: id === 9, url: id === 6 ? 'edge://settings/system/managePerformance' : 'https://example.com/',
       // 8: a page that never finishes loading
-      status: id === 7 && !reloaded.has(7) ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded: false };
+      status: (id === 7 && !reloaded.has(7)) || discarded ? 'unloaded' : id === 8 ? 'loading' : 'complete', discarded };
     },
     reload: async id => { calls.push(['tabs.reload', id]); reloaded.add(id); },
   },
@@ -72,7 +78,19 @@ globalThis.chrome = {
   tabGroups: { query: async () => [] },
 };
 
-const { ACTIONS, dispatch } = await import('./src/main.js');
+const { ACTIONS, dispatch, sizedReply } = await import('./src/main.js');
+// A reply too big for one native message comes back as an error naming the limit, instead of being dropped
+assert.deepStrictEqual(sizedReply('a', { ok: 1 }), { id: 'a', result: { ok: 1 } });
+const big = sizedReply('b', { result: 'x'.repeat(2000) }, 1000);
+assert.strictEqual(big.id, 'b');
+assert.match(big.result.error, /over the 64 MB one native message can carry/);
+// One that isn't JSON at all (a BigInt, a cycle) says that, not "too big"
+const cyclic = {};
+cyclic.self = cyclic;
+for (const odd of [{ n: 1n }, cyclic]) {
+  const e = sizedReply('c', odd).result.error;
+  assert.ok(/^the answer can't be encoded as JSON \(/.test(e) && !/64 MB/.test(e), e);
+}
 
 // Every action the old background.js handled (native switch + popup listener), minus the pending-changes preview
 // (previewChanges, applyChanges, getPendingChanges, updatePendingChanges): nothing could fill it, so it was removed
@@ -82,13 +100,23 @@ const OLD_NATIVE = ['ping', 'getTabs', 'getTabsWithMemory', 'getTabMetrics', 'cl
 const OLD_POPUP = ['getTabs', 'getTabsWithMemory', 'getDecisionLog', 'getDomainStats', 'getTabTracking'];
 for (const a of ['previewChanges', 'applyChanges', 'getPendingChanges', 'updatePendingChanges']) assert(!(a in ACTIONS), `${a} is gone`);
 for (const a of new Set([...OLD_NATIVE, ...OLD_POPUP])) assert(typeof ACTIONS[a]?.run === 'function', `missing action ${a}`);
-// Every action declares whether it works inside the page (dispatch derives the browser-page and unloaded-tab guards from it)
+// Every action declares whether it works inside the page (dispatch derives the browser-page and unloaded-tab guards from it),
+// and one that hands its payload on whole lists the keys it reads (test_contract.py checks Python's keys against them)
 for (const [name, a] of Object.entries(ACTIONS)) {
-  assert.deepStrictEqual(Object.keys(a).sort(), ['inPage', 'run'], `${name}: { inPage, run }`);
+  assert.deepStrictEqual(Object.keys(a).filter(k => k !== 'keys').sort(), ['inPage', 'run'], `${name}: { inPage, keys?, run }`);
   assert(typeof a.inPage === 'boolean' || typeof a.inPage === 'function', `${name}: inPage must be true, false or a function of the payload`);
+  if ('keys' in a) {
+    assert(Array.isArray(a.keys) && a.keys.length && a.keys.every(k => typeof k === 'string'), `${name}: keys must be a list of strings`);
+    assert.strictEqual(new Set(a.keys).size, a.keys.length, `${name}: keys listed twice`);
+  }
 }
-// browser_action's sub-actions: the MCP schema offers exactly the ones the extension handles
-const { SUB_ACTION_NAMES } = await import('./src/actions.js');
+// browser_action's sub-actions: each declares every trait, and the MCP schema offers exactly the ones the extension handles
+const { SUB_ACTIONS, SUB_ACTION_NAMES } = await import('./src/actions.js');
+for (const [name, a] of Object.entries(SUB_ACTIONS)) {
+  for (const t of ['input', 'tabLevel', 'navigation', 'reported']) assert.strictEqual(typeof a[t], 'boolean', `${name}: ${t} (true or false)`);
+  assert.strictEqual(typeof a.run === 'function', !a.input, `${name}: input sub-actions go through inputAction, every other has its run`);
+  assert(!(a.input && a.tabLevel), `${name}: input works in the page, so it can't be tab-level`);
+}
 const pyEnum = JSON.parse(readFileSync(new URL('../mcp-server/tools/actions.py', import.meta.url), 'utf8').match(/"action": \{"type": "string", "enum": (\[[^\]]*\])/)[1]);
 assert.deepStrictEqual([...pyEnum].sort(), [...SUB_ACTION_NAMES].sort(), 'tools/actions.py enum vs actions.js sub-actions');
 assert.deepStrictEqual(await dispatch('ping'), 'pong');
@@ -153,6 +181,22 @@ assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
 u = await dispatch('getPageText', { tabId: 7 });
 assert.strictEqual(u.loaded, undefined, 'a loaded tab is not reloaded again');
 assert.strictEqual(calls.filter(c => c[0] === 'tabs.reload').length, 1);
+// A tab the browser discarded is reloaded the same way, for every in-page action (run_script too), and the result
+// says so
+u = await dispatch('getPageText', { tabId: 10 });
+assert.deepStrictEqual([u.text, u.loaded], ['hi', 'the tab was discarded (the browser unloaded it to save memory), so it was reloaded first'], JSON.stringify(u));
+u = await dispatch('runScript', { tabId: 11, code: '1' });
+assert.ok(!u.discarded && /was discarded .* reloaded first/.test(u.loaded), JSON.stringify(u));
+assert.deepStrictEqual(calls.filter(c => c[0] === 'tabs.reload').map(c => c[1]), [7, 10, 11]);
+// Calls that only read the extension's state or the tab's URL leave a discarded tab as it is: capture status and stop
+// (status is the default mode), wait_for on url_contains alone. One that reads the page loads it first
+for (const [a, p] of [['debugCapture', { mode: 'status' }], ['debugCapture', { mode: 'stop' }], ['debugCapture', {}],
+  ['waitFor', { urlContains: 'example', timeoutMs: 0, paint: false }]]) {
+  u = await dispatch(a, { tabId: 12, ...p });
+  assert.ok(!u.loaded && !reloaded.has(12), `${a} ${JSON.stringify(p)} reloaded the discarded tab: ${JSON.stringify(u)}`);
+}
+u = await dispatch('waitFor', { tabId: 12, text: 'hi', timeoutMs: 0, paint: false });
+assert.ok(/was discarded .* reloaded first/.test(u.loaded) && reloaded.has(12), JSON.stringify(u));
 // Popup messages: a failing handler replies { error }, not nothing (the popup took that for success)
 const fromPopup = (message) => new Promise(res => { assert.strictEqual(popupListener(message, {}, res), true); });
 ACTIONS.failing = { inPage: false, run: () => { throw new Error('boom'); } };
@@ -200,6 +244,12 @@ for (const [a, p] of [['throwsGone', {}], ['waitFor', { urlContains: 'x', timeou
   assert.match(u.error, /^tab 404 no longer exists \(closed, or the browser restarted and renumbered its tabs\)\. Find it: browser_get_tabs_ext url_contains=.*browser_tab name=<name> url=<URL>$/, u.error);
 }
 delete ACTIONS.throwsGone;
+// A handler that throws something other than an Error still gets an answer (the native reply must always be sent)
+for (const [thrown, error] of [['plain string', 'plain string'], [undefined, 'undefined'], [null, 'null']]) {
+  ACTIONS.throwsOdd = { inPage: false, run: () => { throw thrown; } };
+  assert.deepStrictEqual(await dispatch('throwsOdd', {}), { error }, String(thrown));
+}
+delete ACTIONS.throwsOdd;
 
 // One native port at a time: the keepalive alarm reconnecting inside the reconnect delay doesn't add a second one
 assert.strictEqual(ports.length, 1);
@@ -230,3 +280,4 @@ assert.deepStrictEqual([mem.total_memory_mb, mem.unmeasured_count], [0, 10]);
 tabList = [];
 
 console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, gone-tab hint, one native port, bounded memory scan)`);
+clock.stop();

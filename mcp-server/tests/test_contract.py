@@ -14,6 +14,7 @@ ROOT = os.path.dirname(SERVER_DIR)
 sys.path.insert(0, SERVER_DIR)
 
 import server  # noqa: E402
+import tools  # noqa: E402
 
 
 def read(*parts):
@@ -29,6 +30,60 @@ def js_actions():
     return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
+def js_keys(src):
+    """The payload keys an ACTIONS entry declares (`keys: [...]`, for a handler that takes the whole payload), or None."""
+    m = re.search(r"\bkeys: \[([^\]]*)\]", src)
+    return set(re.findall(r"'(\w+)'", m.group(1))) if m else None
+
+
+def tool_props(func):
+    """The input schema properties of the @tool a handler function is registered as (empty for a plain function)."""
+    for d in func.decorator_list:
+        if isinstance(d, ast.Call) and getattr(d.func, "id", None) == "tool" and d.args and isinstance(d.args[0], ast.Constant):
+            return set(server.REGISTRY[d.args[0].value].tool.input_schema["properties"])
+    return set()
+
+
+def payload_keys(node, func):
+    """The literal keys of a payload expression in a function: its dict's own, and through a name assigned, subscripted
+    or updated there, a **spread, observe_payload(...), keys picked from a literal tuple, and a copy of the tool's
+    arguments ({k: v for k, v in args.items() if k not in (...)})."""
+    if isinstance(node, ast.Dict):
+        keys = {k.value for k in node.keys if isinstance(k, ast.Constant)}
+        for k, v in zip(node.keys, node.values, strict=True):
+            if k is None:
+                keys |= payload_keys(v, func)
+        return keys
+    if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "observe_payload":
+        kw = {k.arg: k.value.value for k in node.keywords if isinstance(k.value, ast.Constant)}
+        return set(tools.observe_payload({"expect_text": "x", "expect_selector": "x", "expect_url": "x"}, **kw))
+    if isinstance(node, ast.DictComp) and isinstance(node.generators[0].iter, ast.Tuple):
+        # Keys picked from a literal tuple: ("width", ...) or (("selector", selector), ...)
+        firsts = [e.elts[0] if isinstance(e, ast.Tuple) else e for e in node.generators[0].iter.elts]
+        return {e.value for e in firsts if isinstance(e, ast.Constant)}
+    if isinstance(node, ast.DictComp) and isinstance(node.generators[0].iter, ast.Call) and getattr(node.generators[0].iter.func, "attr", None) == "items":
+        # A copy of the tool's arguments minus the names in its `k not in (...)` filter
+        left = tool_props(func)
+        for cond in node.generators[0].ifs:
+            if isinstance(cond, ast.Compare) and isinstance(cond.ops[0], ast.NotIn) and isinstance(cond.comparators[0], ast.Tuple):
+                for e in cond.comparators[0].elts:
+                    left -= {e.value} if isinstance(e, ast.Constant) else set(getattr(tools, e.value.id)) if isinstance(e, ast.Starred) else set()
+        return left
+    if not isinstance(node, ast.Name):
+        return set()
+    keys = set()
+    for n in ast.walk(func):
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name) and t.id == node.id:
+                    keys |= payload_keys(n.value, func)
+                elif isinstance(t, ast.Subscript) and getattr(t.value, "id", None) == node.id and isinstance(t.slice, ast.Constant):
+                    keys.add(t.slice.value)
+        elif isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "update" and getattr(n.func.value, "id", None) == node.id and n.args:
+            keys |= payload_keys(n.args[0], func)
+    return keys
+
+
 def py_calls():
     """Every send_extension_command / send_to_entry call with a literal action: (file:line, action, payload keys or None)."""
     calls = []
@@ -37,6 +92,7 @@ def py_calls():
     for path in files:
         with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read())
+        funcs = [f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -50,8 +106,10 @@ def py_calls():
                 assert os.path.basename(path) == "ipc.py", f"{path}:{node.lineno}: action must be a string literal"
                 continue
             payload = node.args[idx + 1] if len(node.args) > idx + 1 else None
-            keys = {k.value for k in payload.keys if isinstance(k, ast.Constant)} if isinstance(payload, ast.Dict) else None
-            calls.append((f"{os.path.relpath(path, ROOT)}:{node.lineno}", action.value, keys))
+            # The innermost function around the call: where a payload variable is built
+            func = min((f for f in funcs if f.lineno <= node.lineno <= f.end_lineno), key=lambda f: f.end_lineno - f.lineno, default=None)
+            keys = payload_keys(payload, func) if payload is not None and func is not None else None
+            calls.append((f"{os.path.relpath(path, ROOT)}:{node.lineno}", action.value, keys or None))
     return calls
 
 
@@ -67,18 +125,23 @@ def main():
     assert not missing, f"Python sends actions the extension doesn't register in ACTIONS: {missing}"
     print(f"PASS every action Python sends ({len(sent)} names, {len(calls)} call sites) is in the extension's ACTIONS ({len(actions)})")
 
-    # Payload keys: where a handler reads only p.<key> (it doesn't pass the whole payload on), every literal key Python
-    # sends must be one it reads (a typo like tabID would otherwise be dropped silently)
-    checked = 0
+    # Payload keys: every key Python sends (literal, or built up in a payload variable) must be one the handler reads: its
+    # p.<key> uses, or, for a handler that passes the whole payload on, the keys its ACTIONS entry declares (a typo like
+    # tabID would otherwise be dropped silently). A handler that passes the payload on must declare them
+    whole = sorted(a for a, src in actions.items() if re.search(r"\bp\b(?!\.)", src.split("=>", 1)[-1]) and js_keys(src) is None)
+    assert not whole, f"ACTIONS entries that pass the payload on whole must list the keys they read (keys: [...]): {whole}"
+    checked = declared = 0
     for where, action, keys in calls:
-        body = actions[action].split("=>", 1)[-1]
-        if keys is None or re.search(r"\bp\b(?!\.)", body):
+        if keys is None:
             continue
-        reads = set(re.findall(r"\bp\.(\w+)", body))
+        reads = js_keys(actions[action])
+        declared += reads is not None
+        if reads is None:
+            reads = set(re.findall(r"\bp\.(\w+)", actions[action].split("=>", 1)[-1]))
         assert keys <= reads, f"{where}: {action} payload keys {sorted(keys - reads)} aren't read by the handler (it reads {sorted(reads)})"
         checked += 1
-    assert checked >= 15, checked
-    print(f"PASS payload keys match what the handler reads ({checked} call sites with literal payloads)")
+    assert checked >= 25 and declared >= 14, (checked, declared)
+    print(f"PASS payload keys match what the handler reads ({checked} call sites, {declared} of them against declared keys)")
 
     # The other direction: messages the extension sends the host (identify, rename) and the host's ping
     main_js, host = read("extension", "src", "main.js"), read("native-host", "host.py")
@@ -102,6 +165,14 @@ def main():
     assert hidden and not [n for n in hidden if f"`{n}`" in rows], f"hidden tools in the README table: {[n for n in hidden if f'`{n}`' in rows]}"
     print(f"PASS README's table lists all {len(names)} listed tools and says so, none of the {len(hidden)} hidden ones")
 
+    # Every test file is named (in backticks) in README's test table
+    tests = [os.path.basename(f) for pattern in ("extension/*.test.mjs", "extension/*.test.js", "extension/*.smoke.mjs", "mcp-server/tests/test_*.py")
+             for f in glob.glob(os.path.join(ROOT, pattern))]
+    assert len(tests) > 25, tests
+    missing = sorted(t for t in tests if f"`{t}`" not in readme and f"/{t}`" not in readme)
+    assert not missing, f"test files missing from README's test table: {missing}"
+    print(f"PASS README names all {len(tests)} test files")
+
     # One version: extension/manifest.json. pyproject has none of its own and reads it from there (what the old CI
     # "Versions agree" step meant to guard), and the installed package carries it
     manifest = json.loads(read("extension", "manifest.json"))["version"]
@@ -110,7 +181,9 @@ def main():
     assert re.search(r'^\[tool\.hatch\.version\]\npath = "\.\./extension/manifest\.json"$', pyproject, re.M), "hatch must read the manifest"
     installed = importlib.metadata.version("browser-tabs-mcp")
     assert installed == manifest, f"installed browser-tabs-mcp {installed} != manifest {manifest}"
-    print(f"PASS version {manifest} lives only in manifest.json; pyproject reads it dynamically")
+    # A release bumps the manifest and gives the version its CHANGELOG section (the release workflow checks the tag)
+    assert re.search(rf"^## {re.escape(manifest)} \(\d{{4}}-\d\d-\d\d\)$", read("CHANGELOG.md"), re.M), f"CHANGELOG.md has no '## {manifest} (YYYY-MM-DD)' section"
+    print(f"PASS version {manifest} lives only in manifest.json; pyproject reads it dynamically; CHANGELOG.md has its section")
 
 
 if __name__ == "__main__":

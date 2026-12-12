@@ -1,6 +1,6 @@
 // --- Tab listing, open/close/group, memory ---
 import { withDebugger, HAS_DEBUGGER, noDebuggerResult, isDebuggerUnavailable, unavailableReason } from './cdp.js';
-import { editTabs, isBrowserPage, waitForComplete, clampNumber } from './util.js';
+import { editTabs, isBrowserPage, waitForComplete, clampNumber, serialQueue } from './util.js';
 import { markExtensionClosing, unmarkExtensionClosing } from './tracking.js';
 import { hogReason } from './shared.js';
 
@@ -36,23 +36,28 @@ export async function getTabs() {
   }));
 }
 
-// A tab the browser restored at startup but never loaded (status 'unloaded', not discarded) has no page yet.
-// Attaching the debugger to several of those at once stalled the whole browser for minutes (every profile's
-// extension went silent). Load it the way a click on the tab would, one tab at a time, and wait for the page
-// (one at a time also means the Nth such tab waits for the ones before it: deliberate, it's what avoids the stall)
-let loadQueue = Promise.resolve();
+// A tab the browser restored at startup but never loaded (status 'unloaded') has no page yet, and neither has one it
+// discarded to save memory. Attaching the debugger to several of those at once stalled the whole browser for minutes
+// (every profile's extension went silent), and attaching to a discarded one reloads it as a side effect. Load it the
+// way a click on the tab would, one tab at a time, and wait for the page (one at a time also means the Nth such tab
+// waits for the ones before it: deliberate, it's what avoids the stall). Every in-page action does this (dispatch), so
+// a discarded tab behaves the same for all of them, and the result's `loaded` says it was reloaded
+const loadQueue = serialQueue();
 const LOAD_WAIT_MS = 20000;
 export async function ensureLoaded(tabId) {
   // A missing tab isn't this function's error to report: the action itself fails on it with a clear message
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab || tab.discarded || tab.status !== 'unloaded') return null;
-  const run = loadQueue.then(async () => {
+  if (!tab || (!tab.discarded && tab.status !== 'unloaded')) return null;
+  const loaded = await loadQueue(async () => {
     const t = await chrome.tabs.get(tabId);
-    if (t.status === 'unloaded' && !t.discarded) await chrome.tabs.reload(tabId);
+    if (t.discarded || t.status === 'unloaded') await chrome.tabs.reload(tabId);
     return waitForComplete(tabId, LOAD_WAIT_MS);
   });
-  loadQueue = run.catch(() => {});
-  return (await run)
+  if (tab.discarded) {
+    const what = 'the tab was discarded (the browser unloaded it to save memory)';
+    return loaded ? `${what}, so it was reloaded first` : `${what}; it was reloaded but was still loading after ${LOAD_WAIT_MS / 1000}s`;
+  }
+  return loaded
     ? 'the tab had not loaded since the browser restarted, so it was loaded first'
     : `the tab had not loaded since the browser restarted; it was reloaded but was still loading after ${LOAD_WAIT_MS / 1000}s`;
 }
@@ -108,7 +113,8 @@ export async function getTabsWithMemory() {
       // Failed (DevTools open on the tab, another extension's frame, a timeout): null with the reason, so it isn't
       // counted, sorted or flagged as a measured 0 MB
       unmeasured++;
-      return { ...tab, memory_mb: null, memory_error: isDebuggerUnavailable(e) ? unavailableReason(e) : e.message, hog: !!knownHog, hog_reason: knownHog };
+      const memoryError = isDebuggerUnavailable(e) ? unavailableReason(e) : e.message;
+      return { ...tab, memory_mb: null, memory_error: memoryError, hog: !!knownHog, hog_reason: knownHog };
     }
     totalMemory += memoryMb;
     // Flag as hog if URL pattern matches OR actual memory exceeds HIGH_MEMORY_MB

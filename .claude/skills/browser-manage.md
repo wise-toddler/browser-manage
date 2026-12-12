@@ -20,7 +20,7 @@ Manage tabs across all connected Chrome and Edge profiles via the `browser-manag
 - `browser_reload_extension` — after extension code changes
 
 ### Page automation (background tabs, never takes focus)
-- `browser_action` (click/type/key/scroll/navigate/back/forward/reload/dialog/paint/visible), `browser_run_script`, `browser_get_page_text`
+- `browser_action` (click/type/key/scroll/navigate/back/forward/reload/dialog/paint/visible/activate), `browser_run_script`, `browser_get_page_text`
 - `browser_read_page` / `browser_find` → refs for `browser_action ref=…`, `browser_upload ref=…`, `browser_wait_for ref=…`
 - `browser_wait_for`, `browser_screenshot`, `browser_upload`, `browser_download`, `browser_set_viewport`, `browser_sheets_write`
 - `browser_debug` + `browser_read_console` / `browser_read_network` for debugging

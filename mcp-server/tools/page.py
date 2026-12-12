@@ -5,9 +5,11 @@ import json
 import mimetypes
 import os
 import re
+from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, path_policy_error, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
+from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, as_list, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
+from tools.files import path_policy_error
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
 # in-page upload fallback (debugger blocked) only gets file bytes up to this much in total (~930KB once encoded;
@@ -40,7 +42,7 @@ def _clamp(value: object, default: int, lo: int, hi: int) -> int:
     "max_chars": {"type": "integer", "default": READ_PAGE_MAX_CHARS},
     "ref": {**REF_PROP["ref"], "description": "Only this subtree"},
 }, ["tab_id"]))
-async def browser_read_page(args: dict) -> list:
+async def browser_read_page(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     r = send_extension_command("readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
@@ -60,7 +62,7 @@ async def browser_read_page(args: dict) -> list:
     **TAB_ID,
     "query": {"type": "string"},
 }, ["tab_id", "query"]))
-async def browser_find(args: dict) -> list:
+async def browser_find(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     if not args.get("query"):
@@ -85,7 +87,7 @@ async def browser_find(args: dict) -> list:
     "max_chars": {"type": "integer", "default": PAGE_TEXT_MAX_CHARS, "description": "%d-%d" % PAGE_TEXT_CHARS_RANGE},
     "timeout_ms": {"type": "integer", "default": PAGE_TEXT_TIMEOUT_MS},
 }, ["tab_id"]))
-async def browser_get_page_text(args: dict) -> list:
+async def browser_get_page_text(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     if args.get("selector") and args.get("ref") is not None:
@@ -101,7 +103,7 @@ async def browser_get_page_text(args: dict) -> list:
     return [text(_page_text(r, offset))]
 
 
-def _page_text(r: dict, offset: int) -> str:
+def _page_text(r: dict[str, Any], offset: int) -> str:
     """The page text answer as header lines, the text, and a last line saying where the rest starts (or that offset is past the end)."""
     def num(key: str) -> int | None:
         """An int field of the answer, else None."""
@@ -139,7 +141,7 @@ def _page_text(r: dict, offset: int) -> str:
     "timeout_ms": {"type": "integer", "default": WAIT_TIMEOUT_MS},
     "paint": {"type": "boolean", "default": True},
 }, ["tab_id"]))
-async def browser_wait_for(args: dict) -> list:
+async def browser_wait_for(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     if not any(args.get(k) is not None for k in ("selector", "ref", "text", "url_contains")):
@@ -166,7 +168,7 @@ async def browser_wait_for(args: dict) -> list:
     return [text(json.dumps(r))]
 
 
-def _upload_files(paths: list) -> tuple[list[str], list[dict] | None]:
+def _upload_files(paths: list[Any]) -> tuple[list[str], list[dict[str, str]] | None]:
     """Validated absolute paths plus base64 payloads for the in-page fallback (None when over the size cap)."""
     resolved = []
     for p in paths:
@@ -197,7 +199,7 @@ def _upload_files(paths: list) -> tuple[list[str], list[dict] | None]:
     "selector": {"type": "string"},
     **OBSERVE_PROPS,
 }, ["tab_id", "paths"]))
-async def browser_upload(args: dict) -> list:
+async def browser_upload(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     paths = args.get("paths")

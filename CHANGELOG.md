@@ -1,0 +1,80 @@
+# Changelog
+
+One section per release, newest first; the GitHub release notes have the details. The version lives only in
+`extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (`tests/test_contract.py`
+checks the manifest's version has a section here, and the release workflow checks the tag matches the manifest).
+
+## 3.3.0 (2026-12-12)
+
+- Round 4, every finding of the v3.2.1 re-score fixed. Extension: a handle given a new url re-points, `Control+A` no
+  longer adds Shift, `#fragment` changes diff as the same page, discarded tabs load first for every in-page action,
+  `wait_for`/`expect_*` and upload name the real failure, debug `limit` clamps, one allowlist default, one
+  `isPainting`, sub-action traits and payload `keys` declared on the registries, replies over the 64 MiB native
+  message limit come back as an error. Server: `/signing-...` pages no longer offered as sign-in pages, a huge number
+  stays a tool error, `read_network out_path` needs `request_id`, downloads capped at 47.9 MB (what one message
+  carries), learning errors no longer read as a cold start, overwrites refuse executables and leave files 0600,
+  bounded timeout path and tool-call pool, `retryable` on transport errors, sheets/grouping errors surface,
+  host log without page data and size-rotated, path policy in `tools/files.py`, mypy `--strict`.
+- Tests: waits in the browserless JS tests run on a virtual clock (`extension/virtual-clock.mjs`); the page.test shadow-DOM
+  click flake fixed at its cause; Python timing checks use `time.monotonic()`; test sockets live in short `/tmp` dirs.
+- New tests: the real extension loaded into Chrome for Testing (`scripts/test.sh smoke`), the tiled full-page
+  screenshot loop, PR status via a fake `gh`, 8 more JS/Python drift pairs, a text-shrink change report.
+- Lint: pinned ESLint (`scripts/lint/`), mypy with the server's real dependencies, shellcheck pinned via `uvx`.
+- CI: Python on macOS and 3.14/3.15, the smoke job, a c8 JS coverage report, branch coverage (floor 82), actions pinned
+  by SHA, a release workflow that attaches the extension zip. `scripts/test.sh` lists every failure at the end.
+- Fixes: new files on FAT/exFAT/SMB volumes (where every file reads as executable) are written again, and a refused
+  write leaves no empty file behind. `browser_open_tabs` whose grouping failed says the tabs are open (`retryable: false`,
+  `opened_tab_ids`), so a retry doesn't open them twice. Capture status/stop and `wait_for` on `url_contains` alone no
+  longer reload a discarded tab. `browser_tab` with a new url keeps a handle's own `match` when that already covers it.
+  The cleanup report's sign-in pages again include sign-in hosts (`signin.<domain>`) and paths like `/signin.html`
+  (still not `/signing-...`). A server's day-old cleanup no longer deletes a recording another running server owns.
+
+## 3.2.1 (2026-12-11)
+
+- back/forward on tabs only an agent has driven fall back to the page's own history (Chrome's history intervention).
+  [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v3.2.1)
+
+## 3.2.0 (2026-12-11)
+
+- Round 3, agent usability: change reports and `expect_*` on actions, load waits, `browser_tab` handles,
+  `browser_download`, `browser_tab_report`, schema-coerced arguments; 33 listed tools became 24.
+  [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v3.2.0)
+
+## 3.1.1 (2026-12-11)
+
+- Path guard firmlink bypass, tab-tracking history on worker wake, one-shot capture timer, unknown key names.
+  [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v3.1.1)
+
+## 3.1.0 (2026-12-11)
+
+- Quality round 2: runtime files in a private per-user dir, failed calls are MCP errors, path policy, one timeout
+  budget, shape-checked results. [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v3.1.0)
+
+## 3.0.0 (2026-12-11)
+
+- Code-quality release: file IPC removed, ambiguous profiles refused, exact-URL duplicates, safe file writes, CI on
+  every PR. [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v3.0.0)
+
+## 2.0.4 (2026-12-11)
+
+- Restored tabs that never loaded are loaded first, one at a time. [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v2.0.4)
+
+## 2.0.3 (2026-12-11)
+
+- Fake visible mode for background tabs. [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v2.0.3)
+
+## 2.0.2 (2026-12-10)
+
+- Click by text, big results to files, clearer timeouts. [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v2.0.2)
+
+## 2.0.1 (2026-12-01)
+
+- Synthetic clicks send the full mouse sequence. [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v2.0.1)
+
+## 2.0.0 (2026-11-27)
+
+- Background-tab automation for agents, Google Sheets writes, MCP 2.x. [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v2.0.0)
+
+## 1.4.0 (2026-03-23)
+
+- Multi-profile, memory, suspend and smart cleanup. [notes](https://github.com/wise-toddler/browser-manage/releases/tag/v1.4.0)

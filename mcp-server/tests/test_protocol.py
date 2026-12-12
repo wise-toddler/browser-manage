@@ -1,7 +1,9 @@
 """server.py over stdio with raw JSON-RPC, as mcp-call speaks it; never touches live hosts. Run: cd mcp-server && uv run python3 tests/test_protocol.py"""
 
+import atexit
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -73,7 +75,9 @@ def fake_host(path, requests):
 
 
 def main():
-    base = tempfile.mkdtemp(prefix="tm-proto-")
+    # The fake host's socket lives here: a short dir under /tmp, since a long TMPDIR passes AF_UNIX's 104-byte limit
+    base = tempfile.mkdtemp(prefix="p", dir="/tmp")
+    atexit.register(shutil.rmtree, base, True)
     requests = []
     fake_host(os.path.join(base, "f.sock"), requests)
     # One profile whose host is gone: calls to it fail with a structured, retryable error; one fake host that records requests

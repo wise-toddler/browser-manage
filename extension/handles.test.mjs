@@ -27,7 +27,13 @@ globalThis.chrome = {
     onReplaced: event('replaced'), onRemoved: event('removed'), onUpdated: event('updated'), onCreated: event('created'), onActivated: event('activated'),
     query: async () => tabs.map(t => ({ ...t })),
     get: async id => { const t = tabs.find(x => x.id === id); if (!t) throw new Error(`No tab with id: ${id}.`); return { ...t }; },
-    create: async props => { calls.push(['create', props]); const t = tab(nextTab++, props.url, { windowId: props.windowId }); tabs.push(t); return { ...t }; },
+    // A url with "slow" in it never finishes loading
+    create: async props => {
+      calls.push(['create', props]);
+      const t = tab(nextTab++, props.url, { windowId: props.windowId, status: /slow/.test(props.url) ? 'loading' : 'complete' });
+      tabs.push(t);
+      return { ...t };
+    },
     group: async ({ groupId, tabIds, createProperties }) => {
       calls.push(['group', { groupId, tabIds, createProperties }]);
       const id = groupId ?? nextGroup++;
@@ -79,7 +85,12 @@ assert.deepStrictEqual([r.how, r.group, groups.length, tabs.find(t => t.id === r
 // wait_until=load: loads, then settles
 r = await tabHandle({ name: 'loads', url: 'https://bank.example.com/loads' });
 assert(r.how === 'opened' && r.ready === 'complete' && typeof r.settled_ms === 'number' && r.painted === false, JSON.stringify(r));
-console.log('PASS open in the background with group; bound; group reused by title; load + settle');
+// Still loading when timeout_ms ran out: the same loading flag and warning as navigate's
+r = await tabHandle({ name: 'slowpoke', url: 'https://slow.example/', timeoutMs: 1000 });
+assert.deepStrictEqual([r.how, r.ready, r.loading, r.warning], ['opened', 'loading', true,
+  'the page was still loading after 1s; read it again before relying on it'], JSON.stringify(r));
+await tabHandle({ op: 'forget', name: 'slowpoke' });
+console.log('PASS open in the background with group; bound; group reused by title; load + settle; still loading');
 
 // Find by match (a glob too): an open tab, nothing opened; several matches: the most recently used, and how many
 tabs.push(tab(3, 'https://mail.example.com/inbox', { lastAccessed: 5 }), tab(4, 'https://mail.example.com/u/1', { lastAccessed: 9 }));
@@ -109,15 +120,18 @@ assert.deepStrictEqual([r.tab_id, r.how], [2, 'bound']);
 assert.match(r.warning, /no longer matches "bank.example.com\/login" \(it is at https:\/\/elsewhere.example\/\); returned as it is/);
 console.log('PASS name by tab id; a bound tab navigated away warns');
 
-// Tab events: navigations of a bound tab update its last URL; a replaced tab takes its handles along
+
+// Tab events: navigations of a bound tab update its last URL; a replaced tab takes its handles along. The listeners
+// await only the stubs' promises: they have all settled once the event loop gets to an immediate
+const drained = () => new Promise(res => setImmediate(res));
 on.updated(100, { url: 'https://bank.example.com/statements?year=2025' });
-await new Promise(res => setTimeout(res, 10));
+await drained();
 assert.strictEqual(local.tabHandles.stmt.lastUrl, 'https://bank.example.com/statements?year=2025');
 on.updated(1, { url: 'https://news.example/2' }); // not bound: storage untouched
 tabs.find(t => t.id === 100).url = 'https://bank.example.com/statements?year=2025';
 tabs.find(t => t.id === 2).id = 900;
 on.replaced(900, 2);
-await new Promise(res => setTimeout(res, 10));
+await drained();
 assert.deepStrictEqual(await resolveTab({ name: 'pick' }), { tabId: 900, how: 'bound' });
 // getTabs rows get the handle bound to each tab
 const rows = await addHandles([{ id: 100 }, { id: 900 }, { id: 1 }]);
@@ -142,7 +156,7 @@ console.log('PASS restart: renumbered tabs found again by last URL, a reused id 
 // A closed tab: resolving says so, with how to reopen it; resolving never opens a tab; browser_tab reopens it
 tabs = tabs.filter(t => t.id !== 1100);
 on.removed(1100);
-await new Promise(res => setTimeout(res, 10));
+await drained();
 calls.length = 0;
 r = await resolveTab({ name: 'stmt' });
 assert.strictEqual(r.error, "tab handle 'stmt' has no open tab (last at https://bank.example.com/statements?year=2025). Reopen it: browser_tab name=stmt");
@@ -174,6 +188,32 @@ assert.strictEqual(names.length, 100);
 assert.strictEqual(before, 6);
 assert.ok(names.includes('h104') && names.includes('h5') && !names.includes('h4') && !names.includes('docs'), names.join(' '));
 console.log('PASS 100-handle cap evicts the least recently updated');
+
+// A new url re-points the handle: its old tab (still open) no longer counts unless it matches the new url; the same
+// url with another query string keeps the bound tab
+r = await get({ name: 'work', url: 'https://a.example/dashboard' });
+const workA = r.tab_id;
+r = await get({ name: 'work', url: 'https://b.example/inbox' });
+assert.deepStrictEqual([r.how, r.url, r.tab_id !== workA, r.warning], ['opened', 'https://b.example/inbox', true, undefined], JSON.stringify(r));
+assert.deepStrictEqual([local.tabHandles.work.match, local.tabHandles.work.lastUrl], ['b.example/inbox', 'https://b.example/inbox']);
+assert.ok(tabs.some(t => t.id === workA), 'the old tab stays open');
+const workB = r.tab_id;
+r = await get({ name: 'work', url: 'https://b.example/inbox?folder=2' });
+assert.deepStrictEqual([r.how, r.tab_id], ['bound', workB], JSON.stringify(r));
+console.log('PASS a new url re-points the handle; another query string keeps its tab');
+
+// A match of the handle's own (not its url's default) that already covers the new url is kept, with its tab; a
+// default match follows the new url, also from a site's root to one of its pages
+r = await get({ name: 'repo', url: 'https://github.com/org/repo/pulls', match: 'github.com/org/repo*' });
+const repoTab = r.tab_id;
+tabs.find(t => t.id === repoTab).url = 'https://github.com/org/repo/issues';
+r = await get({ name: 'repo', url: 'https://github.com/org/repo/issues?q=bug' });
+assert.deepStrictEqual([r.how, r.tab_id, local.tabHandles.repo.match], ['bound', repoTab, 'github.com/org/repo*'], JSON.stringify(r));
+r = await get({ name: 'site', url: 'https://site.example/' });
+const home = r.tab_id;
+r = await get({ name: 'site', url: 'https://site.example/settings' });
+assert.deepStrictEqual([r.how, r.tab_id !== home, local.tabHandles.site.match], ['opened', true, 'site.example/settings'], JSON.stringify(r));
+console.log('PASS a custom match that covers the new url is kept; a default one is re-pointed');
 
 console.log('handles OK');
 process.exit(0); // tracking.js (imported through tabs.js) keeps a persist timer

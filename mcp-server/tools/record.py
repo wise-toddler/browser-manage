@@ -12,11 +12,14 @@ import sys
 import tempfile
 import threading
 import time
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
 from ipc import BASE_DIR, private_dir, profile_key, resolve_profile
-from tools import tool, schema, text, fail, tab_id_error, out_path_error, write_out, new_tmp_file, TAB_ID
+from tools import Args, Content, tool, schema, text, fail, tab_id_error, TAB_ID
+from tools.files import new_tmp_file, out_path_error, write_out
+from tools.shapes import Shot
 from tools import capture
 
 MAX_FRAMES = 300
@@ -26,7 +29,7 @@ LAST_FRAME_MS = 2000
 BAR_H = 28
 # (profile key, tab_id) -> {active, started, dir, frames: [{file, label, at, dpr, full}], capped}; every tool call runs on
 # its own thread, so all access goes through _LOCK
-RECORDINGS: dict[tuple[str, int], dict] = {}
+RECORDINGS: dict[tuple[str, int], dict[str, Any]] = {}
 _LOCK = threading.Lock()
 
 
@@ -36,7 +39,7 @@ def _key(profile: str | None, tab_id: int) -> tuple[str, int]:
     return (profile_key(entry) if entry else (profile or "").strip().lower(), tab_id)
 
 
-def on_capture(tab_id: int, profile: str | None, result: dict, label: str, at: dict | None) -> None:
+def on_capture(tab_id: int, profile: str | None, result: Shot, label: str, at: dict[str, Any] | None) -> None:
     """capture.screenshot listener: append the frame to an active recording of this tab."""
     key = _key(profile, tab_id)
     with _LOCK:
@@ -58,12 +61,12 @@ def on_capture(tab_id: int, profile: str | None, result: dict, label: str, at: d
 capture.FRAME_LISTENERS.append(on_capture)
 
 
-def _render(frame: dict, width: int, height: int, index: int, total: int, font: ImageFont.ImageFont | ImageFont.FreeTypeFont) -> Image.Image:
+def _render(frame: dict[str, Any], width: int, height: int, index: int, total: int, font: ImageFont.ImageFont | ImageFont.FreeTypeFont) -> Image.Image:
     """One GIF frame: screenshot fitted into width×height, click marker, label bar."""
     im = Image.open(frame["file"]).convert("RGB")
     scale = min(width / im.width, height / im.height, 1.0)
     if scale < 1.0:
-        im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.LANCZOS)
+        im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(im)
     # `at` is in CSS px of the viewport; screenshots are device px, so it needs dpr. Full-page frames start at the
     # page top, not the viewport, so the point can't be placed there.
@@ -78,7 +81,7 @@ def _render(frame: dict, width: int, height: int, index: int, total: int, font: 
     return canvas.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
 
 
-def export_gif(frames: list[dict], path: str, fps: float | None = None, overwrite: bool = False, own: bool = False) -> dict:
+def export_gif(frames: list[dict[str, Any]], path: str, fps: float | None = None, overwrite: bool = False, own: bool = False) -> dict[str, Any]:
     """Write the frames as an animated GIF; returns path, frames, size and duration (or {error})."""
     try:
         first = Image.open(frames[0]["file"])
@@ -105,6 +108,7 @@ def _discard(key: tuple[str, int]) -> None:
         rec = RECORDINGS.pop(key, None)
     if rec:
         shutil.rmtree(rec["dir"], ignore_errors=True)
+        capture.KEEP_DIRS.discard(rec["dir"])
 
 
 @atexit.register
@@ -126,7 +130,7 @@ def _discard_all() -> None:
     "overwrite": {"type": "boolean", "description": "export: replace an existing file at path (refused otherwise)", "default": False},
     "fps": {"type": "number", "description": "export: frames per second (default 1.25, i.e. 0.8s per frame)"},
 }, ["tab_id", "action"]), hidden=True)
-async def browser_record(args: dict) -> list:
+async def browser_record(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     tab_id, profile, action = args["tab_id"], args.get("profile"), args.get("action")
@@ -134,9 +138,12 @@ async def browser_record(args: dict) -> list:
     if action == "start":
         _discard(key)
         try:
-            frames_dir = tempfile.mkdtemp(prefix=f"tab-manager-rec-{tab_id}-", dir=private_dir(BASE_DIR))
+            # Named for this server's pid: another server pruning the shared dir leaves it alone while this one runs
+            frames_dir = tempfile.mkdtemp(prefix=f"{capture.REC_PREFIX}{tab_id}-p{os.getpid()}-", dir=private_dir(BASE_DIR))
         except OSError as e:
             return fail(f"Error: couldn't create a folder for the frames in {BASE_DIR}: {e.strerror or e}")
+        # However long it runs, pruning leaves it alone
+        capture.KEEP_DIRS.add(frames_dir)
         with _LOCK:
             RECORDINGS[key] = {"active": True, "started": time.time(), "frames": [], "capped": False, "dir": frames_dir}
         shot = capture.screenshot(tab_id, profile, label="start")
@@ -167,7 +174,7 @@ async def browser_record(args: dict) -> list:
         if given and (err := out_path_error(given, overwrite)):
             return fail(err)
         try:
-            path = given or new_tmp_file(f"tab-manager-rec-{tab_id}-{int(time.time())}-", ".gif")
+            path = given or new_tmp_file(f"{capture.REC_PREFIX}{tab_id}-{int(time.time())}-", ".gif")
         except OSError as e:
             return fail(f"Error: couldn't create a file for the GIF in {BASE_DIR}: {e.strerror or e}")
         r = export_gif(state["frames"], path, args.get("fps"), overwrite, own=not given)

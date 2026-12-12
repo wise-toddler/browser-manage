@@ -7,9 +7,11 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
+import time
 
 # Must be set before ipc/tools import: default screenshot and recording files land here, never in the live dir
 os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-tools-")
@@ -25,6 +27,7 @@ import tools.record as record  # noqa: E402
 import tools.script as script  # noqa: E402
 import tools.sheets as sheets  # noqa: E402
 import tools  # noqa: E402
+import tools.files  # noqa: E402
 from tools import dispatch  # noqa: E402
 
 SHOT_W, SHOT_H, DPR = 1600, 1000, 2
@@ -222,26 +225,120 @@ def test_shot_paths():
     os.mkdir(os.path.join(d, ".hidden"))
     out = texts(run("browser_screenshot", {"tab_id": 3, "path": os.path.join(d, ".hidden", "s.jpg")}))[0]
     assert out.startswith("Error: refusing to write") and "hidden" in out, out
-    saved = tools.BASE_DIR, capture.SHOT_DIR
-    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(d, ".hidden", "run")
+    saved = tools.files.BASE_DIR, capture.SHOT_DIR
+    tools.files.BASE_DIR = capture.SHOT_DIR = os.path.join(d, ".hidden", "run")
     out = texts(run("browser_screenshot", {"tab_id": 3}))[0]
-    tools.BASE_DIR, capture.SHOT_DIR = saved
+    tools.files.BASE_DIR, capture.SHOT_DIR = saved
     assert out.startswith(f"Saved {os.path.join(d, '.hidden', 'run')}/tab-manager-shot-3-"), out
     print("PASS default screenshot paths: unguessable, unique per shot, 0600; given paths need overwrite=true and mustn't be hidden; own files exempt")
+
+
+def test_prune():
+    # Default-path files older than a day go: screenshots, default GIFs and frame dirs a crash left; a live recording stays
+    run("browser_record", {"tab_id": 9, "action": "start", "profile": "edge-aaa"})
+    live = record.RECORDINGS[("edge-aaa", 9)]["dir"]
+    old_shot, old_gif, new_gif = (os.path.join(capture.SHOT_DIR, n) for n in ("tab-manager-shot-1-1-x.jpg", "tab-manager-rec-1-1-x.gif", "tab-manager-rec-2-2-y.gif"))
+    orphan = os.path.join(capture.SHOT_DIR, "tab-manager-rec-3-zz")
+    # Frame dirs named for the server that owns them: another live server's (here the test's parent process) stays,
+    # one of a server that is gone (a pid past any pid_max) goes
+    others, gone = (os.path.join(capture.SHOT_DIR, f"tab-manager-rec-4-p{pid}-zz") for pid in (os.getppid(), 2**22 + 1))
+    for dir_ in (orphan, others, gone):
+        os.mkdir(dir_)
+    for f in (old_shot, old_gif, new_gif, os.path.join(orphan, "0000.jpg")):
+        open(f, "wb").close()
+    day_ago = time.time() - capture.SHOT_TTL_S - 60
+    for f in (old_shot, old_gif, orphan, live, others, gone):
+        os.utime(f, (day_ago, day_ago))
+    run("browser_screenshot", {"tab_id": 3})
+    assert not any(os.path.exists(f) for f in (old_shot, old_gif, orphan, gone)), os.listdir(capture.SHOT_DIR)
+    assert os.path.exists(new_gif) and os.path.isdir(live) and record.RECORDINGS[("edge-aaa", 9)]["frames"], os.listdir(capture.SHOT_DIR)
+    assert os.path.isdir(others) and f"-p{os.getpid()}-" in live, (os.listdir(capture.SHOT_DIR), live)
+    os.remove(new_gif)
+    os.rmdir(others)
+    record._discard_all()
+    print("PASS prune: day-old default screenshots, GIFs and orphaned frame dirs deleted; newer files and live recordings kept, "
+          "also another live server's")
 
 
 def test_shot_errors():
     t = texts(run("browser_screenshot", {"tab_id": 405}))
     assert t == ["Screenshot error: the extension sent image data that isn't valid base64"], t
-    saved = tools.BASE_DIR, capture.SHOT_DIR
+    saved = tools.files.BASE_DIR, capture.SHOT_DIR
     # A dir that can't be created: its parent is a file
     blocker = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "file")
     open(blocker, "w").close()
-    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(blocker, "gone")
+    tools.files.BASE_DIR = capture.SHOT_DIR = os.path.join(blocker, "gone")
     out = run("browser_screenshot", {"tab_id": 3})
-    tools.BASE_DIR, capture.SHOT_DIR = saved
+    tools.files.BASE_DIR, capture.SHOT_DIR = saved
     assert len(images(out)) == 1 and texts(out)[0].startswith("Error: couldn't create a file for the screenshot in"), texts(out)
     print("PASS screenshot errors come back as text: bad base64, no dir for the default file (image still returned)")
+
+
+def test_shot_tiles():
+    """Tiled full page: one call per tile, stepping by tileHeight; a lost later tile, the tile cap and a bad answer."""
+    shot = fake_jpeg((10, 20, 30))
+    plan = {}  # tileY -> the extension's answer for that tile (default: a good tile)
+    sent = []
+
+    def tile_send(action, payload, timeout=10, profile=None):
+        """A page plan["height"] px tall, captured 1000px per tile."""
+        sent.append(payload.get("tileY"))
+        y = payload.get("tileY", 0)
+        if y in plan:
+            return plan[y]
+        return {"data": shot, "format": "jpeg", "fullPage": True, "truncated": True, "pageHeight": plan["height"], "tileY": y, "tileHeight": 1000}
+    capture.send_extension_command = tile_send
+    d = tempfile.mkdtemp(prefix="tm-p2-")
+    try:
+        # 3500px: tiles at 0, 1000, 2000; the 4th fails. The call still succeeds with the 3 it has, and says what was lost
+        plan.update(height=3500)
+        plan[3000] = {"error": "No tab with id: 1"}
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "page.jpg")})
+        assert not isinstance(out, tools.Failed) and len(images(out)) == 3 and sent == [None, 1000, 2000, 3000], (texts(out), sent)
+        kb = len(base64.b64decode(shot)) // 1024
+        assert texts(out) == ["Full page 3500px in 3 tile(s):\n" + "\n".join(
+            [f"tile {n}: y {y}-{y + 1000} → {os.path.join(d, f'page_{n}.jpg')} ({kb} KB)" for n, y in ((1, 0), (2, 1000), (3, 2000))]
+            + ["tile 4 failed at y=3000: No tab with id: 1"])], texts(out)
+        assert sorted(os.listdir(d)) == ["page_1.jpg", "page_2.jpg", "page_3.jpg"], os.listdir(d)  # no file at the given path itself
+        # The page ends exactly at a tile edge: no extra call
+        plan.clear()
+        plan.update(height=2000)
+        sent.clear()
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "even.jpg")})
+        assert len(images(out)) == 2 and sent == [None, 1000] and texts(out)[0].startswith("Full page 2000px in 2 tile(s):"), texts(out)
+        # A feed: stops at MAX_TILES and says how far it got
+        plan.update(height=50_000)
+        sent.clear()
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "feed.jpg")})
+        assert len(images(out)) == capture.MAX_TILES and len(sent) == capture.MAX_TILES, (len(images(out)), sent)
+        assert texts(out)[0].endswith(f"stopped at {capture.MAX_TILES} tiles ({capture.MAX_TILES * 1000} of 50000px); use clip/selector for the rest"), texts(out)
+        # A later tile answer without the numbers to step by ends the loop; a first one without them fails the call
+        plan[1000] = {"data": shot, "format": "jpeg"}
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "odd.jpg")})
+        assert len(images(out)) == 1 and texts(out)[0].endswith("tile 2 failed at y=1000: the answer lacks pageHeight/tileY/tileHeight"), texts(out)
+        plan[0] = {"data": shot, "format": "jpeg", "truncated": True}
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "bad.jpg")})
+        assert isinstance(out, tools.Failed) and texts(out)[0].startswith("Screenshot error: the extension's tile answer lacks"), texts(out)
+        # A tile that can't be saved (its file exists, no overwrite) fails the call, its error first
+        plan.clear()
+        plan.update(height=3000)
+        open(os.path.join(d, "taken_2.jpg"), "w").close()
+        out = run("browser_screenshot", {"tab_id": 1, "full_page": True, "tile": True, "path": os.path.join(d, "taken.jpg")})
+        assert isinstance(out, tools.Failed) and len(images(out)) == 2, texts(out)
+        assert texts(out)[0].endswith(f"tile 2: y 1000-2000 → Error: {os.path.join(d, 'taken_2.jpg')} already exists; pass overwrite=true to replace it"), texts(out)
+        # Default path: the tiles take the reserved name's stem, and the empty placeholder is removed
+        plan.update(height=1500)
+        out = run("browser_screenshot", {"tab_id": 6, "full_page": True, "tile": True})
+        tiles = re.findall(r"→ (\S+_\d\.jpg) ", texts(out)[0])
+        assert len(tiles) == 2 and all(os.path.getsize(t) > 0 for t in tiles), texts(out)
+        stem = tiles[0][:-len("_1.jpg")]
+        assert not os.path.exists(stem + ".jpg") and os.path.basename(stem).startswith("tab-manager-shot-6-"), stem
+        for t in tiles:
+            os.remove(t)
+    finally:
+        capture.send_extension_command = fake_send
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS tiled full page: steps by tileHeight, a lost later tile keeps the rest, MAX_TILES cap, bad tile answers, save failure, default-path tiles")
 
 
 def test_sheets_steps():
@@ -300,11 +397,16 @@ def test_debug_output():
     assert "Note: Capture started just now" in t and "r1  GET    500" in t and "2.0KB" in t and "120ms" in t, t
     t = texts(run("browser_read_network", {"tab_id": 1, "request_id": "r1"}))[0]
     assert t.startswith("500 application/json https://t/api (13 chars)") and t.endswith('{"err":"bad"}'), t
+    # out_path writes one response body: without request_id it is an error, never a success that wrote nothing
+    n, p = len(CALLS), os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "net.json")
+    out = run("browser_read_network", {"tab_id": 1, "out_path": p})
+    assert isinstance(out, tools.Failed) and texts(out)[0].startswith("Error: out_path needs request_id"), texts(out)
+    assert len(CALLS) == n and not os.path.exists(p), CALLS[n:]
     assert texts(run("browser_debug", {"tab_id": 13, "action": "start"}))[0].startswith("Error: Console/network capture needs the debugger")
     assert json.loads(texts(run("browser_debug", {"tab_id": 1, "action": "start", "reload": True}))[0]) == {"capturing": True, "started": True}
     sent = [c for c in CALLS if c[0] == "debugCapture"][-1][1]
     assert sent == {"tabId": 1, "mode": "start", "reload": True, "durationMs": 0}, sent
-    print("PASS debug tools: console/network formatting, body view, blocked-tab error, start payload")
+    print("PASS debug tools: console/network formatting, body view, out_path without request_id refused, blocked-tab error, start payload")
 
 
 def test_run_script_raw():
@@ -394,6 +496,8 @@ test_run_script_raw()
 test_record()
 test_record_keys()
 test_shot_paths()
+test_prune()
 test_shot_errors()
+test_shot_tiles()
 test_sheets_steps()
 test_debug_output()

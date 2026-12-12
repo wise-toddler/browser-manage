@@ -14,7 +14,7 @@ sys.path.insert(0, SERVER_DIR)
 import analysis  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.learning as learning  # noqa: E402
-from tools import dispatch  # noqa: E402
+from tools import Failed, dispatch  # noqa: E402
 
 NOW_MS = 600000
 
@@ -65,7 +65,10 @@ def main():
     assert (f["ageMinutes"], f["idleMinutes"], f["avgFocusPerVisit"], f["sessionCount"]) == (10, 0, 0, 1), f
     f = analysis.extract_features_server_side({}, {}, {})
     assert (f["domain"], f["domainTabCount"], f["isDuplicate"], f["isGrouped"], f["ageMinutes"]) == ("", 1, False, False, 0), f
-    print("PASS server-side features: URL domain fallback, grouped, opener, duplicate domain, empty tracking")
+    # Only a leading www. goes (as util.js does): awww.com and a.www.b.com keep theirs
+    for url, domain in (("https://awww.com/x", "awww.com"), ("https://a.www.b.com/", "a.www.b.com"), ("https://www.c.com/", "c.com")):
+        assert analysis.extract_features_server_side({"url": url}, {}, {})["domain"] == domain, url
+    print("PASS server-side features: URL domain fallback (only a leading www. dropped), grouped, opener, duplicate domain, empty tracking")
 
     # Cold start: under 30 decisions there is no prediction
     r = predict(closed(20) + kept(9), idleMinutes=600)
@@ -99,6 +102,20 @@ def main():
     assert (feats["hasOpener"], feats["isDuplicate"], feats["isGrouped"]) == (1, 0, 0), feats
     print("PASS domain history and boolean features")
 
+    # Odd shapes in the extension's data (a hand-edited store, an older version) count as missing, never raise
+    junk = closed(20) + kept(20) + [{"outcome": "closed", "features": "junk"}, {"outcome": "kept", "features": {"idleMinutes": "9", "ageMinutes": None}}]
+    r = analysis.predict_dispose_probability({"domain": "a.com", "idleMinutes": 640}, junk, {"a.com": "junk"})
+    assert r["total_decisions"] == 42 and 0 <= r["probability"] <= 1, r
+    r = analysis.predict_dispose_probability({"domain": "a.com"}, [], {"a.com": {"totalKept": "3", "totalClosed": None, "avgLifespanMinutes": [1]}})
+    assert r["confidence"] == "cold_start", r
+    at(NOW_MS)
+    f = analysis.extract_features_server_side({"url": "https://c.com/"}, {"activationTimestamps": 5, "createdAt": "x", "lastVisitedAt": None,
+                                                                         "totalFocusMs": "1", "activationCount": [2], "domain": 7}, {})
+    assert (f["domain"], f["ageMinutes"], f["avgGapMinutes"], f["totalFocusMs"], f["activationCount"]) == ("c.com", 0, 0, 0, 0), f
+    f = analysis.extract_features_server_side({}, {"activationTimestamps": [0, "x", 60000, 180000], "activationCount": 3, "totalFocusMs": 300}, {})
+    assert (f["avgGapMinutes"], f["maxGapMinutes"], f["avgFocusPerVisit"]) == (1.5, 2, 100), f
+    print("PASS odd extension data (non-dict stats or features, non-list timestamps, non-numbers) counts as missing")
+
     # The tools: predictions for every open tab, most disposable first; smart_cleanup flags only the confident ones
     tabs = [{"id": 1, "url": "https://a.com/1", "title": "A", "groupId": -1}, {"id": 2, "url": "https://b.com/2", "title": "B", "groupId": -1}]
     now = 640 * 60000
@@ -115,6 +132,16 @@ def main():
     preds = json.loads(asyncio.run(dispatch("browser_get_predictions", {"profile": "p"}))[0].text)
     assert all(p["dispose_probability"] is None and p["confidence"] == "cold_start" for p in preds), preds
     print("PASS browser_get_predictions sorted by probability; smart_cleanup lists only > 0.6; cold start passes through")
+
+    # A learning read that fails is never a quiet cold start: predictions fail with its error, cleanup says it has none
+    answers["getDomainStats"] = {"error": "getDomainStats got no answer within 10s", "retryable": True}
+    out = asyncio.run(dispatch("browser_get_predictions", {"profile": "p"}))
+    assert isinstance(out, Failed) and out[0].text == "Error: getDomainStats got no answer within 10s", out
+    assert json.loads(out[1].text) == {"retryable": True}, out
+    report = json.loads(asyncio.run(dispatch("browser_smart_cleanup", {"profile": "p", "check_prs": False}))[0].text)
+    assert report["warnings"] == ["no predictions: Error: getDomainStats got no answer within 10s"] and "predicted_disposable" not in report, report
+    assert report["total"] == 2 and "safe_to_close_ids" in report, report
+    print("PASS a failed learning read fails predictions and leaves cleanup without them, with a warning")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,8 @@ export function refSelector(ref) {
 export const targetSelector = p => (p.ref != null ? refSelector(p.ref) : p.selector);
 // What the agent hears when that target isn't on the page
 export const notFound = p => (p.ref != null ? `ref ${p.ref} not found (page changed? read the page again)`
-  : p.byText ? `the element with text "${p.text}" disappeared before the click (the page changed); try again` : `selector not found: ${p.selector}`);
+  : p.byText ? `the element with text "${p.text}" disappeared before the click (the page changed); try again`
+    : `selector not found: ${p.selector}`);
 
 const isolated = (tabId, func, args) => inPage(tabId, func, args, CDP_TIMEOUT_MS, 'ISOLATED');
 
@@ -52,12 +53,19 @@ export async function getPageText(tabId, p = {}) {
   const timeoutMs = clampNumber(p.timeoutMs, 1000, 60000, PAGE_TEXT_TIMEOUT_MS);
   let r;
   try {
-    r = await inPage(tabId, pageText, [{ selector, scope: p.ref != null ? ` (ref ${p.ref})` : ' (selector)', offset, maxChars }], timeoutMs, 'ISOLATED');
+    const scope = p.ref != null ? ` (ref ${p.ref})` : ' (selector)';
+    r = await inPage(tabId, pageText, [{ selector, scope, offset, maxChars }], timeoutMs, 'ISOLATED');
   } catch (e) {
     if (!isTimeout(e)) throw e;
-    return { error: `reading the page text timed out after ${timeoutMs}ms (a big or busy page); pass selector for a smaller part of it, or a larger timeout_ms` };
+    return {
+      error: `reading the page text timed out after ${timeoutMs}ms (a big or busy page); `
+        + 'pass selector for a smaller part of it, or a larger timeout_ms',
+    };
   }
-  if (r?.notFound) return { error: p.ref != null ? notFound(p) : `selector not found: ${selector} (the page has ${r.pageChars} chars without a selector)` };
+  if (r?.notFound) {
+    const why = `selector not found: ${selector} (the page has ${r.pageChars} chars without a selector)`;
+    return { error: p.ref != null ? notFound(p) : why };
+  }
   return r ?? { error: NOT_SCRIPTABLE };
 }
 
@@ -73,24 +81,37 @@ export async function waitFor(tabId, p = {}) {
   const gone = !!p.gone;
   // A timeout that isn't a number (NaN would never be reached, so the poll ran forever) gets the default
   const timeout = clampNumber(p.timeoutMs, 0, WAIT_MAX_MS, 10000);
-  const want = [selector && `selector ${selector}`, text && `text "${text}"`, urlContains && `url containing "${urlContains}"`].filter(Boolean).join(' and ');
+  const want = [selector && `selector ${selector}`, text && `text "${text}"`, urlContains && `url containing "${urlContains}"`]
+    .filter(Boolean).join(' and ');
   const t0 = Date.now();
   const pump = p.paint !== false && await needsFrames(tabId).catch(() => false);
-  let last = {}, painted = false, pumpFailures = 0;
+  // lastError: why the latest poll failed (null once one went through)
+  let last = {}, lastError, painted = false, pumpFailures = 0;
   for (;;) {
     try {
       const url = (await chrome.tabs.get(tabId)).url || '';
       const probe = selector || text ? await isolated(tabId, waitProbe, [{ selector, text }]) : {};
       if (probe?.error) return { error: probe.error };
       last = { ...(probe || {}), ...(urlContains ? { url: url.includes(urlContains) } : {}) };
+      lastError = null;
       // url is never inverted by `gone`: it's a "navigated there" condition
       const ok = (!selector || last.selector === !gone) && (!text || last.text === !gone) && (!urlContains || last.url);
       if (ok) return { ok: true, matched: `${gone ? 'gone: ' : ''}${want}`, elapsedMs: Date.now() - t0, url, painted };
     } catch (e) {
       if (/No tab with id/.test(e.message)) return { error: e.message };
-      // page mid-navigation (frame gone / not yet scriptable): keep polling
+      // page mid-navigation (frame gone / not yet scriptable): keep polling, but keep the reason: a page that never
+      // takes scripts (an error page) fails every poll, and the timeout must say so rather than "not found"
+      lastError = e.message;
     }
-    if (Date.now() - t0 >= timeout) return { error: `timed out after ${timeout}ms waiting for ${gone ? 'gone: ' : ''}${want}`, last, elapsedMs: Date.now() - t0, painted };
+    if (Date.now() - t0 >= timeout) {
+      // Nothing was checked at all: the reason, not just the timeout
+      const unchecked = lastError && !Object.keys(last).length ? `; the page could not be checked: ${lastError}` : '';
+      return {
+        error: `timed out after ${timeout}ms waiting for ${gone ? 'gone: ' : ''}${want}${unchecked}`,
+        last, elapsedMs: Date.now() - t0, painted,
+        ...(lastError ? { lastError } : {}),
+      };
+    }
     // Three pumps in a row that failed (the debugger is refused here): stop asking
     if (pump && pumpFailures < 3) {
       if (await pumpOnce(tabId)) { painted = true; pumpFailures = 0; } else pumpFailures++;
@@ -111,12 +132,25 @@ export async function uploadFiles(tabId, p = {}) {
   try {
     return await withDebugger(tabId, async (cmd) => {
       const r = await cmd('Runtime.evaluate', { expression: `(${uploadTarget})(${JSON.stringify(selector)})`, returnByValue: false });
+      // A page error has no node to set files on: its own message, not CDP's "Object id doesn't reference a Node"
+      if (r.exceptionDetails) {
+        const x = r.exceptionDetails;
+        // The thrown object stays in the page's object table until released, like the input below
+        for (const objectId of new Set([r.result?.objectId, x.exception?.objectId])) {
+          if (objectId) cmd('Runtime.releaseObject', { objectId }).catch(() => {});
+        }
+        return { error: `page script failed: ${(x.exception?.description || x.text || 'unknown error').split('\n')[0]}` };
+      }
       if (r.result.type === 'string') return { error: r.result.value };
-      let which = {};
+      let which;
       try {
         await cmd('DOM.setFileInputFiles', { files: p.paths, objectId: r.result.objectId });
         // Name the input the files went into: with several matching inputs, a wrong pick shows up here, not later
-        which = (await cmd('Runtime.callFunctionOn', { objectId: r.result.objectId, functionDeclaration: String(describeUploadTarget), arguments: [{ value: selector }], returnByValue: true })).result.value || {};
+        const described = await cmd('Runtime.callFunctionOn', {
+          objectId: r.result.objectId, functionDeclaration: String(describeUploadTarget), arguments: [{ value: selector }],
+          returnByValue: true,
+        });
+        which = described.result.value || {};
       } finally {
         cmd('Runtime.releaseObject', { objectId: r.result.objectId }).catch(() => {});
       }
@@ -130,5 +164,6 @@ export async function uploadFiles(tabId, p = {}) {
     return { error: `${reason[0].toUpperCase()}${reason.slice(1)}, and the files are too large for the in-page fallback (700KB total)` };
   }
   const r = await inPage(tabId, setInputFiles, [selector, p.files]);
-  return r === 'ok' ? { ok: true, uploaded: p.files.length, mode: `in-page (${reason})` } : { error: r };
+  // No answer at all is a failure too: { error: undefined } would read as success
+  return r === 'ok' ? { ok: true, uploaded: p.files.length, mode: `in-page (${reason})` } : { error: r || NOT_SCRIPTABLE };
 }

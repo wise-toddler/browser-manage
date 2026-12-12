@@ -18,9 +18,9 @@ import traceback
 import atexit
 import contextlib
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
-# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_host_frames checks they match
+# Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_extension_drift checks they match
 def runtime_dir() -> str:
     """The private per-user dir for the registry, its lock, sockets, host log and default output files."""
     # TAB_MANAGER_DIR is only overridden by tests so they never touch the live hosts
@@ -52,7 +52,7 @@ REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 PENDING_TTL_S = 180
 # Ping the extension this often; registry last_seen moves only on its pong
 HEARTBEAT_S = 30
-# A log past this size is moved to <log>.1 when a host starts (it gets a line per extension message)
+# A log past this size is moved to <log>.1, replacing the older one (it gets a line per extension message, and a host can run for weeks)
 LOG_MAX_BYTES = 5 << 20
 # The browser closes the port on a host-to-extension message over 1MB, cutting off every client of the profile
 MAX_TO_EXTENSION_BYTES = 1 << 20
@@ -66,17 +66,18 @@ SOCK_FALLBACK_ROOT = "/tmp"
 
 
 def log(msg: str) -> None:
-    """Append one line to the log; a log that can't be written never takes the host down."""
-    with contextlib.suppress(OSError), open(LOG_FILE, 'a') as f:
-        f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+    """Append one line to the log (moved to <log>.1 past LOG_MAX_BYTES); a log that can't be written never takes the host down."""
+    with contextlib.suppress(OSError), open(LOG_FILE, 'ab') as f:
+        f.write(f"{time.strftime('%H:%M:%S')} {msg}\n".encode('utf-8', 'replace'))
+        # Every profile's host appends here: only the file this line went to is moved (another host may just have moved it)
+        if f.tell() > LOG_MAX_BYTES and os.stat(LOG_FILE).st_ino == os.fstat(f.fileno()).st_ino:
+            os.replace(LOG_FILE, LOG_FILE + '.1')
 
 
 def tighten_log() -> None:
-    """Keep the log private (0600) and bounded (moved to <log>.1 once past LOG_MAX_BYTES)."""
+    """Keep the log private (0600): one written before the host's umask was set may not be."""
     with contextlib.suppress(OSError):
         os.chmod(LOG_FILE, 0o600)
-        if os.path.getsize(LOG_FILE) > LOG_MAX_BYTES:
-            os.replace(LOG_FILE, LOG_FILE + '.1')
 
 
 def set_nonblocking(fd: int) -> None:
@@ -85,7 +86,7 @@ def set_nonblocking(fd: int) -> None:
     fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
 
 
-def send_message(message: dict) -> bool:
+def send_message(message: dict[str, Any]) -> bool:
     """Send a message to stdout (native messaging protocol); False if it's over the browser's 1MB cap; exit if the port is dead."""
     encoded = json.dumps(message).encode('utf-8')
     if len(encoded) > MAX_TO_EXTENSION_BYTES:
@@ -106,7 +107,7 @@ def profile_name(name: object) -> str | None:
     return clean or None
 
 
-def _edit_registry(fn: Callable[[dict], None]) -> None:
+def _edit_registry(fn: Callable[[dict[str, Any]], None]) -> None:
     """Read-modify-write the registry under an exclusive lock (one host per profile runs concurrently)."""
     with open(REGISTRY_FILE + '.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -138,7 +139,7 @@ class Host:
         # Per-profile socket path (set after identify message), and its inode so exit removes only our own socket
         self.sock_path: str | None = None
         self.sock_ino: int | None = None
-        self.identity: dict | None = None
+        self.identity: dict[str, Any] | None = None
 
         self.sel = selectors.DefaultSelector()
         self.listener: socket.socket | None = None
@@ -168,7 +169,7 @@ class Host:
         except BlockingIOError:
             pass
 
-    def next_message(self) -> dict | None:
+    def next_message(self) -> dict[str, Any] | None:
         """Pop the next complete message from the frame buffer, or None if one hasn't fully arrived yet."""
         if len(self._inbuf) < 4:
             return None
@@ -181,16 +182,16 @@ class Host:
             return None
         raw = bytes(self._inbuf[4:4 + length])
         del self._inbuf[:4 + length]
-        # The head of the raw frame: no re-serializing a multi-MB screenshot reply just to log it
-        log(f"Received message: {raw[:100].decode('utf-8', 'replace')}")
         try:
             message = json.loads(raw.decode('utf-8'))
         except ValueError:
             message = None
         if not isinstance(message, dict):
-            log("Dropped undecodable message")
+            log(f"Dropped undecodable message ({length} bytes)")
             # Not None: the drain loop stops on None and would strand any frames queued behind this one
             return {}
+        # What arrived, not what it holds: replies carry page text, scripts' results and screenshots
+        log(f"Received {message.get('action') or 'reply'} id={message.get('id')!r} ({length} bytes)")
         return message
 
     def set_ipc_paths(self, browser: object, profile: object) -> None:
@@ -249,7 +250,7 @@ class Host:
 
     def update_registry(self, browser: str, profile: str) -> None:
         """Register this profile in the shared registry; a failed write is logged, never fatal."""
-        def put(r: dict) -> None:
+        def put(r: dict[str, Any]) -> None:
             r[f"{browser}-{profile}"] = {"browser": browser, "profile": profile, "name": self.name, "sock": self.sock_path,
                                          "pid": os.getpid(), "last_seen": time.time()}
         try:
@@ -265,7 +266,7 @@ class Host:
         # Only remove our own entry: a newer host for the same profile may already have replaced it
         key = f"{self.identity['browser']}-{self.identity['profile']}"
 
-        def drop(r: dict) -> None:
+        def drop(r: dict[str, Any]) -> None:
             if r.get(key, {}).get('pid') == os.getpid():
                 r.pop(key, None)
         with contextlib.suppress(OSError):
@@ -377,7 +378,7 @@ class Host:
         if self.sel.get_key(conn).events != events:
             self.sel.modify(conn, events, 'client')
 
-    def handle_extension_message(self, message: dict) -> None:
+    def handle_extension_message(self, message: dict[str, Any]) -> None:
         """Route one message from the extension: identify, rename, pong, or a reply to a socket client."""
         mid = message.get('id')
         payload = message.get('payload')

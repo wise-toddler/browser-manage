@@ -23,7 +23,9 @@ const DEVICE_MAX = 16384;
 
 // What's wrong with a requested viewport, or null
 function badViewport(width, height, dpr) {
-  if (![width, height].every(n => Number.isInteger(n) && n >= SIZE_MIN && n <= SIZE_MAX)) return `width and height must be whole CSS px in ${SIZE_MIN}..${SIZE_MAX}`;
+  if (![width, height].every(n => Number.isInteger(n) && n >= SIZE_MIN && n <= SIZE_MAX)) {
+    return `width and height must be whole CSS px in ${SIZE_MIN}..${SIZE_MAX}`;
+  }
   if (!(typeof dpr === 'number' && dpr >= DPR_MIN && dpr <= DPR_MAX)) return `dpr must be ${DPR_MIN}..${DPR_MAX}`;
   if (width * dpr > DEVICE_MAX || height * dpr > DEVICE_MAX) return `width x dpr and height x dpr must stay within ${DEVICE_MAX} device px`;
   return null;
@@ -61,7 +63,8 @@ async function applyViewport(tabId, p) {
     if (!current) await pin(tabId, 'viewport');
     try {
       const measured = await withDebugger(tabId, async cmd => {
-        await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: v.mobile, screenWidth: width, screenHeight: height });
+        await cmd('Emulation.setDeviceMetricsOverride',
+          { width, height, deviceScaleFactor: dpr, mobile: v.mobile, screenWidth: width, screenHeight: height });
         await cmd('Emulation.setTouchEmulationEnabled', v.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
         return measure(cmd);
       });
