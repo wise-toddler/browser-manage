@@ -102,7 +102,9 @@ async def browser_read_network(args: dict) -> list:
         return fail(err)
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
                "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "requestId": args.get("request_id")}
-    out_path, overwrite = (args.get("out_path") if args.get("request_id") else None), bool(args.get("overwrite"))
+    out_path, overwrite = args.get("out_path"), bool(args.get("overwrite"))
+    if out_path and not args.get("request_id"):
+        return fail("Error: out_path needs request_id (it writes one response body; list requests without out_path to find its id)")
     if out_path and (err := out_path_error(out_path, overwrite)):
         return fail(err)
     r = send_extension_command("readNetwork", {**payload, "full": bool(out_path)}, timeout=ACTION_TIMEOUT_S + (TRANSFER_S if out_path else 0), profile=args.get("profile"))

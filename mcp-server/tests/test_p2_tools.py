@@ -301,11 +301,16 @@ def test_debug_output():
     assert "Note: Capture started just now" in t and "r1  GET    500" in t and "2.0KB" in t and "120ms" in t, t
     t = texts(run("browser_read_network", {"tab_id": 1, "request_id": "r1"}))[0]
     assert t.startswith("500 application/json https://t/api (13 chars)") and t.endswith('{"err":"bad"}'), t
+    # out_path writes one response body: without request_id it is an error, never a success that wrote nothing
+    n, p = len(CALLS), os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "net.json")
+    out = run("browser_read_network", {"tab_id": 1, "out_path": p})
+    assert isinstance(out, tools.Failed) and texts(out)[0].startswith("Error: out_path needs request_id"), texts(out)
+    assert len(CALLS) == n and not os.path.exists(p), CALLS[n:]
     assert texts(run("browser_debug", {"tab_id": 13, "action": "start"}))[0].startswith("Error: Console/network capture needs the debugger")
     assert json.loads(texts(run("browser_debug", {"tab_id": 1, "action": "start", "reload": True}))[0]) == {"capturing": True, "started": True}
     sent = [c for c in CALLS if c[0] == "debugCapture"][-1][1]
     assert sent == {"tabId": 1, "mode": "start", "reload": True, "durationMs": 0}, sent
-    print("PASS debug tools: console/network formatting, body view, blocked-tab error, start payload")
+    print("PASS debug tools: console/network formatting, body view, out_path without request_id refused, blocked-tab error, start payload")
 
 
 def test_run_script_raw():
