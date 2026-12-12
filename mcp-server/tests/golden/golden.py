@@ -234,9 +234,9 @@ def content_json(content: Any) -> list[Any]:
 
 
 def _round(value: Any) -> Any:
-    """Floats rounded to 6 places, so IPC waits computed in another order still compare equal."""
-    if isinstance(value, float):
-        return round(value, 6)
+    """Every number (not a bool) as a float rounded to 6 places: waits compare by value (80 == 80.0), in any summing order."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return round(float(value), 6)
     if isinstance(value, list):
         return [_round(v) for v in value]
     if isinstance(value, dict):
