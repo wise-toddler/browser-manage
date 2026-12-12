@@ -1,13 +1,14 @@
 // Record the extension goldens on BASE (spec §4.2b) into extension/test/golden/<action>.json, or check that BASE still
 // replays them (--verify): the recorder's self-check.
 // Usage: nice -n 15 node extension/test/harness/record-base.mjs [--verify] [--only <name part>]
+// (--only re-records the matching cases into their files, by name; every other case stays as it is)
 // Each case runs BASE's dispatch (extension/src/main.js) on FakeChrome in a child process of its own (golden.mjs --run),
 // on the virtual clock. Scenario sets: browser_action's 83 scenarios from the v3.4 rewrite's differential harness (B's,
 // tmp-rw/b/diff/diff.mjs, verbatim), the cross-reviewer's further cases (xreview-rewrite.md "Behaviour checks",
 // rebuilt from its list) - both in the three debugger variants (present, none, foreign frame) - and at least three per
 // action (happy, failure, odd input) plus every dispatch guard. Never touches a browser.
 import console from 'node:console';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -444,10 +445,15 @@ function record(only) {
     if (!byGroup.has(group)) byGroup.set(group, []);
     byGroup.get(group).push({ ...rest, expect });
   });
+  // A full recording replaces every file; --only re-records just its cases, merged into the files by name (the others stay)
   if (!only) rmSync(GOLDEN_DIR, { recursive: true, force: true });
   mkdirSync(GOLDEN_DIR, { recursive: true });
-  for (const [group, cases] of byGroup) {
-    writeFileSync(join(GOLDEN_DIR, `${group}.json`), `${JSON.stringify({ action: group, cases }, null, 1)}\n`);
+  for (const [group, fresh] of byGroup) {
+    const path = join(GOLDEN_DIR, `${group}.json`);
+    const kept = only && existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).cases : [];
+    const byName = new Map(fresh.map(c => [c.name, c]));
+    const cases = [...kept.map(c => byName.get(c.name) ?? c), ...fresh.filter(c => !kept.some(k => k.name === c.name))];
+    writeFileSync(path, `${JSON.stringify({ action: group, cases }, null, 1)}\n`);
   }
   rmSync(tmp, { recursive: true, force: true });
   console.log(`wrote ${list.length - crashed.length} cases in ${byGroup.size} files (${crashed.length} crashed)`);
