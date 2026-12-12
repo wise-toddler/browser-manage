@@ -30,7 +30,7 @@ const EXT = resolve(HERE, '../..');
 const CHANNELS = ['cdpVisible', 'cdpHidden', 'dom'];
 const VARIANT = { cdpVisible: 'present', cdpHidden: 'present', dom: 'none' };
 // Markers that must never reach a log line (PV3): one typed into a field, one only on the page
-const TYPED_MARK = 'pv3-typed-7f3a', PAGE_MARK = 'pv3-page-5e1c';
+const TYPED_MARK = 'pv3-typed-7f3a', PAGE_MARK = 'pv3-page-5e1c', CAPTURE_PROBE = 'pv3-console-capture-probe';
 // Ceilings (a busy runner is slow): an effect shows up within EFFECT_MS; a channel's run ends within CHILD_MS
 const EFFECT_MS = 3000, STABLE_MS = 150, CHILD_MS = 150000, WORKER_START_MS = 300, WAIT = 600;
 
@@ -181,6 +181,7 @@ async function child(channel) {
   const visibility = await page.eval('document.visibilityState');
   const bridge = bridgeChrome(cdp, page, { variant: VARIANT[channel], active: false });
   const logLines = captureConsole();
+  console.log(CAPTURE_PROBE); // proves the capture sees the worker's console
   const { dispatch, module } = await loadDispatch();
   await sleep(WORKER_START_MS); // worker start: debugger reconcile, tracking load, native identify
   const native = { source: 'native' };
@@ -291,7 +292,9 @@ async function parent() {
     check('[FO2] no channel focused the tab: no tabs.update({active}), windows.update({focused}), Page.bringToFront or Target.activateTarget',
       CHANNELS.flatMap(ch => (runs[ch].focusCalls ?? []).map(f => `${ch}: ${f}`)));
     check('[PV3] the worker\'s console never carried typed text or page text during the sweep',
-      CHANNELS.flatMap(ch => (runs[ch].logLines ?? []).filter(l => l.includes(TYPED_MARK) || l.includes(PAGE_MARK)).map(l => `${ch}: ${l.slice(0, 200)}`)));
+      CHANNELS.flatMap(ch => [
+        ...(runs[ch].logLines?.includes(CAPTURE_PROBE) ? [] : [`${ch}: the console capture saw nothing (no probe line)`]),
+        ...(runs[ch].logLines ?? []).filter(l => l.includes(TYPED_MARK) || l.includes(PAGE_MARK)).map(l => `${ch}: ${l.slice(0, 200)}`)]));
   } finally {
     chrome.close();
   }

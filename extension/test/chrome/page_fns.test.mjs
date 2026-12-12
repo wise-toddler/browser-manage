@@ -167,10 +167,9 @@ try {
     assert.strictEqual(await page.eval('typeof window.__ps3d'), 'undefined');
   });
 
-  await check('[W1] wait_for text and click text= match the same way (one matcher): they agree on every pair', async () => {
+  // Whether wait_for's probe and click text= agree on each [page text, needle] pair: the disagreements
+  const disagreements = async pairs => {
     await page.goto(`${base}/w1`);
-    const pairs = [['Unsaved changes', 'Saved'], ['Unsaved changes', 'saved'], ['Save   draft', 'save draft'], ['SAVE', 'save'],
-      ['save', 'SAVE'], ['0 errors found', 'Error'], ['Résumé ready', 'résumé'], ['line one\n  line two', 'one line'], ['Open', 'Opened']];
     const disagree = [];
     for (const [text, needle] of pairs) {
       await page.eval(`document.getElementById('w1').textContent = ${JSON.stringify(text)}, 1`);
@@ -180,13 +179,27 @@ try {
       const waits = !!probe?.text, clicks = !!mark && !mark.error;
       if (waits !== clicks) disagree.push(`${JSON.stringify(needle)} on ${JSON.stringify(text)}: wait_for ${waits}, click text= ${clicks}`);
     }
-    assert.deepStrictEqual(disagree, []);
+    return disagree;
+  };
+  await check('[W1] wait_for text and click text= match the same way (one matcher): lower-case needles, whitespace, accents', async () => {
+    assert.deepStrictEqual(await disagreements([['Unsaved changes', 'saved'], ['Save   draft', 'save draft'], ['SAVE', 'save'],
+      ['Résumé ready', 'résumé'], ['line one\n  line two', 'one line'], ['Open', 'opened'], ['Download Invoice', 'invoice']]), []);
+  });
+  await check('[W1] wait_for text and click text= match the same way (one matcher): needles with capitals', async () => {
+    assert.deepStrictEqual(await disagreements([['Unsaved changes', 'Saved'], ['save', 'SAVE'], ['0 errors found', 'Error'],
+      ['Save draft', 'Save Draft']]), []);
   });
 
   await check('page_fns.py: every server/ function source parses in a real page as a function of its own name', async () => {
     assert(existsSync(PAGE_FNS), 'no mcp-server/browser_manage/gen/page_fns.py: run node scripts/gen/page.mjs');
-    const py = 'import json, runpy, sys\ng = runpy.run_path(sys.argv[1])\n'
-      + 'print(json.dumps({k: v for k, v in g.items() if isinstance(v, str) and not k.startswith("__")}))';
+    // Its str constants and the str values of its dicts and lists (SOURCES), as Python reads them
+    const py = 'import json, runpy, sys\ng = runpy.run_path(sys.argv[1])\nout = []\n'
+      + 'for k, v in g.items():\n'
+      + '    if k.startswith("__"): continue\n'
+      + '    if isinstance(v, str): out.append(v)\n'
+      + '    elif isinstance(v, dict): out.extend(b for b in v.values() if isinstance(b, str))\n'
+      + '    elif isinstance(v, (list, tuple)): out.extend(b for b in v if isinstance(b, str))\n'
+      + 'print(json.dumps(out))';
     const r = spawnSync(PYTHON, ['-I', '-c', py, PAGE_FNS], { encoding: 'utf8' });
     assert.strictEqual(r.status, 0, r.stderr);
     const sources = Object.values(JSON.parse(r.stdout)).filter(v => /^(async\s+)?function\s*[\w$]+\s*\(/.test(v));

@@ -79,10 +79,16 @@ function selfContainedProblems(name, src, helpers) {
   if (foreign.length) bad.push(`${name}'s helper block declares ${foreign.join(', ')}, not a page-src/lib helper`);
   return bad;
 }
-// page_fns.py's string constants, read by Python itself: { NAME: value }
+// page_fns.py's strings, read by Python itself: its str constants, and the str values of its dicts and lists, as
+// { name: value } (a dict's entries by their key)
 function pyStrings(file) {
-  const py = 'import json, runpy, sys\ng = runpy.run_path(sys.argv[1])\n'
-    + 'print(json.dumps({k: v for k, v in g.items() if isinstance(v, str) and not k.startswith("__")}))';
+  const py = 'import json, runpy, sys\ng = runpy.run_path(sys.argv[1])\nout = {}\n'
+    + 'for k, v in g.items():\n'
+    + '    if k.startswith("__"): continue\n'
+    + '    if isinstance(v, str): out[k] = v\n'
+    + '    elif isinstance(v, dict): out.update({str(a): b for a, b in v.items() if isinstance(b, str)})\n'
+    + '    elif isinstance(v, (list, tuple)): out.update({k + str(i): b for i, b in enumerate(v) if isinstance(b, str)})\n'
+    + 'print(json.dumps(out))';
   const r = spawnSync(PYTHON, ['-I', '-c', py, file], { encoding: 'utf8' });
   assert.strictEqual(r.status, 0, `${PYTHON} could not load ${file}: ${r.stderr}`);
   return JSON.parse(r.stdout);
@@ -171,6 +177,22 @@ await check(`${PAGE_FNS}: GENERATED header, Python 3.9 syntax, one self-containe
     bad.push(...selfContainedProblems(name, src, helpers));
   }
   assert.deepStrictEqual(bad, []);
+});
+
+await check(`${PAGE_FNS}: js_call(name, *args) is (source)(JSON-encoded args): no JS built from strings (§3.4, D7)`, () => {
+  const file = join(ROOT, PAGE_FNS);
+  const sources = new Map(fnSources(pyStrings(file)).map(s => [fnName(s), s]));
+  const [name, src] = [...sources][0] ?? [];
+  assert(name, 'page_fns.py holds no function source');
+  const args = [1, 'a"b\\c</script>\'', null, { k: ['é', '\u2028', '${x}'] }, true, -2.5];
+  const py = 'import json, runpy, sys\ng = runpy.run_path(sys.argv[1])\nprint(json.dumps(g["js_call"](sys.argv[2], *json.loads(sys.argv[3]))))';
+  const r = spawnSync(PYTHON, ['-I', '-c', py, file, name, JSON.stringify(args)], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, `js_call failed: ${r.stderr}`);
+  const code = JSON.parse(r.stdout);
+  const head = `(${src})(`;
+  assert(code.startsWith(head) && code.endsWith(')'), `js_call(${name}, ...) is not (its source)(args):\n${code.slice(0, 300)}`);
+  assert.deepStrictEqual(JSON.parse(`[${code.slice(head.length, -1)}]`), args);
+  new Function(code); // compiles as a script (never run: the function would touch a page)
 });
 
 // --- §1.3 on in-memory sources (BASE's fixture: the grammar is unchanged) ---
