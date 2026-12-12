@@ -193,9 +193,13 @@ export function recordSurvived(domain) {
  * @param {string} domain
  */
 function domainStats(stats, domain) {
-  stats[domain] ||= {
-    totalClosed: 0, totalKept: 0, totalOpened: 0, avgLifespanMinutes: 0, avgActivations: 0, avgFocusMs: 0,
-    decisionCount: 0,
-  };
+  // An own entry even for a host named like an Object.prototype key (`__proto__`), never the shared prototype
+  if (!Object.hasOwn(stats, domain)) {
+    const empty = {
+      totalClosed: 0, totalKept: 0, totalOpened: 0, avgLifespanMinutes: 0, avgActivations: 0, avgFocusMs: 0,
+      decisionCount: 0,
+    };
+    Object.defineProperty(stats, domain, { value: empty, enumerable: true, writable: true, configurable: true });
+  }
   return stats[domain];
 }

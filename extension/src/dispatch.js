@@ -119,11 +119,13 @@ export function createDispatch(actions) {
    */
   return async function dispatch(action, payload = {}, ctx = { source: 'native' }) {
     try {
+      // Fail closed: a caller that isn't the popup gets every agent gate, whatever else its ctx says
+      const caller = ctx?.source === 'popup' ? ctx : { ...ctx, source: 'native' };
       const entry = Object.hasOwn(actions, action) ? actions[action] : null;
-      const refused = entry ? await guards(entry, payload, ctx) : fail(`Unknown action: ${action}`);
+      const refused = entry ? await guards(entry, payload, caller) : fail(`Unknown action: ${action}`);
       if (refused || !entry) return toWire(refused);
       const loaded = await ensureLoadedFor(action, payload);
-      return normalize(action, await entry.run(payload, ctx), loaded);
+      return normalize(action, await entry.run(payload, caller), loaded);
     } catch (err) {
       return toWire(classify(err, action));
     }

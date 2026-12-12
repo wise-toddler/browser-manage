@@ -518,10 +518,13 @@ through `src/dispatch.js` alone. BASE's replay (`node extension/golden.test.mjs`
   `tracking/{state,listeners}.js`); `upload.js` `uploadFiles`.
 
 **Decisions (BASE kept unless said).**
-1. Two files outside the WS2 row, both new (no other workstream's file changed): `platform/runtime.js`
+1. Two new files outside the WS2 row: `platform/runtime.js`
    (`reloadExtensionSoon(ms)`: features may not touch `chrome.*`, and no platform module owned `chrome.runtime.reload`)
    and `services/evaluate.js` (`runScriptCapped`, the `scriptAllowlist`/`scriptLog` keys: run_script's path, which
-   download's page mode shares; L2 is where a mechanism two features share lives).
+   download's page mode shares; L2 is where a mechanism two features share lives). Changed outside the row:
+   `contract/rules.json` (`scroll`, item 5) and its generated files, WS0's `extension/golden.test.mjs`
+   (`BM_DISPATCH=rewrite`), and from the cross-review: `platform/store.js` (`fresh` reads, item 14),
+   `dispatch.js`'s caller rule (item 14).
 2. Focus (§3.6, AC4): dispatch applies an action's own trait only; the browser_action pipeline applies the sub-action
    trait (`activate`) right after validation, where BASE checked it. Dispatch can't use `wantsFocus('action', …)`: that
    would refuse an activate before its arguments were validated.
@@ -532,7 +535,7 @@ through `src/dispatch.js` alone. BASE's replay (`node extension/golden.test.mjs`
    instead, so a slip shows up as a golden difference.
 5. Page answers `{error, ...}` become Failures with their fields in order (`toFailure`). One BASE answer has a field
    outside `rules.failureFields`: find with a whitespace-only query answers `{url, title, scroll, error: 'query is
-   empty'}` from the page. `scroll` is in `rules.failureFields` (added at integration), so the answer keeps BASE's
+   empty'}` from the page. `scroll` is in `rules.failureFields` (WS2 added it), so the answer keeps BASE's
    wire. No golden reaches it.
 6. Import order: `registry.js` imports the features in the order BASE's `main.js` loaded those modules, so import-time
    listeners register in BASE's order (tabs.onRemoved: tracking, debug capture, handles).
@@ -554,6 +557,13 @@ through `src/dispatch.js` alone. BASE's replay (`node extension/golden.test.mjs`
     fixed both (ba29a37). WS2's files are clean.
 13. SE2's one exception: `services/evaluate.js`'s `asFunctionBody` wraps run_script's caller code in an async
     function with a template literal, as BASE did; the string is the caller's own code, no data is spliced into it.
+14. Cross-review fixes (each also in BASE; tests in `features-review.test.mjs`): a tab on host `__proto__` gets its
+    own domain stats instead of writing Object.prototype; the handle listeners wait for the startup read, so the
+    tab event that wakes the worker moves a bound handle; one name's `tabHandle` gets run one after another (two at
+    once opened two tabs); dispatch treats any caller but the popup as native (a ctx without `source` skipped the
+    focus gate); the script allowlist is read from storage on every run (`key(..., { fresh: true })`), as BASE did,
+    so a domain the user just removed is refused before the popup's change event arrives; the host re-check after
+    the frozen-tab probe runs only when the tab was woken (BASE's call count otherwise).
 
 **For WS7.** The swap points the manifest at `src/worker.js` (module) and `popup/popup.html`; `golden.test.mjs`'s
 default target becomes `rewrite` (or BASE's main.js is deleted and `BM_DISPATCH=rewrite` is the run); the `CHANGED`

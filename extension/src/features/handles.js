@@ -7,6 +7,7 @@
 // URL, then its match (HD1). Resolving a name for another tool never opens a tab; browser_tab opens one, always in the
 // background.
 import { LIMITS, MAX_HANDLES, RULES } from '../gen/contract.js';
+import { serialByKey } from '../core/async.js';
 import { fail, isFailure, messageOf } from '../core/errors.js';
 import { clampTo } from '../core/numbers.js';
 import { currentUrl } from '../core/urls.js';
@@ -66,6 +67,7 @@ function globMatcher(match) {
 // Tab ids bound in this browser session, so the frequent onUpdated events skip storage for every other tab
 /** @type {Set<number>} */
 let bound = new Set();
+const perName = serialByKey();
 /**
  * @param {Handles} all
  * @param {string} boot
@@ -196,7 +198,8 @@ export async function tabHandle(p) {
     return { name, forgotten };
   }
   if (op !== 'get') return fail(`unknown op ${JSON.stringify(op)} (get, list, forget)`);
-  return getHandle(name, p);
+  // Two gets for a new name at once would both open a tab: one name's gets run one after another
+  return perName(name, () => getHandle(name, p));
 }
 
 /**
@@ -443,11 +446,14 @@ export async function addHandles(rows) {
  * @param {(h: Handle) => void} fn
  */
 function onBoundTab(tabId, fn) {
-  if (!bound.has(tabId)) return;
-  update(async all => {
-    const boot = await bootId();
-    for (const h of Object.values(all)) if (h.tabId === tabId && h.boot === boot) fn(h);
-  }).catch(e => console.warn('tab handle update failed:', messageOf(e)));
+  // After the startup read: the event that wakes the worker arrives before it
+  boundReady.then(() => {
+    if (!bound.has(tabId)) return;
+    update(async all => {
+      const boot = await bootId();
+      for (const h of Object.values(all)) if (h.tabId === tabId && h.boot === boot) fn(h);
+    }).catch(e => console.warn('tab handle update failed:', messageOf(e)));
+  });
 }
 // A tab the browser replaced (prerender, discard) takes its handles along; a closed tab leaves them with only their
 // last URL; a bound tab's navigations update that last URL (what finds the tab after a restart)
@@ -458,5 +464,5 @@ onTabEvent('updated', (/** @type {number} */ tabId, /** @type {{ url?: string }}
   if (info.url) onBoundTab(tabId, h => { h.lastUrl = info.url; });
 });
 // Worker start: the bound set from storage (every write keeps it current after that)
-Promise.all([bootId(), readAll()])
+const boundReady = Promise.all([bootId(), readAll()])
   .then(([boot, all]) => { bound = boundIn(all, boot); }, e => console.warn('tab handles unreadable:', messageOf(e)));

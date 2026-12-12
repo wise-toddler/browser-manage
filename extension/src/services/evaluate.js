@@ -53,8 +53,9 @@ const THROTTLE_HINT = ' Pass timeout_ms (up to 60000) for slow work such as fetc
   + 'throttle timers (setTimeout fires at most once a second, about once a minute after ~5 min hidden), so avoid '
   + 'sleeps/timeouts in hidden-tab scripts.';
 
-// Read without validate: a corrupt allowlist reaches hostAllowed and allows nothing (AL2); a missing one is the default
-export const allowlist = key('scriptAllowlist', { fallback: SCRIPT_ALLOWLIST_DEFAULT });
+// Read without validate: a corrupt allowlist reaches hostAllowed and allows nothing (AL2); a missing one is the default.
+// Fresh: a domain the user just removed in the popup is refused at once, as BASE read storage on every run
+export const allowlist = key('scriptAllowlist', { fallback: SCRIPT_ALLOWLIST_DEFAULT, fresh: true });
 export const scriptLog = key('scriptLog', { fallback: [] });
 
 /**
@@ -226,7 +227,7 @@ function evalWithDebugger(tabId, code, run) {
     await recheckHost(cmd, run);
     const woke = await wakeIfFrozen(tabId, cmd);
     if (isFailure(woke)) return woke;
-    await recheckHost(cmd, run);
+    if (woke) await recheckHost(cmd, run);
     const out = await scriptOutcome(tabId, cmd, code, run);
     return woke && !isFailure(out) ? { ...out, woke: WOKE } : out;
   });
