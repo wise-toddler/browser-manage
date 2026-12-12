@@ -4,6 +4,24 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (`tests/test_contract.py`
 checks the manifest's version has a section here, and the release workflow checks the tag matches the manifest).
 
+## Unreleased
+
+- Extension fixes from the 3.4.0 re-score: `run_script`'s no-debugger fallback retries only parse errors, so a script
+  never runs twice and a runtime error is reported as itself (an empty page answer is an error too); `type clear=true`
+  replaces the text on the DOM fallback; `action=dialog` reports what answering changed (against the page before the
+  action that raised the dialog) instead of `unknown`; a bare modifier key (`Shift`, `Ctrl`, `Cmd`, `Option`) sends its
+  real DOM key, code, key code and modifier bit; a visible-tab click sends no release after its press's dialog is
+  answered; `wait_for text`/`expect_text` match like `click text=` (case and whitespace ignored; text nodes of a tab
+  that never painted); upload's `matches` counts open shadow roots; `clear=true` on console/network reads resets
+  `dropped`; tracked tab history from another browser session carries over only to a tab still on its domain.
+- Popup: favicons are each tab's own (no host goes to Google's favicon service); the Disposable view uses the server's
+  cold start (30 decisions) and threshold, both in `shared.js` and drift-checked.
+- The extension's `getTabMetrics` action is gone (nothing called it).
+- One action contract: `extension/contract.json` holds every action's `inPage`, `readOnly` and `keys`; the worker reads
+  it through the generated `src/contract.js` (`node scripts/gen-contract.mjs`), `ipc.py` loads it for
+  `READ_ONLY_ACTIONS`/`IN_PAGE_ACTIONS`, and the drift and contract tests no longer parse main.js for them.
+  `read.js` split: target helpers in `target.js`, the upload step in `upload.js`.
+
 ## 3.4.0 (2026-12-12)
 
 - Rewrite of the three modules reviewers kept marking down, with code and tests by separate agents and a cross-review; the
