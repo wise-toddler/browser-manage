@@ -110,7 +110,9 @@ def main():
     assert re.search(r'^\[tool\.hatch\.version\]\npath = "\.\./extension/manifest\.json"$', pyproject, re.M), "hatch must read the manifest"
     installed = importlib.metadata.version("browser-tabs-mcp")
     assert installed == manifest, f"installed browser-tabs-mcp {installed} != manifest {manifest}"
-    print(f"PASS version {manifest} lives only in manifest.json; pyproject reads it dynamically")
+    # A release bumps the manifest and gives the version its CHANGELOG section (the release workflow checks the tag)
+    assert re.search(rf"^## {re.escape(manifest)} \(\d{{4}}-\d\d-\d\d\)$", read("CHANGELOG.md"), re.M), f"CHANGELOG.md has no '## {manifest} (YYYY-MM-DD)' section"
+    print(f"PASS version {manifest} lives only in manifest.json; pyproject reads it dynamically; CHANGELOG.md has its section")
 
 
 if __name__ == "__main__":
