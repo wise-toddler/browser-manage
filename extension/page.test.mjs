@@ -339,6 +339,12 @@ try {
   assert.deepStrictEqual([r.ok, r.target, r.matches], [true, 'input[data-testid="dlgFile"] (in dialog)', 2], JSON.stringify(r));
   assert.strictEqual(await evaluate("document.getElementById('dfile').files.length"), 1);
   assert.match((await uploadFiles(TAB, { selector: '#nope', paths: [f1] })).error, /no element matches #nope/);
+  // An invalid selector says so, on both paths (not CDP's "Object id doesn't reference a Node")
+  assert.match((await uploadFiles(TAB, { selector: '##f', paths: [f1] })).error, /^bad selector: .*'##f' is not a valid selector/);
+  block(true);
+  r = await uploadFiles(TAB, { selector: '##f', paths: [f1], files: [{ name: 'c.txt', type: 'text/plain', b64: 'eA==' }] });
+  block(false);
+  assert.match(r.error, /^bad selector: .*'##f' is not a valid selector/, JSON.stringify(r));
 
   // wait_for (page adds #late at 1.2s, removes #spinner at 1.5s; timings are from page load)
   r = await waitFor(TAB, { selector: '#late', timeoutMs: 5000 }); assert(r.ok, JSON.stringify(r));

@@ -122,6 +122,11 @@ export async function uploadFiles(tabId, p = {}) {
   try {
     return await withDebugger(tabId, async (cmd) => {
       const r = await cmd('Runtime.evaluate', { expression: `(${uploadTarget})(${JSON.stringify(selector)})`, returnByValue: false });
+      // A page error has no node to set files on: its own message, not CDP's "Object id doesn't reference a Node"
+      if (r.exceptionDetails) {
+        const x = r.exceptionDetails;
+        return { error: `page script failed: ${(x.exception?.description || x.text || 'unknown error').split('\n')[0]}` };
+      }
       if (r.result.type === 'string') return { error: r.result.value };
       let which = {};
       try {

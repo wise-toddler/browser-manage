@@ -657,7 +657,8 @@ export function uploadTarget(sel) {
     for (const x of root.querySelectorAll('*')) if (x.shadowRoot) deepAll(q, x.shadowRoot, out);
     return out;
   };
-  const all = deepAll(sel);
+  let all;
+  try { all = deepAll(sel); } catch (e) { return `bad selector: ${e.message}`; }
   if (!all.length) return `no element matches ${sel}`;
   const inputs = all.filter(x => x.tagName === 'INPUT' && x.type === 'file');
   if (!inputs.length) { const el = all[0]; return `element is <${el.tagName.toLowerCase()}${el.type ? ` type=${el.type}` : ''}>, not a file input`; }
@@ -682,7 +683,8 @@ export function setInputFiles(sel, files) {
     for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
     return null;
   };
-  const el = deepQuery(sel);
+  let el;
+  try { el = deepQuery(sel); } catch (e) { return `bad selector: ${e.message}`; }
   if (!el) return `no element matches ${sel}`;
   if (el.tagName !== 'INPUT' || el.type !== 'file') return 'not a file input';
   const dt = new DataTransfer();
