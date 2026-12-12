@@ -224,8 +224,9 @@ A failing file doesn't stop the run: every failure is listed at the end. `SKIP_T
 under `$TMPDIR`, removed at the end. No GNU coreutils needed: without `timeout` the script bounds each test with a perl watchdog.
 `COVERAGE=1 scripts/test.sh py` runs the Python tests under coverage.py with branch coverage (host.py and server.py
 subprocesses included) and prints the report; CI does this on Python 3.13, with the floor in `mcp-server/.coveragerc`.
-`COVERAGE=1` with `js` or `chrome` prints a c8 report of `extension/src` and the popup (no floor; page.js runs inside
-Chrome, so node doesn't see it). Every ESLint finding fails the lint target: none is suppressed.
+`COVERAGE=1` with `js` or `chrome` prints a c8 report of `extension/src` and the popup, without page.js (it runs inside
+Chrome's tabs, where node doesn't see it; page.test covers it there); `js` fails under its floor (lines 90%, branches 80%,
+functions 88%, in test.sh; CI's node-unit job). Every ESLint finding fails the lint target: none is suppressed.
 
 In-page functions (the ones serialized into tabs) are written in `extension/page-src/`, shared helpers once in
 `page-src/lib/`. `node scripts/gen-page.mjs` writes `extension/src/page.js` from them, each function with the helpers it
