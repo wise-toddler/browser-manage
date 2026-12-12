@@ -99,11 +99,9 @@ function usesIn(item, names) {
   return found;
 }
 
-// page.js's text, with how many functions it holds and how many helper copies went into them
-function build({ lib, entries }) {
-  const libFiles = lib.map(f => parseFile(f, true));
-  const entryFiles = entries.map(f => parseFile(f, false));
-  const helpers = new Map();
+// Items by name, in file order: lib's helpers and the entries; every name defined once
+function index(libFiles, entryFiles) {
+  const helpers = new Map(), fns = new Map();
   for (const { items } of libFiles) {
     for (const it of items) {
       const prev = helpers.get(it.name);
@@ -111,8 +109,6 @@ function build({ lib, entries }) {
       helpers.set(it.name, it);
     }
   }
-  const order = [...helpers.keys()];
-  const fns = new Map();
   for (const { items } of entryFiles) {
     for (const it of items) {
       const helper = helpers.get(it.name);
@@ -125,33 +121,48 @@ function build({ lib, entries }) {
   for (const { file, imports } of [...libFiles, ...entryFiles]) {
     for (const imp of imports) for (const name of imp.names) if (!helpers.has(name)) fail(file, imp.line, `unknown helper ${name}`);
   }
-  // Each helper's own helpers, all defined before it (so copies in lib order never use a later one)
+  return { helpers, fns };
+}
+
+// Each helper's own helpers, all defined before it (so copies in lib order never use a later one)
+function helperDeps(helpers) {
+  const order = [...helpers.keys()];
   const deps = new Map();
   order.forEach((name, at) => {
     const uses = usesIn(helpers.get(name), order.filter(n => n !== name));
     for (const u of uses) if (order.indexOf(u.name) > at) fail(helpers.get(name).file, u.line, `${name} uses ${u.name}, which is defined later`);
     deps.set(name, uses.map(u => u.name));
   });
-  let copies = 0;
-  const blocks = [...fns.values()].map(fn => {
-    const used = new Set();
-    const visit = name => { if (!used.has(name)) { used.add(name); deps.get(name).forEach(visit); } };
-    usesIn(fn, order).forEach(u => visit(u.name));
-    const copied = order.filter(n => used.has(n));
-    for (const name of copied) {
-      const re = declOf(name);
-      const k = fn.lines.findIndex(l => !isComment(l) && re.test(l));
-      if (k >= 0) fail(fn.file, fn.line + k, `${fn.name} declares ${name}, a shared helper it also uses`);
-    }
-    if (!copied.length) return [...fn.comments, ...fn.lines].join('\n');
-    copies += copied.length;
-    const helperLines = copied.flatMap(name => {
-      const h = helpers.get(name);
-      return [...h.comments, h.lines[0].replace(/^export /, ''), ...h.lines.slice(1)].map(l => (isBlank(l) ? l : '  ' + l));
-    });
-    return [...fn.comments, fn.lines[0], HELPERS_BEGIN, ...helperLines, HELPERS_END, ...fn.lines.slice(1)].join('\n');
+  return deps;
+}
+
+// An entry as page.js holds it, and how many helpers went into it: the ones it uses and theirs, in lib order
+function entryBlock(fn, helpers, deps) {
+  const used = new Set();
+  const visit = name => { if (!used.has(name)) { used.add(name); deps.get(name).forEach(visit); } };
+  usesIn(fn, [...helpers.keys()]).forEach(u => visit(u.name));
+  const copied = [...helpers.keys()].filter(n => used.has(n));
+  for (const name of copied) {
+    const re = declOf(name);
+    const k = fn.lines.findIndex(l => !isComment(l) && re.test(l));
+    if (k >= 0) fail(fn.file, fn.line + k, `${fn.name} declares ${name}, a shared helper it also uses`);
+  }
+  if (!copied.length) return { text: [...fn.comments, ...fn.lines].join('\n'), copies: 0 };
+  const helperLines = copied.flatMap(name => {
+    const h = helpers.get(name);
+    return [...h.comments, h.lines[0].replace(/^export /, ''), ...h.lines.slice(1)].map(l => (isBlank(l) ? l : '  ' + l));
   });
-  return { text: [HEADER.join('\n'), ...blocks].join('\n\n') + '\n', functions: fns.size, copies };
+  const lines = [...fn.comments, fn.lines[0], HELPERS_BEGIN, ...helperLines, HELPERS_END, ...fn.lines.slice(1)];
+  return { text: lines.join('\n'), copies: copied.length };
+}
+
+// page.js's text, with how many functions it holds and how many helper copies went into them
+function build({ lib, entries }) {
+  const { helpers, fns } = index(lib.map(f => parseFile(f, true)), entries.map(f => parseFile(f, false)));
+  const deps = helperDeps(helpers);
+  const blocks = [...fns.values()].map(fn => entryBlock(fn, helpers, deps));
+  const text = [HEADER.join('\n'), ...blocks.map(b => b.text)].join('\n\n') + '\n';
+  return { text, functions: fns.size, copies: blocks.reduce((n, b) => n + b.copies, 0) };
 }
 
 // page.js's text from the page-src files: lib and entries are [{ file, text }], file relative to page-src, sorted by name
