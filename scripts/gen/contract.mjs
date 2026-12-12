@@ -39,8 +39,8 @@ export function loadContract(root = ROOT) {
   const out = {};
   for (const [key, rel] of Object.entries(SOURCES)) {
     let text;
-    try { text = readFileSync(join(root, rel), 'utf8'); } catch (e) { throw new Error(`${rel}: can't read it (${e.code || e.message})`); }
-    try { out[key] = JSON.parse(text); } catch (e) { throw new Error(`${rel}: not JSON (${e.message})`); }
+    try { text = readFileSync(join(root, rel), 'utf8'); } catch (e) { throw new Error(`${rel}: can't read it (${e.code || e.message})`, { cause: e }); }
+    try { out[key] = JSON.parse(text); } catch (e) { throw new Error(`${rel}: not JSON (${e.message})`, { cause: e }); }
   }
   return out;
 }
