@@ -480,3 +480,78 @@ BASE's `native-host/host.py` and `mcp-server/ipc.py` stay in place and in use un
   recovery); `ExtensionPort.call(..., profile=key(p))` has the same wait but recovers after a timeout.
 
 **Open (WS4).** None: the protocol number now comes from `rules.wireProtocol` (`WIRE_PROTOCOL`) on both sides.
+
+## WS2: features, registry, dispatch, worker (`src/features/**`, `src/registry.js`, `src/dispatch.js`, `src/worker.js`)
+
+BASE's `src/main.js` and its modules stay the live worker until WS7 (manifest unchanged). Every WS2 file is
+`// @ts-check` and passes `tsc --noEmit` (strict) and ESLint with the §3.8 gates (120 columns, ≤ 40-line functions,
+complexity ≤ 10, `no-magic-numbers`, ≤ 6 parameters) and the `chrome.*` owner rules; `test/unit/layers.test.mjs` passes.
+
+**Evidence.** All 499 extension goldens replay through the rewrite (`BM_DISPATCH=rewrite node extension/golden.test.mjs`,
+which imports `src/worker.js`): 498 identical (results, mutating calls, exact virtual timings), and the one
+`CHANGES.md` row (`setProfileName` "from native") answered as the row says (refused, nothing written). The same 498
+through `src/dispatch.js` alone. BASE's replay (`node extension/golden.test.mjs`) still answers 499 of 499.
+
+**Layout and names (what the tests and WS7 import).**
+- `registry.js`: `HANDLERS` (action → `(payload, ctx) => data | Failure`), `buildActions(contract, handlers)` (throws at
+  import when the contract and the handlers don't name the same actions), `ACTIONS` (`{name: {...contract traits, name,
+  run}}`, frozen), `isAction(name)`. Handlers that combine features are composed here (features never import each
+  other): `getTabs` = `tabs.listTabs` + `handles.addHandles`; `getTabActivity`/`getStaleTabs` = `listTabs` +
+  `tracking.tabActivity`/`staleTabs`; `closeTabs` gets tracking's `closing` marks as its third argument (a no-op when
+  called without it), so those closes are logged as the extension's.
+- `dispatch.js`: `dispatch(action, payload = {}, ctx = {source: 'native'})` → wire value, never rejects (DI1), and
+  `createDispatch(actions)` (the same over a table a test gives). Order: unknown → popup-only source → browser page
+  (inPage) → the action's own focus trait (openTabs, label `open_tabs active=true`) → `ensureLoadedFor` → run →
+  normalise (a Failure through `toWire`, `loaded` after its fields unless the gone rewrite applied; `loaded` after an
+  object result's fields) / `classify(throw)`.
+- `worker.js`: `runtime.onMessage` (popup: BASE's `{action, ...payload}`, unknown actions get no reply), the
+  keepalive and checkpoint alarms, `startNative(dispatch, identify)`; it re-exports `dispatch`, so the golden harness
+  (which calls an export of the module it imports) replays the worker as the browser loads it.
+- Features (each handler takes `(payload, ctx)`): `action/index.js` `action` (+ `RUNS`), `action/{validate,input,
+  pointer,typing,result,navigation}.js`; `capture.js` `screenshot`, `setViewport`; `debug.js` `debugCapture`,
+  `readConsole`, `readNetwork` (+ `reduceEvent`, `newCapture`, `isPageMessage`); `download.js` `download`;
+  `handles.js` `tabHandle`, `resolveTab`, `addHandles`; `profile.js` `identify`, `setProfileName`, `browserName`,
+  `profileName`; `read.js` `readPage`, `findInPage`, `getPageText`, `waitFor`; `runtime.js` `ping`, `reloadExtension`;
+  `script.js` `runScript`, `getScriptInfo`; `tabs.js` `listTabs`, `getTabsWithMemory`, `closeTabs`, `openTabs`,
+  `createGroup`, `addToGroup`; `tracking/reports.js` `getTabTracking`, `getDecisionLog`, `getDomainStats`,
+  `recordCleanupResult`, `tabActivity`, `staleTabs`, `runCheckpoint`, `closing` (state and listeners in
+  `tracking/{state,listeners}.js`); `upload.js` `uploadFiles`.
+
+**Decisions (BASE kept unless said).**
+1. Two files outside the WS2 row, both new (no other workstream's file changed): `platform/runtime.js`
+   (`reloadExtensionSoon(ms)`: features may not touch `chrome.*`, and no platform module owned `chrome.runtime.reload`)
+   and `services/evaluate.js` (`runScriptCapped`, the `scriptAllowlist`/`scriptLog` keys: run_script's path, which
+   download's page mode shares; L2 is where a mechanism two features share lives).
+2. Focus (§3.6, AC4): dispatch applies an action's own trait only; the browser_action pipeline applies the sub-action
+   trait (`activate`) right after validation, where BASE checked it. Dispatch can't use `wantsFocus('action', …)`: that
+   would refuse an activate before its arguments were validated.
+3. The popup-only refusal (CHANGES.md row 1): `setProfileName can only be called from the extension's popup: it is
+   the user's call, not an agent's` (any `source: popup` action, from any caller but the popup).
+4. DI2: a handler's plain object with an `error` key is logged (`console.error`, the action's name only) and answered
+   as that failure; with strict failures on (node: every test and golden replay) it is answered as the violation text
+   instead, so a slip shows up as a golden difference.
+5. Page answers `{error, ...}` become Failures with their fields in order (`toFailure`). One BASE answer has a field
+   outside `rules.failureFields`: find with a whitespace-only query answers `{url, title, scroll, error: 'query is
+   empty'}` from the page. Strict mode throws on `scroll`, the extension drops it (with a warning). **Open (WS0):** add
+   `scroll` to `rules.failureFields` to keep BASE's wire there. No golden reaches it.
+6. Import order: `registry.js` imports the features in the order BASE's `main.js` loaded those modules, so import-time
+   listeners register in BASE's order (tabs.onRemoved: tracking, debug capture, handles).
+7. Storage goes through `platform/store.js` handles (`keys([...])` for BASE's multi-key writes): the same writes, keys
+   and order; reads are cached, so a write after our own earlier write no longer re-reads first. `scriptAllowlist` and
+   `scriptLog` are read without `validate` (AL2; a corrupt log fails the log write, logged, and the run's answer
+   stands: SC3).
+8. handles opens its tab itself (`createTab`, BASE's `no tab opened: <url>: <error>` text) and owns
+   `joinGroupByTitle` (its only user); tabs keeps openTabs.
+9. back/forward's `historyGo` fallback runs in the ISOLATED world (BASE's `executeScript` default), now bounded by
+   `runInPageMaybe`'s `CDP_MS` (BASE had no bound).
+10. Spec texts kept as BASE: DL2's "blob: refused in both modes" (BASE's page mode fetches blob: URLs the page made;
+    only extension mode refuses them); CP1's "tiles ≤ MAX_TILES" (one call captures one tile; the server loops, so
+    `MAX_TILES` is the server's); SC1's "at frozen-tab wake" (the host is re-checked once after attach, before the wake
+    probe, as BASE).
+11. D11's skew hint is WS4's client (decision 4 there); dispatch's `Unknown action: X` is BASE's text.
+12. `platform/native.js` (WS4) fails `tsc --strict` at two `e?.message` reads of a catch variable (`unknown`), lines
+    43 and 110 (`messageOf(e)` fixes both); WS2's files are clean.
+
+**For WS7.** The swap points the manifest at `src/worker.js` (module) and `popup/popup.html`; `golden.test.mjs`'s
+default target becomes `rewrite` (or BASE's main.js is deleted and `BM_DISPATCH=rewrite` is the run); the `CHANGED`
+map in `golden.test.mjs` names the CHANGES.md rows the rewrite answers differently.
