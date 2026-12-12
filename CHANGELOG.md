@@ -42,9 +42,11 @@ reload the extension (its worker is now `src/worker.js`, its popup `popup/popup.
 - `browser_open_tabs` with a group: an error while grouping is reported as the grouping's failure (the opened tabs
   listed, `retryable: false`) instead of failing the whole call. The popup reads a corrupted script allowlist as
   empty, as the worker enforces it (3.5.0's popup failed to open its list).
-- Two error texts are now built from typed replies: `browser_tab_report kind=memory` prints a partial memory failure
-  with `error` first (3.5.0 kept the extension's key order), and a `browser_download` HTTP error whose `error` is not a
-  string is shown as text. Neither answer comes from 3.5.0's extension, which always sends `error` first, as a string.
+- Error answers the extension never sends today are typed: a partial `getTabsWithMemory` failure behind
+  `browser_tab_report kind=memory` prints `error` first, and a non-string `error` there or in a `browser_download`
+  HTTP error shows as text.
+- A tab on a host named like an object key (`__proto__`) gets its own domain stats (it wrote onto every object's
+  prototype in 3.5.0); the tab event that wakes the worker now updates a named tab handle bound to that tab.
 - `browser_sheets_write` runs its in-page steps as functions of `extension/page-src/server/sheets.js`, called with
   JSON arguments, instead of JavaScript built from strings: the same steps, waits, results and texts.
 - A tab on a host named like an object key (`__proto__`) gets its own domain stats (it wrote onto every object's
