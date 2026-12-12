@@ -17,9 +17,10 @@ ONE_TIME_PATTERNS = [
     'mail.google.com',         # email opened in browser
 ]
 
-# Sign-in / auth pages, by URL only: a title like "Sign in fails on Safari" (an issue, a doc) doesn't make one. /signin and
-# /oauth count as whole path segments: /signin?next=... is a sign-in page, /signing-commits is not
-SIGNIN_URL_RE = re.compile(r'accounts\.google\.com|/(signin|oauth)(?=[/?#]|$)')
+# Sign-in / auth pages, by URL only: a title like "Sign in fails on Safari" (an issue, a doc) doesn't make one. signin and
+# oauth count as whole words after a slash, as a path part or a host: /signin?next=..., /signin.html, /signin-oidc and
+# signin.ebay.com are sign-in pages, /signing-commits is not
+SIGNIN_URL_RE = re.compile(r'accounts\.google\.com|/(signin|oauth)(?![A-Za-z0-9])')
 
 # New-tab pages, matched as URL prefixes (find_duplicates closes them all); the popup keeps the same list (extension/src/shared.js)
 NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']

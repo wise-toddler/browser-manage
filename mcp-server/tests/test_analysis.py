@@ -32,6 +32,10 @@ TABS = [
     {"id": 7, "url": "https://accounts.google.com/v3/signin/identifier", "title": "Sign in - Google Accounts", "groupId": -1},
     {"id": 14, "url": "https://app.example.com/oauth/callback?code=1", "title": "", "groupId": -1},
     {"id": 15, "url": "https://app.example.com/signin?next=%2Fhome", "title": "Sign in", "groupId": -1},
+    # A sign-in host, and /signin as a file or with a suffix
+    {"id": 18, "url": "https://signin.ebay.com/ws/eBayISAPI.dll?SignIn", "title": "Sign in or Register | eBay", "groupId": -1},
+    {"id": 19, "url": "https://old.example.com/signin.html", "title": "Login", "groupId": -1},
+    {"id": 20, "url": "https://app.example.com/signin-oidc", "title": "", "groupId": -1},
     # /signing... is a word, not the /signin page: never safe to close
     {"id": 16, "url": "https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits", "title": "Signing commits", "groupId": -1},
     {"id": 17, "url": "https://example.com/blog/signing-day", "title": "Signing day", "groupId": -1},
@@ -148,13 +152,13 @@ def main():
     cats = analysis.categorize_tabs(copy.deepcopy(TABS))
     assert ids(cats, "duplicates") == [3], ids(cats, "duplicates")
     assert ids(cats, "keep") == [1, 2, 4, 5, 6, 16, 17], ids(cats, "keep")
-    assert ids(cats, "new_tabs") == [8, 9] and ids(cats, "signin_pages") == [7, 14, 15] and ids(cats, "search_results") == [13]
+    assert ids(cats, "new_tabs") == [8, 9] and ids(cats, "signin_pages") == [7, 14, 15, 18, 19, 20] and ids(cats, "search_results") == [13]
     assert ids(cats, "merged_prs") == [10] and ids(cats, "open_prs") == [11] and ids(cats, "grouped") == [12]
-    print("PASS categories: exact-URL duplicates only (other ?project= or #fragment is kept), sign-in by URL path segment (not title, "
+    print("PASS categories: exact-URL duplicates only (other ?project= or #fragment is kept), sign-in by URL host or path word (not title, "
           "not /signing-...), new tabs, PRs, grouped")
 
     report = json.loads(asyncio.run(dispatch("browser_smart_cleanup", {"profile": "p"}))[0].text)
-    assert sorted(report["safe_to_close_ids"]) == [3, 7, 8, 9, 10, 13, 14, 15], report["safe_to_close_ids"]
+    assert sorted(report["safe_to_close_ids"]) == [3, 7, 8, 9, 10, 13, 14, 15, 18, 19, 20], report["safe_to_close_ids"]
     print("PASS smart_cleanup: grouped tabs, open PRs, other GCP projects and a 'Sign in fails' issue are never safe to close")
 
     SENT.clear()
