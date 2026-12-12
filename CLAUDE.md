@@ -65,7 +65,9 @@ browser-manage/
 │   ├── src/handles.js         # named tab handles (browser_tab); src/download.js: fetch with the page's session
 │   ├── src/{actions,capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
-│   └── *.test.js / *.test.mjs # node tests, no deps
+│   ├── *.test.js / *.test.mjs # node tests, no deps (page/capture: headless Chrome)
+│   ├── extension.smoke.mjs    # the real extension loaded into Chrome for Testing (scripts/test.sh smoke)
+│   └── virtual-clock.mjs      # test helper: timers and Date on a virtual clock (use it for any wait in a browserless test)
 ├── native-host/host.py        # native messaging <-> Unix socket (~/Library/Application Support/tab-manager/tab-manager-<browser>-<profile>.sock); must stay Python 3.9-safe
 ├── mcp-server/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
@@ -74,22 +76,29 @@ browser-manage/
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all
-└── scripts/test.sh            # every check, by target; CI runs the same targets
+├── scripts/test.sh            # every check, by target; CI runs the same targets
+├── scripts/lint/              # pinned ESLint + config; eslint-suppressions.json lists findings older than the linter
+├── CHANGELOG.md               # one section per release; "Unreleased" on top
+└── .github/workflows/         # ci.yml (PRs, main, weekly), release.yml (on a published release: checks + extension zip)
 ```
 
 ### Adding New Features
 1. Add the handler to the right `extension/src/*.js` module and register it in `ACTIONS` (`src/main.js`) as `{ inPage, run }`.
    `inPage: true` when it works inside the tab's page (page scripts or the debugger): dispatch then refuses browser pages and
    loads a never-loaded tab first. `false` for tab- or browser-level actions; a function of the payload when it depends on it.
-   registry.test fails for an entry without it. A new `browser_action` sub-action goes in `SUB_ACTIONS` (`src/actions.js`)
-   with `tabLevel` (true only when it acts through `chrome.tabs` and needs no page), plus the schema enum in `tools/actions.py`
-   (registry.test compares the two)
+   registry.test fails for an entry without it. An entry whose handler takes the whole payload lists the payload keys it
+   reads in `keys` (test_contract compares Python's payload keys with it). A new `browser_action` sub-action goes in
+   `SUB_ACTIONS` (`src/actions.js`) with its traits on the entry: `input` (real CDP input), `tabLevel` (true only when it
+   acts through `chrome.tabs` and needs no page), `navigation` (waits for the load) and `reported` (gets a change report);
+   registry.test checks every entry has them. Add it to the schema enum in `tools/actions.py` too (registry.test compares the two)
 2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). `schema()` refuses
    unknown arguments, `tools.prepare()` coerces shell-typed values by the schema, and `dispatch()` resolves handle names in `tab_id`/`tab_ids`, so
    handlers see ints. Keep descriptions short: test_protocol caps all of tools/list at 18k chars. Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
-3. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|py|py39`). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself. Releases bump only `extension/manifest.json` (pyproject reads its version from there)
-4. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
-5. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate
+3. A default, range or timeout that both sides apply (a JS clamp and the Python schema/clamp) gets a check in
+   `tests/test_extension_drift.py` (`check_defaults`/`check_clamps`)
+4. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|smoke|py|py39`; lint is ruff, mypy, ESLint and shellcheck). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself; name it in README's test table (test_contract checks). Waits in tests: a virtual clock in browserless JS tests, `time.monotonic()` with generous upper bounds in Python, never a bare sleep as synchronization. Note the change under "Unreleased" in CHANGELOG.md. Releases bump only `extension/manifest.json` (pyproject reads its version from there) and rename "Unreleased" to that version
+5. Load new code with `browser_reload_extension`, test live in **background tabs of the personal profile only** (never activate)
+6. Focus-changing actions require `allow_focus=true`; don't add new ones without that gate
 
 ### Code Style
 - Keep changes minimal
