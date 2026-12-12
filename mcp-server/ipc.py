@@ -93,7 +93,7 @@ ENTRY_TYPES: dict[str, type | tuple[type, ...]] = {"browser": str, "profile": st
 
 
 def get_active_profiles() -> list[ProfileEntry]:
-    """Registry entries of the browser profiles whose host answered recently."""
+    """Registry entries of the browser profiles whose host answered recently, or still runs and answers a ping now."""
     try:
         with open(REGISTRY_FILE) as f:
             # Only a registry this user wrote: another user's could point clients at their socket
@@ -107,8 +107,24 @@ def get_active_profiles() -> list[ProfileEntry]:
     now = time.time()
     # A hand-edited or corrupt entry (last_seen not a number, a sock that isn't a path: os.stat(5) reads fd 5) is skipped
     # like a stale one
-    return [v for v in registry.values() if isinstance(v, dict) and isinstance(v.get('last_seen'), (int, float))
-            and all(isinstance(v[k], t) for k, t in ENTRY_TYPES.items() if k in v) and now - v['last_seen'] < STALE_ENTRY_S]
+    entries = [v for v in registry.values() if isinstance(v, dict) and isinstance(v.get('last_seen'), (int, float))
+               and all(isinstance(v[k], t) for k, t in ENTRY_TYPES.items() if k in v)]
+    # A Mac that slept froze the host and the browser, so last_seen is old though both are back (the next heartbeat, up to
+    # HEARTBEAT_S after wake, refreshes it): a stale entry whose host process still runs gets one quick ping instead of
+    # being called gone ("Profile 'personal' not found. Active: []" right after wake)
+    return [v for v in entries if now - v['last_seen'] < STALE_ENTRY_S or (_host_running(v) and _alive(v))]
+
+
+def _host_running(entry: ProfileEntry) -> bool:
+    """Whether the entry's host process still exists (and is this user's)."""
+    pid = entry.get('pid')
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:  # gone, or another user's (PermissionError): not ours to trust
+        return False
+    return True
 
 
 def profile_key(p: ProfileEntry) -> str:

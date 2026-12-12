@@ -5,6 +5,7 @@ import json
 import os
 import pwd
 import resource
+import subprocess
 import sys
 import tempfile
 
@@ -536,6 +537,22 @@ with tempfile.TemporaryDirectory(dir="/tmp") as d:
                    "edge-d": {"browser": "edge", "profile": "d", "name": ["w"], "last_seen": time.time()},
                    "edge-e": {"browser": "edge", "profile": "e", "name": None, "sock": None, "pid": 7, "last_seen": 1e10}}, f)
     assert [ipc.profile_key(p) for p in ipc.get_active_profiles()] == ["edge-b", "edge-e"]
+    # After the Mac slept: a stale entry whose host process still runs is pinged and kept if it answers; a stale entry whose
+    # host is gone isn't pinged at all
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    with open(ipc.REGISTRY_FILE, "w") as f:
+        json.dump({"edge-w": {"browser": "edge", "profile": "w", "pid": os.getpid(), "sock": os.path.join(d, "w.sock"), "last_seen": time.time() - 3600},
+                   "edge-x": {"browser": "edge", "profile": "x", "pid": dead.pid, "sock": os.path.join(d, "x.sock"), "last_seen": time.time() - 3600},
+                   "edge-y": {"browser": "edge", "profile": "y", "pid": os.getpid(), "sock": os.path.join(d, "y.sock"), "last_seen": time.time() - 3600}}, f)
+    pinged = []
+    real_send = ipc.send_to_entry
+    ipc.send_to_entry = lambda entry, action, payload, timeout=0, transfer=None: (pinged.append((entry["profile"], action)), "pong" if entry["profile"] == "w" else {"error": "no"})[1]
+    try:
+        assert [ipc.profile_key(p) for p in ipc.get_active_profiles()] == ["edge-w"]
+        assert pinged == [("w", "ping"), ("y", "ping")], pinged
+    finally:
+        ipc.send_to_entry = real_send
     # Another user's registry, or socket, is never trusted
     getuid = os.getuid
     os.getuid = lambda: getuid() + 1
@@ -548,7 +565,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as d:
     finally:
         os.getuid = getuid
     ipc.REGISTRY_FILE = registry_file
-print("PASS registry entry with a non-numeric last_seen or a wrong-typed field is skipped; another user's registry or socket is refused")
+print("PASS registry entry with a non-numeric last_seen or a wrong-typed field is skipped; a stale entry whose host runs is kept if it answers a ping; another user's registry or socket is refused")
 
 # Tool calls run off the event loop: two slow calls overlap, and the loop keeps ticking while they block on IPC
 

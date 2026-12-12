@@ -6,6 +6,9 @@ checks the manifest's version has a section here, and the release workflow check
 
 ## Unreleased
 
+- After the Mac slept, a profile whose host is still running is no longer reported as gone ("Active: []") until
+  its next heartbeat: a stale registry entry with a live host process gets one quick ping. `write_out` itself refuses a
+  relative path.
 - Extension fixes from the 3.4.0 re-score: `run_script`'s no-debugger fallback retries only parse errors, so a script
   never runs twice and a runtime error is reported as itself (an empty page answer is an error too); `type clear=true`
   replaces the text on the DOM fallback; `action=dialog` reports what answering changed (against the page before the
