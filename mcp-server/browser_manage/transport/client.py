@@ -136,7 +136,8 @@ class ExtensionClient:
 
     def alive(self, entry: ProfileEntry) -> bool:
         """Whether the entry's extension answers a ping right now."""
-        return bool(self.send_to(entry, "ping", {}, PING_TIMEOUT_S) == "pong")
+        # transfer=0: a pong trickling in can't stretch a ping past PING_TIMEOUT_S, nor the after-timeout bound
+        return bool(self.send_to(entry, "ping", {}, PING_TIMEOUT_S, transfer=0) == "pong")
 
     def after_timeout(self, entry: ProfileEntry, action: str, payload: dict[str, Any], wait: float) -> Any:
         """A call got no answer: say whether the extension itself is alive, and resend a quick read once it is back."""
