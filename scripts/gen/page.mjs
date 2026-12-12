@@ -334,7 +334,11 @@ export function outputs(root = ROOT) {
 // The files of files (relative path -> text) whose copy under root differs or is missing
 function staleFiles(root, files) {
   return Object.entries(files).filter(([rel, text]) => {
-    try { return readFileSync(join(root, rel), 'utf8') !== text; } catch { return true; }
+    try {
+      return readFileSync(join(root, rel), 'utf8') !== text;
+    } catch {
+      return true; // swallow: a missing (or unreadable) output is a stale one
+    }
   }).map(([rel]) => rel);
 }
 
