@@ -75,7 +75,13 @@ def main():
     assert r == {"probability": None, "confidence": "cold_start", "total_decisions": 29}, r
     # Decisions with other outcomes don't count
     assert predict(closed(20) + kept(9) + decisions("skipped", 50))["total_decisions"] == 29
-    print("PASS cold start below 30 decisions")
+    # One outcome only predicts nothing: every close logs 'closed', but 'kept' comes only from browser_record_cleanup, and
+    # the empty class's centroid (all zeros) made every tab older than the closed ones look disposable. One of each is enough
+    for log in (closed(40), kept(40)):
+        r = predict(log, ageMinutes=700, idleMinutes=60, activationCount=3)
+        assert r == {"probability": None, "confidence": "cold_start", "total_decisions": 40}, r
+    assert predict(closed(39) + kept(1), ageMinutes=610, idleMinutes=640, activationCount=0)["probability"] > 0.9
+    print("PASS cold start below 30 decisions, or without both a closed and a kept decision")
 
     # Direction: a tab like the closed ones scores high, one like the kept ones low; between them it's in the middle
     log = closed(20) + kept(20)

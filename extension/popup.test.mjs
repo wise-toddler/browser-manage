@@ -111,10 +111,16 @@ assert.deepStrictEqual(computeDisposable(tabs, tracking, [...closedLog, ...keptL
 assert.deepStrictEqual(computeDisposable(tabs, tracking, [...closedLog.slice(1), ...keptLog]), []);
 const entry = (idleMin, activationCount = 0) => ({ createdAt: NOW - 700 * MIN, lastVisitedAt: NOW - idleMin * MIN, activationCount });
 const ageTracking = { 11: entry(700), 12: entry(3, 12), 13: entry(400) };
+// Nor with one outcome only, however many: every close logs 'closed', but 'kept' comes only from browser_record_cleanup,
+// and the empty class's centroid (all zeros) flagged tabs far from any closed one (15: 25h old, used an hour ago, at 0.61)
+const oneClass = { ...ageTracking, 15: { createdAt: NOW - 1500 * MIN, lastVisitedAt: NOW - 60 * MIN, activationCount: 5 } };
+const fourTabs = [{ id: 11 }, { id: 12 }, { id: 13 }, { id: 15 }];
+assert.deepStrictEqual(computeDisposable(fourTabs, oneClass, [...closedLog, ...closedLog.slice(10)]), []);
+assert.deepStrictEqual(computeDisposable(fourTabs, oneClass, Array.from({ length: 40 }, () => decision('kept', 5, 12))), []);
 const d = computeDisposable([{ id: 11 }, { id: 12 }, { id: 13 }, { id: 14 }], ageTracking, [...closedLog, ...keptLog]);
 assert.deepStrictEqual(d.map(x => x.id), [11, 13], JSON.stringify(d));
 assert.ok(d[0].dispose_probability > d[1].dispose_probability && d[1].dispose_probability > 0.6);
-console.log('PASS computeDisposable: cold start, nearest centroid over 0.6, sorted');
+console.log('PASS computeDisposable: cold start (30 decisions, both outcomes), nearest centroid over 0.6, sorted');
 
 // Close duplicates button: closes through the worker (drag retry, logged as the extension's close) and drops the rows
 await els['btn-dupes'].on.click();

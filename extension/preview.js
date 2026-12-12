@@ -4,6 +4,7 @@
 // Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
 import {
   hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance, SCRIPT_ALLOWLIST_DEFAULT, COLD_START_DECISIONS, DISPOSE_THRESHOLD,
+  MIN_PER_OUTCOME,
 } from './src/shared.js';
 // The pure helpers marked `export` are exported only for popup.test.mjs; the page itself never imports them
 
@@ -136,11 +137,12 @@ export function findStale(tabs, tracking) {
 }
 
 // Nearest centroid over the decision log: closer to past 'closed' than 'kept' tabs = disposable (> DISPOSE_THRESHOLD),
-// from COLD_START_DECISIONS decisions on: the server's predictions (analysis.py) use the same two
+// from COLD_START_DECISIONS decisions on, with MIN_PER_OUTCOME of each outcome: the server's predictions (analysis.py)
+// use the same rule
 export function computeDisposable(tabs, tracking, log) {
   const closed = log.filter(d => d.outcome === 'closed');
   const kept = log.filter(d => d.outcome === 'kept');
-  if (closed.length + kept.length < COLD_START_DECISIONS) return [];
+  if (closed.length + kept.length < COLD_START_DECISIONS || Math.min(closed.length, kept.length) < MIN_PER_OUTCOME) return [];
 
   // Compute centroids for numeric features
   const closedC = centroid(closed);
