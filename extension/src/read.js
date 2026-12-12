@@ -1,7 +1,7 @@
 // --- Page reading (read_page / find / page text), wait_for and file upload ---
 // Reading runs through chrome.scripting in the isolated world: no debugger needed, so it works on hidden
 // tabs, on tabs where another extension's frame blocks the debugger, and never flashes the infobar.
-import { withDebugger, inPage, isDebuggerUnavailable, unavailableReason } from './cdp.js';
+import { withDebugger, inPage, pageCall, isDebuggerUnavailable, unavailableReason } from './cdp.js';
 import { snapshotPage, pageText, waitProbe, uploadTarget, describeUploadTarget, setInputFiles } from './page.js';
 import { needsFrames, pumpOnce } from './observe.js';
 import { sleep, clampNumber, isTimeout, CDP_TIMEOUT_MS } from './util.js';
@@ -131,7 +131,7 @@ export async function uploadFiles(tabId, p = {}) {
   let reason;
   try {
     return await withDebugger(tabId, async (cmd) => {
-      const r = await cmd('Runtime.evaluate', { expression: `(${uploadTarget})(${JSON.stringify(selector)})`, returnByValue: false });
+      const r = await cmd('Runtime.evaluate', { expression: pageCall(uploadTarget, selector), returnByValue: false });
       // A page error has no node to set files on: its own message, not CDP's "Object id doesn't reference a Node"
       if (r.exceptionDetails) {
         const x = r.exceptionDetails;
