@@ -89,8 +89,13 @@ for (const [name, a] of Object.entries(ACTIONS)) {
   assert.deepStrictEqual(Object.keys(a).sort(), ['inPage', 'run'], `${name}: { inPage, run }`);
   assert(typeof a.inPage === 'boolean' || typeof a.inPage === 'function', `${name}: inPage must be true, false or a function of the payload`);
 }
-// browser_action's sub-actions: the MCP schema offers exactly the ones the extension handles
-const { SUB_ACTION_NAMES } = await import('./src/actions.js');
+// browser_action's sub-actions: each declares every trait, and the MCP schema offers exactly the ones the extension handles
+const { SUB_ACTIONS, SUB_ACTION_NAMES } = await import('./src/actions.js');
+for (const [name, a] of Object.entries(SUB_ACTIONS)) {
+  for (const t of ['input', 'tabLevel', 'navigation', 'reported']) assert.strictEqual(typeof a[t], 'boolean', `${name}: ${t} (true or false)`);
+  assert.strictEqual(typeof a.run === 'function', !a.input, `${name}: input sub-actions go through inputAction, every other has its run`);
+  assert(!(a.input && a.tabLevel), `${name}: input works in the page, so it can't be tab-level`);
+}
 const pyEnum = JSON.parse(readFileSync(new URL('../mcp-server/tools/actions.py', import.meta.url), 'utf8').match(/"action": \{"type": "string", "enum": (\[[^\]]*\])/)[1]);
 assert.deepStrictEqual([...pyEnum].sort(), [...SUB_ACTION_NAMES].sort(), 'tools/actions.py enum vs actions.js sub-actions');
 assert.deepStrictEqual(await dispatch('ping'), 'pong');

@@ -10,7 +10,6 @@ import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
 import { pumpFrames, paintWhile, observeAround, waitLoaded } from './observe.js';
 
-const INPUT_ACTIONS = ['click', 'type', 'key', 'scroll'];
 const HIDDEN_KEY_TIMEOUT_MS = 3000;
 // How long type waits for its target to exist, take focus and be editable (a slow app may still be booting)
 const TYPE_READY_MS = 5000;
@@ -117,7 +116,7 @@ async function cdpAction(tabId, p, cmd) {
 
 // With a debugger session: real CDP input on visible tabs, DOM fallback on hidden ones
 async function cdpActionRun(tabId, p, cmd, stop) {
-  const hidden = INPUT_ACTIONS.includes(p.action) && await isHidden(tabId, cmd);
+  const hidden = isInput(p.action) && await isHidden(tabId, cmd);
   // Keys and text don't need a rendered frame: real CDP key events move focus and set :focus-visible on hidden
   // tabs too (Tab/Shift+Tab traversal), and Input.insertText reaches editors (Google Sheets) that ignore
   // synthetic events. Only mouse actions need hit-testing on a frame, so click/scroll take the DOM path there.
@@ -432,25 +431,32 @@ async function goHistory(tabId, p) {
   return afterNavigation(tabId, p);
 }
 
-// browser_action's sub-actions other than input (click/type/key/scroll), each with its traits. tabLevel: it acts
-// on the tab itself through chrome.tabs (no page script, no debugger), so it works on a browser page and needs no
-// loaded page; the others attach the debugger to the page, so main.js refuses browser pages and loads a
-// never-loaded tab first (isTabLevel). A new sub-action goes here, with its tabLevel
-const SUB_ACTIONS = {
-  activate: { tabLevel: true, run: activateTab },
-  navigate: { tabLevel: true, run: navigateTab },
-  back: { tabLevel: true, run: goHistory },
-  forward: { tabLevel: true, run: goHistory },
-  reload: { tabLevel: false, run: reloadTab },
-  paint: { tabLevel: false, run: paintFor },
-  visible: { tabLevel: false, run: setVisible },
-  dialog: { tabLevel: false, run: handleDialog },
+// browser_action's sub-actions, each with all of its traits:
+// - input: real mouse/keyboard input (inputAction: CDP input events, or the DOM fallback); the others have their run
+// - tabLevel: it acts on the tab itself through chrome.tabs (no page script, no debugger), so it works on a browser
+//   page and needs no loaded page; the others attach the debugger to the page, so main.js refuses browser pages and
+//   loads a never-loaded tab first (isTabLevel)
+// - navigation: it loads another page; its result waits for that load, and with wait_until=none there is no report
+// - reported: its result says what it changed (`changed`, expect_*); paint, visible and activate change nothing there
+// A new sub-action goes here with all four (registry.test checks), and in tools/actions.py's enum
+export const SUB_ACTIONS = {
+  click: { input: true, tabLevel: false, navigation: false, reported: true },
+  type: { input: true, tabLevel: false, navigation: false, reported: true },
+  key: { input: true, tabLevel: false, navigation: false, reported: true },
+  scroll: { input: true, tabLevel: false, navigation: false, reported: true },
+  activate: { input: false, tabLevel: true, navigation: false, reported: false, run: activateTab },
+  navigate: { input: false, tabLevel: true, navigation: true, reported: true, run: navigateTab },
+  back: { input: false, tabLevel: true, navigation: true, reported: true, run: goHistory },
+  forward: { input: false, tabLevel: true, navigation: true, reported: true, run: goHistory },
+  reload: { input: false, tabLevel: false, navigation: true, reported: true, run: reloadTab },
+  paint: { input: false, tabLevel: false, navigation: false, reported: false, run: paintFor },
+  visible: { input: false, tabLevel: false, navigation: false, reported: false, run: setVisible },
+  dialog: { input: false, tabLevel: false, navigation: false, reported: true, run: handleDialog },
 };
-export const SUB_ACTION_NAMES = [...Object.keys(SUB_ACTIONS), ...INPUT_ACTIONS];
-export const isTabLevel = action => !!SUB_ACTIONS[action]?.tabLevel;
-const NAVIGATIONS = ['navigate', 'back', 'forward', 'reload'];
-// Sub-actions whose result says what they changed (paint, visible and activate change nothing on the page)
-const REPORTED = [...INPUT_ACTIONS, ...NAVIGATIONS, 'dialog'];
+export const SUB_ACTION_NAMES = Object.keys(SUB_ACTIONS);
+const trait = name => action => !!SUB_ACTIONS[action]?.[name];
+export const isTabLevel = trait('tabLevel');
+const isInput = trait('input'), isNavigation = trait('navigation'), isReported = trait('reported');
 
 export async function doAction(tabId, p, ctx) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
@@ -461,14 +467,14 @@ export async function doAction(tabId, p, ctx) {
     if (!selector) return { error: `bad ref: ${p.ref}` };
     p = { ...p, selector };
   }
-  if (!REPORTED.includes(p.action)) return runAction(tabId, p, ctx);
+  if (!isReported(p.action)) return runAction(tabId, p, ctx);
   return reported(tabId, p, () => runAction(tabId, p, ctx));
 }
 
 async function runAction(tabId, p, ctx) {
   if (p.action === 'click' && p.selector == null && p.x == null) return clickByText(tabId, p);
   const sub = SUB_ACTIONS[p.action];
-  if (!sub) return inputAction(tabId, p);
+  if (!sub || sub.input) return inputAction(tabId, p);
   try {
     return await sub.run(tabId, p, ctx);
   } catch (e) {
@@ -506,7 +512,7 @@ function expectError(what, e, w, ms, dialog) {
 // (actionKeys; upload keeps its own keys), then the action's own keys, then changed (none with report=false) and
 // expect. An error result is returned as it is; an expectation not met is an error that keeps changed
 async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys = true, pause = 0 } = {}) {
-  const nav = NAVIGATIONS.includes(p.action);
+  const nav = isNavigation(p.action);
   // wait_until=none on a navigation: there is no new page to look at yet
   const report = p.report !== false && !(nav && p.waitUntil === 'none');
   const exp = expectation(p);
@@ -585,7 +591,7 @@ async function inputAction(tabId, p) {
     refused = e;
   }
   // Debugger refused by another extension's frame, or none in this browser: DOM fallback through chrome.scripting
-  if (!INPUT_ACTIONS.includes(p.action)) return debuggerRefusal(p.action, refused);
+  if (!isInput(p.action)) return debuggerRefusal(p.action, refused);
   const mode = `dom-fallback (${unavailableReason(refused)})`;
   try {
     return await domResult(tabId, p, await inPage(tabId, domAction, [p]), mode);
