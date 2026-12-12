@@ -12,7 +12,7 @@ from browser_manage.analysis.cleanup import COUNTED, SAFE_TO_CLOSE, categorize_t
 from browser_manage.core.numbers import MS_PER_S
 from browser_manage.core.reply import ExtFailure
 from browser_manage.core.results import Args, Content, Failed, as_json, fail, text_of
-from browser_manage.shared.contract import DECISION_LOG_CAP, RULES
+from browser_manage.shared.contract import DECISION_LOG_CAP, RULES, ActionName
 
 from .context import ToolContext, ask, ask_raw, checked
 from .registry import tool
@@ -39,7 +39,7 @@ def unwrap(value: Any, kind: type) -> Any:
     return value
 
 
-def _read(ctx: ToolContext, action: Any, args: Args, payload: dict[str, Any] | None = None) -> Report:
+def _read(ctx: ToolContext, action: ActionName, args: Args, payload: dict[str, Any] | None = None) -> Report:
     """One read-only extension call: its answer as the report's data, or Failed."""
     return checked(ask_raw(ctx, action, payload or {}, args), object)
 
