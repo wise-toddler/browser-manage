@@ -29,7 +29,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: ruff + mypy (pinned in test.sh; ruff.toml, mypy.ini), node --check, shellcheck
+          cache: npm
+          cache-dependency-path: scripts/lint/package-lock.json
+      - name: ruff + mypy (pinned in test.sh; ruff.toml, mypy.ini), node --check, eslint (scripts/lint), shellcheck
         run: scripts/test.sh lint
 
   node-unit:

@@ -68,6 +68,13 @@ if want lint; then
   check run uv run --project mcp-server --locked --with "mypy==$MYPY_VERSION" --with "types-jsonschema==$TYPES_JSONSCHEMA_VERSION" mypy
   echo "== node --check extension JS"
   for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do check node --check "$f"; done
+  # ESLint, pinned by scripts/lint/package-lock.json (installed there again only when the lockfile changes); correctness
+  # rules in scripts/lint/eslint.config.mjs. Findings older than the linter are listed in eslint-suppressions.json: only
+  # new ones fail, and fixing a listed one doesn't (prune the list with --prune-suppressions)
+  [[ scripts/lint/node_modules/.package-lock.json -nt scripts/lint/package-lock.json ]] ||
+    check run npm ci --prefix scripts/lint --no-audit --no-fund
+  check run scripts/lint/node_modules/.bin/eslint --config scripts/lint/eslint.config.mjs --max-warnings 0 \
+    --suppressions-location scripts/lint/eslint-suppressions.json --pass-on-unpruned-suppressions extension scripts/lint
   if command -v shellcheck >/dev/null; then check run shellcheck native-host/install.sh scripts/test.sh
   else echo "== shellcheck not installed: skipped (CI runs it)"; fi
 fi

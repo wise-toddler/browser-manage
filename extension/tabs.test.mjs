@@ -168,6 +168,7 @@ t1 = realNow();
 r = await openTabs(['https://slow.example/'], false, { timeoutMs: 0 });
 took = realNow() - t1;
 assert.ok(took >= 1000 && took < 1200, `${took}ms`);
+assert.deepStrictEqual(r.tabs.map(t => t.ready), ['loading']);
 console.log('PASS openTabs: parallel load wait within timeout_ms, ready/title per row, wait_until=none');
 
 process.exit(0); // the 5s tabTracking persist timer would otherwise keep node alive

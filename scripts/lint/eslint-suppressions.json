@@ -1,0 +1,22 @@
+{
+  "extension/src/cdp.js": {
+    "preserve-caught-error": {
+      "count": 1
+    }
+  },
+  "extension/src/page.js": {
+    "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "extension/src/read.js": {
+    "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "extension/src/tracking.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  }
+}
