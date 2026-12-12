@@ -87,6 +87,9 @@ def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False
     """Write data to path (left 0600); 'Error: ...' text or None. own: a file the server made in its run dir; quarantine: see mark_quarantined."""
     # Caller-given paths: never hidden or in a guarded dir (~/Library, XDG, the run dir), never over an existing file unless
     # overwrite, never over an executable one (below). The policy is a denylist: anywhere else this user may write is allowed
+    # A relative path would land in the server's working directory, wherever that is: callers check first, this is the backstop
+    if not os.path.isabs(path):
+        return f"Error: refusing to write {path}: it is not an absolute path"
     if not own and (why := path_policy_error(path)):
         return f"Error: refusing to write {path}: {why}"
     # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them

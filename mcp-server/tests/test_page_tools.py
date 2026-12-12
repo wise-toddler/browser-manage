@@ -282,6 +282,9 @@ print("PASS run_script out_path")
 with tempfile.TemporaryDirectory() as d:
     new = os.path.join(d, "new.bin")
     assert write_out(new, b"abc") is None and read(new) == b"abc" and os.stat(new).st_mode & 0o777 == 0o600
+    # A relative path is refused by write_out itself (it would land in the server's working directory)
+    rel = os.path.basename(new) + ".rel"
+    assert write_out(rel, b"x") == f"Error: refusing to write {rel}: it is not an absolute path" and not os.path.exists(rel)
     os.chmod(new, 0o644)
     assert write_out(new, b"x") == f"Error: {new} already exists; pass overwrite=true to replace it" and read(new) == b"abc"
     # A replaced file ends up 0600 too: what a page sent is this user's only
