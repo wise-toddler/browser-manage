@@ -180,7 +180,7 @@ export async function withDebugger(tabId, fn, { keep = true, allowDialog = false
   } catch (e) {
     if (isTimeout(e)) {
       // A dialog that opened during the call is why it hung; keep the session so the dialog can be handled
-      if (dialogs.has(tabId)) throw new Error(dialogError(dialogs.get(tabId)));
+      if (dialogs.has(tabId)) throw new Error(dialogError(dialogs.get(tabId)), { cause: e });
       s.dropAfter = true;
     }
     throw e;

@@ -86,7 +86,7 @@ export async function waitFor(tabId, p = {}) {
   const t0 = Date.now();
   const pump = p.paint !== false && await needsFrames(tabId).catch(() => false);
   // lastError: why the latest poll failed (null once one went through)
-  let last = {}, lastError = null, painted = false, pumpFailures = 0;
+  let last = {}, lastError, painted = false, pumpFailures = 0;
   for (;;) {
     try {
       const url = (await chrome.tabs.get(tabId)).url || '';
@@ -142,7 +142,7 @@ export async function uploadFiles(tabId, p = {}) {
         return { error: `page script failed: ${(x.exception?.description || x.text || 'unknown error').split('\n')[0]}` };
       }
       if (r.result.type === 'string') return { error: r.result.value };
-      let which = {};
+      let which;
       try {
         await cmd('DOM.setFileInputFiles', { files: p.paths, objectId: r.result.objectId });
         // Name the input the files went into: with several matching inputs, a wrong pick shows up here, not later

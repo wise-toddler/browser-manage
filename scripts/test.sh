@@ -74,12 +74,10 @@ if want lint; then
   echo "== node --check extension JS"
   for f in extension/src/*.js extension/preview.js extension/*.test.mjs extension/*.test.js; do check node --check "$f"; done
   # ESLint, pinned by scripts/lint/package-lock.json (installed there again only when the lockfile changes); correctness
-  # rules in scripts/lint/eslint.config.mjs. Findings older than the linter are listed in eslint-suppressions.json: only
-  # new ones fail, and fixing a listed one doesn't (prune the list with --prune-suppressions)
+  # rules in scripts/lint/eslint.config.mjs. Every finding fails (none is suppressed)
   [[ scripts/lint/node_modules/.package-lock.json -nt scripts/lint/package-lock.json ]] ||
     check run npm ci --prefix scripts/lint --no-audit --no-fund
-  check run scripts/lint/node_modules/.bin/eslint --config scripts/lint/eslint.config.mjs --max-warnings 0 \
-    --suppressions-location scripts/lint/eslint-suppressions.json --pass-on-unpruned-suppressions extension scripts/lint
+  check run scripts/lint/node_modules/.bin/eslint --config scripts/lint/eslint.config.mjs --max-warnings 0 extension scripts/lint
   # Pinned through PyPI's shellcheck-py, so it runs locally too (not only on CI's preinstalled one)
   check run uvx --from "shellcheck-py==$SHELLCHECK_PY_VERSION" shellcheck native-host/install.sh scripts/test.sh
 fi

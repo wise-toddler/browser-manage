@@ -165,7 +165,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 // Detect redirects: domain change within same tab
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
   if (!state.initialized) await ready;
   if (changeInfo.url && state.tabTracking[tabId]) {
     const newDomain = getDomainFromUrl(changeInfo.url);

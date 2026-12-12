@@ -643,7 +643,7 @@ export function linkTarget(sel) {
     const inner = el.querySelector('a[href],img[src],video,audio,source[src],embed[src],iframe[src],object[data]');
     if (inner) u = own(inner);
   }
-  let url = null;
+  let url;
   try { url = u ? new URL(u, document.baseURI).href : null; } catch { url = null; }
   // Only what fetch can get: no javascript: or mailto: links
   if (!url || !/^(https?|blob|data):/.test(url)) return { error: 'no url', tag: el.tagName.toLowerCase() };

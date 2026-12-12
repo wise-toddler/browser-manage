@@ -77,7 +77,7 @@ browser-manage/
 │   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all
 ├── scripts/test.sh            # every check, by target; CI runs the same targets
-├── scripts/lint/              # pinned ESLint + config; eslint-suppressions.json lists findings older than the linter
+├── scripts/lint/              # pinned ESLint + config (no suppressed findings)
 ├── CHANGELOG.md               # one section per release; "Unreleased" on top
 └── .github/workflows/         # ci.yml (PRs, main, weekly), release.yml (on a published release: checks + extension zip)
 ```

@@ -167,7 +167,7 @@ browser-manage/
 │   │                          #   profile aliases are hard-coded at the top, untested
 │   └── tests/                 # plain scripts, one per area (see Development)
 ├── scripts/test.sh            # every check; CI runs the same targets
-├── scripts/lint/              # pinned ESLint (package-lock.json), its config and the suppressions of older findings
+├── scripts/lint/              # pinned ESLint (package-lock.json) and its config
 ├── CHANGELOG.md               # one section per release
 └── .github/workflows/         # ci.yml (every PR and push to main), release.yml (checks + extension zip on a release)
 ```
@@ -211,8 +211,7 @@ under `$TMPDIR`, removed at the end. No GNU coreutils needed: without `timeout` 
 `COVERAGE=1 scripts/test.sh py` runs the Python tests under coverage.py with branch coverage (host.py and server.py
 subprocesses included) and prints the report; CI does this on Python 3.13, with the floor in `mcp-server/.coveragerc`.
 `COVERAGE=1` with `js` or `chrome` prints a c8 report of `extension/src` and the popup (no floor; page.js runs inside
-Chrome, so node doesn't see it). ESLint findings that predate the linter are listed in `scripts/lint/eslint-suppressions.json`
-(only new ones fail; drop fixed ones with `--prune-suppressions`).
+Chrome, so node doesn't see it). Every ESLint finding fails the lint target: none is suppressed.
 
 Waits in browserless JS tests run on a virtual clock: call `useVirtualClock()` from `extension/virtual-clock.mjs` before
 importing the modules, and timers and `Date` advance 1ms per event-loop turn, so a 1s wait is measured exactly and takes no
