@@ -1,0 +1,215 @@
+// Run: node extension/test/chrome/page_fns.test.mjs   (headless Chrome at process.env.CHROME, else Google Chrome's path)
+// The in-page functions as the generator writes them (extension/src/gen/page.js, and the server's sources in
+// mcp-server/browser_manage/gen/page_fns.py), called by name in a real page served from 127.0.0.1 (spec §2.1 page-src,
+// §4.4's PS fixtures): PS1 which element click text= marks, PS2 DOM type with clear, PS3 pageEval running code once,
+// W1 click text= and wait_for text agreeing (one matcher, lib/text.js), every server function parsing in a page, and
+// PV3 (no page function writes to the page's console). Never the user's browser: a throwaway headless Chrome.
+import assert from 'node:assert';
+import console from 'node:console';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import http from 'node:http';
+import { dirname, join, resolve } from 'node:path';
+import process from 'node:process';
+import { URL, fileURLToPath, pathToFileURL } from 'node:url';
+import { Cdp, launchChrome, openPage, requireChrome, tempDir } from './chrome-bridge.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '../../..');
+// BM_PAGE_JS=/path: another generated page.js (BASE's extension/src/page.js, to compare)
+const GEN_PAGE = process.env.BM_PAGE_JS || join(ROOT, 'extension/src/gen/page.js');
+const PAGE_FNS = join(ROOT, 'mcp-server/browser_manage/gen/page_fns.py');
+const PYTHON = process.env.PYTHON || 'python3';
+
+const HTML = (title, body) => `<!doctype html><html><head><title>${title}</title></head><body>${body}
+<script>window.__fixtureReady = true;</script></body></html>`;
+const PAGES = {
+  // PS1: "Save draft" comes first, then a hidden "Save", then the visible one; a hidden exact twin before a visible one
+  '/': HTML('Page fns', `
+<div id="bar"><button id="sd">Save draft</button> <span style="display:none"><button id="sh">Save</button></span> <button id="sv">Save</button></div>
+<div id="bar2"><span style="display:none"><button id="hx">Export</button></span> <button id="vx">Export</button></div>
+<div id="bar3"><span style="visibility:hidden"><button id="ha">Archive all</button></span> <button id="va">Archive all now</button></div>
+<form id="f"><input id="in" value="old"> <textarea id="ta">old</textarea></form>
+<div id="ce" contenteditable>old</div>`),
+  // W1: a page whose body each pair replaces
+  '/w1': HTML('W1', '<p id="w1"></p>'),
+  // PS3: an HTML answer to code that expects JSON
+  '/count': '<!doctype html><html><body><p>not json</p></body></html>',
+};
+
+const failures = [];
+async function check(title, fn) {
+  try {
+    await fn();
+    console.log(`ok   ${title}`);
+  } catch (e) {
+    failures.push(title);
+    console.log(`FAIL ${title}\n  ${String(e?.message || e).split('\n').join('\n  ')}`);
+  }
+}
+
+requireChrome('page_fns.test');
+const hits = {};
+const server = http.createServer((req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  hits[path] = (hits[path] || 0) + 1;
+  if (!(path in PAGES)) { res.writeHead(404); res.end('not found'); return; }
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(PAGES[path]);
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+server.unref();
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const dir = tempDir('bm-pagefns-');
+const chrome = await launchChrome({ dir });
+let cdp;
+try {
+  cdp = await Cdp.connect(chrome.wsUrl);
+  const page = await openPage(cdp, `${base}/`, { background: false });
+  // PV3: every console call any page function makes
+  const consoleCalls = [];
+  cdp.on((method, params, sessionId) => {
+    if (sessionId === page.sessionId && method === 'Runtime.consoleAPICalled') consoleCalls.push(params.args?.map(a => a.value).join(' '));
+  });
+  await cdp.send('Runtime.enable', {}, page.sessionId);
+  let fns = {};
+  await check('extension/src/gen/page.js loads, every export a function named as exported', async () => {
+    assert(existsSync(GEN_PAGE), 'no extension/src/gen/page.js: run node scripts/gen/page.mjs');
+    fns = await import(pathToFileURL(GEN_PAGE).href);
+    for (const [name, fn] of Object.entries(fns)) assert.strictEqual(fn?.name, name, `export ${name} is not a function named ${name}`);
+  });
+  const call = (name, ...args) => {
+    assert.strictEqual(typeof fns[name], 'function', `extension/src/gen/page.js has no function ${name}`);
+    return page.eval(`(${fns[name]})(...${JSON.stringify(args)})`);
+  };
+  const marked = mark => page.eval(`[...document.querySelectorAll('[${mark}]')].map(e => e.id)`);
+  // markByText's mark: which elements carry it; then removed (unmarkText) so no case sees another's
+  const markOf = async (text, mark) => {
+    const r = await call('markByText', text, mark);
+    assert(r && !r.error, `markByText(${JSON.stringify(text)}): ${JSON.stringify(r)}`);
+    const ids = await marked(mark);
+    await call('unmarkText', mark);
+    assert.deepStrictEqual(await marked(mark), [], `unmarkText left ${mark} on the page`);
+    return ids;
+  };
+
+  await check('[PS1] click text= marks the exact text over a longer one holding it ("Save" over "Save draft", which comes first)', async () => {
+    assert.deepStrictEqual(await markOf('Save', 'data-ps1-a'), ['sv']);
+  });
+  await check('[PS1] of two exact matches, the visible one (a display:none "Save"/"Export" comes first)', async () => {
+    assert.deepStrictEqual(await markOf('Export', 'data-ps1-b'), ['vx']);
+  });
+  await check('[PS1] of two partial matches, the visible one (the first is visibility:hidden)', async () => {
+    assert.deepStrictEqual(await markOf('archive', 'data-ps1-c'), ['va']);
+  });
+  await check('[PS1] only a longer text holds it: that one; case and whitespace runs ignored', async () => {
+    assert.deepStrictEqual(await markOf('save dra', 'data-ps1-d'), ['sd']);
+    assert.deepStrictEqual(await markOf('  SAVE  ', 'data-ps1-e'), ['sv']);
+  });
+  await check('[PS1] no element with the text: an error, nothing marked', async () => {
+    const r = await call('markByText', 'no such words here', 'data-ps1-f');
+    assert(r?.error, JSON.stringify(r));
+    assert.deepStrictEqual(await marked('data-ps1-f'), []);
+  });
+  await check('[PS1] two calls with their own marks never touch each other\'s', async () => {
+    await call('markByText', 'Save', 'data-ps1-g');
+    await call('markByText', 'Export', 'data-ps1-h');
+    await call('unmarkText', 'data-ps1-g');
+    assert.deepStrictEqual([await marked('data-ps1-g'), await marked('data-ps1-h')], [[], ['vx']]);
+    await call('unmarkText', 'data-ps1-h');
+  });
+
+  const reset = () => page.eval(`document.getElementById('in').value = 'old'; document.getElementById('ta').value = 'old';
+    document.getElementById('ce').textContent = 'old'; document.activeElement?.blur?.(); 1`);
+  const okAnswer = r => r === 'ok' || r?.ok === true;
+  for (const [what, sel, read] of [['an input', '#in', 'value'], ['a textarea', '#ta', 'value'], ['a contenteditable', '#ce', 'textContent']]) {
+    await check(`[PS2] DOM type clear=true selects what ${what} holds first, so the text replaces it`, async () => {
+      await reset();
+      const r = await call('domAction', { action: 'type', selector: sel, text: 'new', clear: true });
+      assert(okAnswer(r), JSON.stringify(r));
+      assert.strictEqual(await page.eval(`document.querySelector('${sel}').${read}`), 'new');
+    });
+  }
+  await check('[PS2] DOM type without clear keeps what the field held', async () => {
+    await reset();
+    assert(okAnswer(await call('domAction', { action: 'type', selector: '#in', text: 'new' })));
+    const v = await page.eval("document.getElementById('in').value");
+    assert(v.includes('old') && v.includes('new'), v);
+  });
+
+  const pageEval = code => call('pageEval', code);
+  const value = r => { assert(r?.ok === true, JSON.stringify(r)); return JSON.parse(r.s); };
+  await check('[PS3] pageEval: an expression, top-level await and top-level return each give their value', async () => {
+    assert.strictEqual(value(await pageEval('6 * 7')), 42);
+    assert.strictEqual(value(await pageEval('await Promise.resolve(5)')), 5);
+    assert.strictEqual(value(await pageEval('const a = 2;\nreturn a * 3')), 6);
+  });
+  await check('[PS3] fetch().json() on an HTML page fails once: the code ran once and fetched once', async () => {
+    const before = hits['/count'] || 0;
+    const r = await pageEval("window.__ps3a = (window.__ps3a || 0) + 1; await fetch('/count').then(r => r.json())");
+    assert(r?.ok === false && /SyntaxError|JSON/.test(r.err), JSON.stringify(r));
+    assert.deepStrictEqual([await page.eval('window.__ps3a'), (hits['/count'] || 0) - before], [1, 1]);
+  });
+  await check('[PS3] a SyntaxError the code throws while running (JSON.parse) is not a parse error: it runs once', async () => {
+    const r = await pageEval("window.__ps3b = (window.__ps3b || 0) + 1; JSON.parse('<html>')");
+    assert(r?.ok === false, JSON.stringify(r));
+    assert.strictEqual(await page.eval('window.__ps3b'), 1);
+  });
+  await check('[PS3] a rejected await is never retried as another form, whatever its message', async () => {
+    const r = await pageEval("window.__ps3c = (window.__ps3c || 0) + 1; await Promise.reject(new SyntaxError('await is only valid in async functions'))");
+    assert(r?.ok === false, JSON.stringify(r));
+    assert.strictEqual(await page.eval('window.__ps3c'), 1);
+  });
+  await check('[PS3] code that doesn\'t parse is an error and runs nothing', async () => {
+    const r = await pageEval('window.__ps3d = 1; }{');
+    assert(r?.ok === false && /SyntaxError/.test(r.err), JSON.stringify(r));
+    assert.strictEqual(await page.eval('typeof window.__ps3d'), 'undefined');
+  });
+
+  await check('[W1] wait_for text and click text= match the same way (one matcher): they agree on every pair', async () => {
+    await page.goto(`${base}/w1`);
+    const pairs = [['Unsaved changes', 'Saved'], ['Unsaved changes', 'saved'], ['Save   draft', 'save draft'], ['SAVE', 'save'],
+      ['save', 'SAVE'], ['0 errors found', 'Error'], ['Résumé ready', 'résumé'], ['line one\n  line two', 'one line'], ['Open', 'Opened']];
+    const disagree = [];
+    for (const [text, needle] of pairs) {
+      await page.eval(`document.getElementById('w1').textContent = ${JSON.stringify(text)}, 1`);
+      const probe = await call('waitProbe', { text: needle });
+      const mark = await call('markByText', needle, 'data-w1');
+      await call('unmarkText', 'data-w1');
+      const waits = !!probe?.text, clicks = !!mark && !mark.error;
+      if (waits !== clicks) disagree.push(`${JSON.stringify(needle)} on ${JSON.stringify(text)}: wait_for ${waits}, click text= ${clicks}`);
+    }
+    assert.deepStrictEqual(disagree, []);
+  });
+
+  await check('page_fns.py: every server/ function source parses in a real page as a function of its own name', async () => {
+    assert(existsSync(PAGE_FNS), 'no mcp-server/browser_manage/gen/page_fns.py: run node scripts/gen/page.mjs');
+    const py = 'import json, runpy, sys\ng = runpy.run_path(sys.argv[1])\n'
+      + 'print(json.dumps({k: v for k, v in g.items() if isinstance(v, str) and not k.startswith("__")}))';
+    const r = spawnSync(PYTHON, ['-I', '-c', py, PAGE_FNS], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const sources = Object.values(JSON.parse(r.stdout)).filter(v => /^(async\s+)?function\s*[\w$]+\s*\(/.test(v));
+    assert(sources.length > 0, 'page_fns.py holds no function source');
+    for (const src of sources) {
+      const name = src.match(/function\s*([\w$]+)/)[1];
+      assert.strictEqual(await page.eval(`(${src}).name`), name, `${name} doesn't parse as a function in the page`);
+    }
+  });
+
+  await check('[PV3] no page function wrote to the page\'s console', () => {
+    assert.deepStrictEqual(consoleCalls, []);
+  });
+} catch (e) {
+  failures.push(`setup: ${e.message}`);
+  console.log(`FAIL setup\n  ${e.stack}`);
+} finally {
+  cdp?.close();
+  chrome.close();
+}
+if (failures.length) {
+  console.log(`page_fns.test: ${failures.length} check(s) failed`);
+  process.exit(1);
+}
+console.log('page_fns.test OK');
+process.exit(0);
