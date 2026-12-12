@@ -203,7 +203,7 @@ Invariant IDs (`C3`, `TR2`…) are test obligations: each gets at least one test
 | `features/read.js`, `features/upload.js` (read.js) | `readPage`, `findInPage`, `getPageText`, `waitFor`, `uploadFiles` | **RD1** shadow-root matches counted where the input was found (r5); **RD2** page text paging/offset texts as BASE |
 | `features/capture.js` | `screenshot` | **CP1** oversized captures refused before Chrome (as built: one call captures one tile; tiles ≤ `MAX_TILES` is the server's loop); **CP2** crop/clip/scroll restored on every path |
 | `features/script.js` | `runScript`, `getScriptInfo` | **SC1** allowlist checked at run and again right after a frozen-tab wake; **SC2** DOM fallback retries parse errors only, never a rejected awaited value (r5); **SC3** a storage failure never turns a finished run into an error; **SC4** the log RMW is serialized |
-| `features/download.js` | `download` | **DL1** one budget for find + fetch; **DL2** size cap from contract both modes; the extension never fetches a blob: URL (as built, BASE kept: page mode fetches blob: URLs the page made) |
+| `features/download.js` | `download` | **DL1** one budget for find + fetch; **DL2** size cap from contract both modes; blob: refused in extension mode only (as built, BASE kept: page mode still fetches blob: URLs the page made) |
 | `features/debug.js` | `debugCapture`, `readConsole`, `readNetwork` | **DB1** a one-shot timer stops only its own capture; **DB2** `clear` resets dropped counts; **DB3** `limit` clamps (≤0 → []) |
 | `features/handles.js` | `tabHandle`, `resolveTab`, row `handle` | **HD1** boot id: ids from another browser session are re-found by URL; **HD2** default match drops a trailing slash; **HD3** re-pointing keeps a custom match that covers the new URL; **HD4** ≤ 100 handles, LRU |
 | `features/tabs.js` | listing, open/close/group, memory | **TB1** memory scan ≤ 4 attaches at once, `keep: false`, skips unloaded/discarded/browser pages; **TB2** gone ids in close are `alreadyClosed`, not an error |
@@ -307,6 +307,9 @@ synchronously at import and await `ready` (MV3 delivers wake events before async
 handlers sync; shared state only in `RunDirFiles` and the recordings map (one `threading.Lock`); the transport opens one connection
 per request. Host: one thread, `selectors`, never blocks on a client. Tests: interleavings on FakeChrome by controlling when each
 fake promise resolves (`fake.hold(method)` / `fake.release(method)`).
+As built: `tabHandle` calls are serialized per handle name (two finds of one name can't both open a tab); the script
+allowlist is read fresh from storage on every run (`store.key` option `fresh`), never from a cached copy, since the popup
+writes it from another context.
 
 ### 3.4 Security
 Run dir 0700 and owner-checked (both sides); socket 0600; registry and socket owner-checked by the client; files written 0600,
@@ -316,6 +319,8 @@ anywhere: the sheets snippets become page-src functions, D7). Script allowlist: 
 Native messaging caps (1 MiB to the extension, 64 MiB from it) refused before sending on both sides. `install.sh` validates the
 extension id and escapes the host path. `gh` is called with an argv list. Contract test **SE1**: no native-reachable action writes
 `scriptAllowlist`; **SE2**: no `Runtime.evaluate`/`executeScript` argument built from a template literal outside `pageCall`.
+As built, SE2 has one exception: run_script's caller code is wrapped in an async function with a template literal, as BASE
+did (`services/evaluate.js` `asFunctionBody`); the string is the caller's own code, no data is spliced into it.
 
 ### 3.5 Privacy
 No data leaves the machine except what the caller asks for (navigations, downloads, scripts) and `gh` PR lookups when
@@ -327,7 +332,8 @@ sizes and errors, never payloads, page text or results (log helpers accept an al
 ### 3.6 Focus
 Focus changes happen only in `platform/tabs.focusTab`. Traits: `openTabs.focus = {whenKey: "active"}`, sub-action `activate.focus
 = true`. Dispatch (actions) and the action pipeline (sub-actions, after validation, as BASE) apply `focusBlocked` from the trait:
-native calls need `allowFocus === true`; popup calls are a human. **FO1** a sweep over every action and sub-action from `native`
+native calls need `allowFocus === true`; popup calls are a human (as built, fail closed: dispatch treats any caller
+whose `ctx.source` isn't `popup` as native). **FO1** a sweep over every action and sub-action from `native`
 without `allowFocus` records zero `tabs.update({active})`/`windows.update({focused})` calls except refused ones. Visible mode
 and focus emulation never change the user's focused tab (**FO2**).
 
