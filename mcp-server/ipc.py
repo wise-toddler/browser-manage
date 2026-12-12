@@ -43,6 +43,13 @@ READ_ONLY_ACTIONS = {"getTabs", "getTabsWithMemory", "getTabActivity", "getStale
                      "screenshot", "readConsole", "getScriptInfo", "resolveTab"}
 PING_TIMEOUT_S = 3
 RECOVER_WAIT_S = 30
+# After a lost answer (_after_timeout): a ping (PING_TIMEOUT_S), then up to RECOVER_WAIT_S for a silent extension to answer
+# again (a worker restart takes a few seconds), then one resend of a read. All of it fits in AFTER_TIMEOUT_S, so a call on a
+# hung extension takes at most its own timeout plus that: 3s + 30s (+ the last ping and sleep, ~4s) leaves the resend at
+# least ~8s. Only calls whose timeout is at most RESEND_MAX_S are resent: a longer one (a screenshot, page text) would
+# wait as long again for an answer that is likely as slow, so it reports "retry now" instead
+AFTER_TIMEOUT_S = 45
+RESEND_MAX_S = 30
 # Timeout budget, in seconds. An IPC wait must outlast the extension's own waits for the same action, or the agent hears
 # "no answer" while the action is still running fine. The extension's waits (extension/src; test_extension_drift checks them):
 # every in-page action on a never-loaded tab first waits up to LOAD_WAIT_S for it to load (tabs.js ensureLoaded), one CDP
@@ -58,7 +65,8 @@ ACTION_TIMEOUT_S = 30
 SHOT_TIMEOUT_S = 2 * CDP_S + OFFSCREEN_SHOT_S + 4
 # Moving a whole run_script result or response body (up to 64MB) for out_path
 TRANSFER_S = 30
-# The longest IPC wait any call gets; host.py keeps a request's bookkeeping longer than this (PENDING_TTL_S)
+# The longest IPC wait any call gets; host.py keeps a request's bookkeeping longer than this (PENDING_TTL_S). The longest
+# call: this plus AFTER_TIMEOUT_S on a hung extension, or plus REPLY_TRANSFER_S while a big answer is still arriving
 MAX_TIMEOUT_S = 150
 # Extension actions that run inside the tab's page (main.js ACTIONS entries whose inPage trait isn't false; test_extension_drift
 # checks): each first waits for a never-loaded tab to load
@@ -127,8 +135,8 @@ def host_down_error(entry: dict) -> dict:
                      "retry in a few seconds", "retryable": True}
 
 
-def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S) -> Any:
-    """Send to one registry entry over its native host's Unix socket; transport failures come back as {error}."""
+def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S, transfer: float | None = None) -> Any:
+    """Send to one registry entry over its native host's Unix socket (transfer: see _send_to_socket); transport failures come back as {error}."""
     sock = entry.get('sock')
     # No sock: an entry left by a host from before sockets (it still has the old cmd_file/result_file fields)
     if not sock:
@@ -137,7 +145,7 @@ def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFA
         # The request carries page scripts and the reply page data: only to a socket this user's host made
         if os.stat(sock).st_uid != os.getuid():
             return {"error": f"refusing to connect to {sock}: it belongs to another user", "retryable": False}
-        return _send_to_socket(sock, action, payload, timeout)
+        return _send_to_socket(sock, action, payload, timeout, transfer)
     except (FileNotFoundError, ConnectionRefusedError):
         # The host died or is restarting: no one listens on its socket
         return host_down_error(entry)
@@ -174,7 +182,8 @@ def _alive(entry: dict) -> bool:
 
 
 def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> Any:
-    """A command got no answer: say whether the extension itself is alive, and retry a read once it is back."""
+    """A command got no answer: say whether the extension itself is alive, and retry a quick read once it is back (within AFTER_TIMEOUT_S)."""
+    end = time.monotonic() + AFTER_TIMEOUT_S
     # A lost readConsole clear=true may already have emptied the buffer: a retry would return nothing
     safe = action in READ_ONLY_ACTIONS and not (isinstance(payload, dict) and payload.get('clear'))
     if _alive(entry):
@@ -183,26 +192,29 @@ def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> A
         return {"error": f"{action} got no answer within {timeout:.0f}s, but the extension is alive (it answered a ping): "
                          f"the tab is busy or the command is stuck on it; {advice}", "extension_alive": True, "retryable": safe}
     age = time.time() - entry.get('last_seen', 0)
-    waited = time.time()
+    waited = time.monotonic()
     back = False
-    while time.time() - waited < RECOVER_WAIT_S:
+    while time.monotonic() - waited < RECOVER_WAIT_S:
         if _alive(entry):
             back = True
             break
         time.sleep(1)
-    if back and safe:
-        result = send_to_entry(entry, action, payload, timeout)
+    left = end - time.monotonic()
+    if back and safe and timeout <= RESEND_MAX_S and left > 1:
+        # The resend gets what is left of the budget, a reply still arriving included
+        wait = min(timeout, left)
+        result = send_to_entry(entry, action, payload, wait, transfer=left - wait)
         if not (isinstance(result, dict) and result.get('error') == TIMEOUT_ERROR):
             return result
-    state = f"it answered again after {time.time() - waited:.0f}s" if back else f"still silent after {RECOVER_WAIT_S}s"
+    state = f"it answered again after {time.monotonic() - waited:.0f}s" if back else f"still silent after {RECOVER_WAIT_S}s"
     advice = ("retry now" if back else "it usually recovers within a minute; retry in ~30s") if safe else \
         "the command may still run once it recovers (it stays queued), so check the page before retrying"
     return {"error": f"extension unresponsive (last pong {age:.0f}s ago, host pid {entry.get('pid')}): {state}; {advice}",
             "extension_alive": back, "retryable": safe}
 
 
-def _send_to_socket(path: str, action: str, payload: dict, timeout: float) -> Any:
-    """One request/response over the host's Unix socket (newline-delimited JSON); socket errors raise."""
+def _send_to_socket(path: str, action: str, payload: dict, timeout: float, transfer: float | None = None) -> Any:
+    """One request/response over the host's Unix socket (newline-delimited JSON); socket errors raise. transfer: see below."""
     # One request per connection, so the reply needs no matching against this id
     rid = uuid.uuid4().hex
     line = json.dumps({"id": rid, "action": action, "payload": payload}).encode('utf-8') + b'\n'
@@ -211,7 +223,8 @@ def _send_to_socket(path: str, action: str, payload: dict, timeout: float) -> An
                          "extension (send less code or smaller files)", "retryable": False}
     # A deadline for the whole call, not per recv: a host dribbling bytes can't hold it open indefinitely
     end = time.monotonic() + timeout
-    cap = end + REPLY_TRANSFER_S
+    # A reply still arriving may add up to `transfer` (default REPLY_TRANSFER_S) past the timeout
+    cap = end + (REPLY_TRANSFER_S if transfer is None else transfer)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         s.connect(path)

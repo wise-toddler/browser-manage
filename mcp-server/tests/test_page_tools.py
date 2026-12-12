@@ -485,8 +485,8 @@ print(f"PASS two slow tool calls overlap ({elapsed:.2f}s for 2 x 0.5s) and the l
 
 # A lost answer: a ping tells a stuck command (extension alive) from a silent extension; reads are retried once it's back
 replies = []
-ipc.send_to_entry = lambda entry, action, payload, timeout=10: replies.pop(0)
-ipc.RECOVER_WAIT_S = 2
+ipc.send_to_entry = lambda entry, action, payload, timeout=10, **kw: replies.pop(0)
+recover_wait, ipc.RECOVER_WAIT_S = ipc.RECOVER_WAIT_S, 2
 replies[:] = ["pong"]
 r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "action", {}, 18)
 assert r["extension_alive"] and not r["retryable"] and "may still have run" in r["error"], r
@@ -499,4 +499,57 @@ replies[:] = [{"error": ipc.TIMEOUT_ERROR}] * 10
 r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "runScript", {}, 18)
 assert not r["extension_alive"] and not r["retryable"] and "still silent" in r["error"], r
 print("PASS timeout diagnosis")
+
+
+class Clock:
+    """A fake clock for ipc: moved only by sleeps and by each fake send's own wait."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def time(self) -> float:
+        return 1e9 + self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+def hung_send(entry, action, payload, timeout=10, **kw):
+    """An extension that answers pings again from 5s on and never answers anything else (a reply that dribbles to its cap)."""
+    sends.append((action, timeout))
+    if action == "ping":
+        alive = clock.t >= 5
+        clock.t += 0.01 if alive else timeout
+        return "pong" if alive else {"error": ipc.TIMEOUT_ERROR}
+    clock.t += timeout + kw.get("transfer", ipc.REPLY_TRANSFER_S)
+    return {"error": ipc.TIMEOUT_ERROR}
+
+
+# The whole after-timeout path stays within AFTER_TIMEOUT_S, and a call with a long timeout isn't sent again
+saved_time, ipc.RECOVER_WAIT_S, ipc.send_to_entry = ipc.time, recover_wait, hung_send
+try:
+    for action, timeout, resent in (("getTabs", 10, True), ("readPage", 30, True), ("screenshot", 60, False), ("getPageText", 45, False)):
+        clock, sends = Clock(), []
+        ipc.time = clock
+        r = ipc._after_timeout({"pid": 1, "last_seen": 1e9}, action, {}, timeout)
+        assert clock.t <= ipc.AFTER_TIMEOUT_S, (action, clock.t, sends)
+        assert (action in [a for a, _ in sends]) is resent and r["retryable"] and r["extension_alive"], (action, sends, r)
+finally:
+    ipc.time = saved_time
+print(f"PASS after a timeout: ping, recovery wait and resend all within {ipc.AFTER_TIMEOUT_S}s; no resend past {ipc.RESEND_MAX_S}s timeouts")
+
+# A backlog of tool calls is refused at once (retryable) instead of queueing behind calls that may each take minutes
+held = [server._SLOTS.acquire(blocking=False) for _ in range(server.TOOL_WORKERS + server.TOOL_QUEUE)]
+try:
+    assert all(held)
+    out = asyncio.run(server.call_tool("browser_get_tab_activity", {"profile": "p"}))
+    assert isinstance(out, Failed) and "tool calls are already running or waiting" in out[0].text and json.loads(out[1].text) == {"retryable": True}, out
+finally:
+    for _ in held:
+        server._SLOTS.release()
+assert json.loads(asyncio.run(server.call_tool("browser_get_tab_activity", {"profile": "p"}))[0].text) == {"ok": "getTabActivity"}
+print(f"PASS tool calls run on their own pool: past {server.TOOL_WORKERS} running + {server.TOOL_QUEUE} waiting one is refused, retryable")
 print("ALL PASS")
