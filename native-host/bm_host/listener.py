@@ -19,8 +19,9 @@ class Listener:
         """Not listening yet (the host listens once the extension identified its profile)."""
         self.sock: socket.socket | None = None
         self.path: str | None = None
-        # The socket file's inode, so closing removes only our own socket (H11)
-        self.ino: int | None = None
+        # The socket file's (device, inode), so closing removes only our own socket (H11): an inode number alone may be
+        # reused at once for a newer host's socket (Linux)
+        self.ident: tuple[int, int] | None = None
 
     def open(self, path: str) -> socket.socket:
         """Listen at path (non-blocking, 0600), replacing a stale socket there; OSError when its dir isn't ours."""
@@ -37,13 +38,13 @@ class Listener:
             s.bind(path)
             s.listen(BACKLOG)
             s.setblocking(False)
-            ino = os.stat(path).st_ino
+            st = os.stat(path)
         except OSError:
             s.close()
             raise
         finally:
             os.umask(old)
-        self.sock, self.path, self.ino = s, path, ino
+        self.sock, self.path, self.ident = s, path, (st.st_dev, st.st_ino)
         return s
 
     def close(self) -> None:
@@ -55,6 +56,7 @@ class Listener:
             # The browser starts the new host before the old one exits; the new one has bound this path again, so its
             # socket stays
             with contextlib.suppress(OSError):
-                if os.stat(self.path).st_ino == self.ino:
+                st = os.stat(self.path)
+                if (st.st_dev, st.st_ino) == self.ident:
                     os.unlink(self.path)
-            self.path = self.ino = None
+            self.path, self.ident = None, None
