@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 from collections.abc import Iterator
@@ -80,5 +81,21 @@ class ExtensionLink:
             self.out.flush()
         except BrokenPipeError:
             self.log.line("Extension port broken (EPIPE), exiting")
+            # Not os._exit: the exit hook still removes the socket and the registry entry
+            self.discard_output()
             sys.exit(0)
         return True
+
+    def discard_output(self) -> None:
+        """Point out's fd at /dev/null: the bytes still buffered would fail again in the exit flush, and exit 120."""
+        try:
+            fd = self.out.fileno()
+        except (AttributeError, OSError, ValueError):
+            # Not a file (a test's buffer): nothing is flushed to a pipe at exit
+            return
+        with contextlib.suppress(OSError):
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(devnull, fd)
+            finally:
+                os.close(devnull)
