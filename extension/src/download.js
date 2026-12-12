@@ -56,11 +56,11 @@ function finish(v, mode, url) {
 const timedOut = (url, ms) => ({ error: `fetching ${url} timed out after ${ms}ms; nothing written (timeout_ms goes up to ${DOWNLOAD_TIMEOUT_MAX_MS})` });
 
 // page mode: download's result, an error to stop at (allowlist, a discarded tab, a timeout, HTTP 400+), or
-// { fallback: why } for extension mode to try
-async function pageMode(tabId, url, timeoutMs) {
-  const r = await runScriptCapped(tabId, `(${pageDownload})(${JSON.stringify(url)}, ${DOWNLOAD_MAX_BYTES})`, timeoutMs, PAGE_ANSWER_CAP);
+// { fallback: why } for extension mode to try. ms: what is left of the caller's budget; a timeout names the budget
+async function pageMode(tabId, url, ms, budgetMs) {
+  const r = await runScriptCapped(tabId, `(${pageDownload})(${JSON.stringify(url)}, ${DOWNLOAD_MAX_BYTES})`, ms, PAGE_ANSWER_CAP);
   if (r.allowlist || r.discarded) return r;
-  if (r.error) return /timed out/.test(r.error) ? timedOut(url, timeoutMs) : { fallback: r.error.split('\n')[0].slice(0, 200) };
+  if (r.error) return /timed out/.test(r.error) ? timedOut(url, budgetMs) : { fallback: r.error.split('\n')[0].slice(0, 200) };
   const v = r.result;
   if (!v || typeof v !== 'object' || r.truncated) return { fallback: 'the page gave no usable answer' };
   if (v.fetchError) return { fallback: v.fetchError };
@@ -75,8 +75,8 @@ const toBase64 = bytes => {
 };
 
 // extension mode: the service worker's own fetch, with the browser's cookies for that site. { fallbackError } when the
-// fetch itself failed
-async function extensionMode(url, timeoutMs) {
+// fetch itself failed. ms: what is left of the caller's budget; a timeout names the budget
+async function extensionMode(url, ms, budgetMs) {
   const u = new URL(url);
   if (u.protocol === 'blob:') return { fallbackError: 'a blob: URL exists only inside the page that made it' };
   if (u.protocol !== 'data:') {
@@ -86,7 +86,7 @@ async function extensionMode(url, timeoutMs) {
     }
   }
   try {
-    const r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(timeoutMs) });
+    const r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(ms) });
     const head = { status: r.status, mime: (r.headers.get('content-type') || '').split(';')[0].trim(), url: r.url || url, disposition: r.headers.get('content-disposition') };
     if (r.status >= 400) return finish({ ...head, bodyStart: /^text\/|json|xml/.test(head.mime) ? (await r.text()).slice(0, 300) : '' }, 'extension', url);
     const len = Number(r.headers.get('content-length'));
@@ -95,7 +95,7 @@ async function extensionMode(url, timeoutMs) {
     if (bytes.length > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: bytes.length }, 'extension', url);
     return finish({ ...head, bytes: bytes.length, b64: toBase64(bytes) }, 'extension', url);
   } catch (e) {
-    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return timedOut(url, timeoutMs);
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return timedOut(url, budgetMs);
     return { fallbackError: String(e?.message || e) };
   }
 }
@@ -105,9 +105,11 @@ export async function download(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   const given = TARGETS.filter(k => p[k] != null && p[k] !== '');
   if (given.length !== 1) return { error: given.length ? `give exactly one of url, selector, ref, text (got ${given.join(' and ')})` : 'download needs url, selector, ref or text' };
-  // One budget for both modes: the server's wait is timeout_ms plus a little, not twice it
+  // One budget for finding the element and both modes: the server's wait is timeout_ms plus a little, not twice it.
+  // Each step gets what is left of it (at least 1s: a step is never started with no time at all)
   const timeoutMs = clampNumber(p.timeoutMs, 1000, DOWNLOAD_TIMEOUT_MAX_MS, DOWNLOAD_TIMEOUT_MS);
   const end = Date.now() + timeoutMs;
+  const left = () => Math.max(1000, end - Date.now());
   const target = p.url != null ? { url: String(p.url) } : await elementUrl(tabId, p);
   if (target.error) return target;
   const tab = await chrome.tabs.get(tabId);
@@ -117,9 +119,9 @@ export async function download(tabId, p = {}) {
   } catch {
     return { error: `bad url ${JSON.stringify(target.url)}: absolute, relative to the page, blob: or data:` };
   }
-  const page = await pageMode(tabId, url, timeoutMs);
+  const page = await pageMode(tabId, url, left(), timeoutMs);
   if (!page.fallback) return page;
-  const ext = await extensionMode(url, Math.max(1000, end - Date.now()));
+  const ext = await extensionMode(url, left(), timeoutMs);
   if (ext.fallbackError) return { error: `fetching ${url} failed in the page (${page.fallback}) and from the extension (${ext.fallbackError}); nothing written` };
   return ext;
 }
