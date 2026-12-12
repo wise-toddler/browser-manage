@@ -53,8 +53,8 @@ any finite number; neither accepts a bool (FakeExtension's jsonschema also takes
 
 **BASE call sites against the formula** (all 638 tool goldens' calls checked): every wait matches with `extra_s = 0`,
 except `tools/sheets.py _act` (`action` with `timeout=2 * ACTION_TIMEOUT_S`): BASE 80 s, formula 65.2 s, so that
-call site needs `extra_s = 14.8` (= ACTION_S − ACTION_TIMEOUT_MS/1000 − STEP_SETTLE_MS/1000) to keep BASE's wait,
-or a `CHANGES.md` entry. sheets' `_js` (no `timeoutMs`: the script default) and `_read`, and wait_for's slices, need none.
+call site needs `extra_s = 14.8` (= ACTION_S − ACTION_TIMEOUT_MS/1000 − STEP_SETTLE_MS/1000, STEP_SETTLE_MS being
+`tools/sheets.py`'s own 200 ms constant, not a contract limit) to keep BASE's wait, or a `CHANGES.md` entry. sheets' `_js` (no `timeoutMs`: the script default) and `_read`, and wait_for's slices, need none.
 
 **sub_actions.json** entries have exactly `input, tabLevel, navigation, reported, focus, honors, domLimits`.
 `honors.cdp` = fields honoured with the debugger, `honors.dom` = without it (DOM events, chrome.scripting, chrome.tabs):
@@ -456,14 +456,22 @@ BASE's `native-host/host.py` and `mcp-server/ipc.py` stay in place and in use un
 10. The registry entry gains `ext_version`/`protocol` only when identify carried them (an old extension's has neither).
     `browser_list_profiles` prints entries as they are, so on a live registry it shows the two keys too; the goldens'
     profiles have neither. WS5 decides whether to keep them in that output.
+11. Cross-review fixes beyond BASE: a frame nested past Python's recursion limit is an undecodable frame (BASE's host
+    died on it), and the drain goes on after any bad frame; a client line nested that deep is `bad request: not JSON`.
+    Liveness pings get `transfer=0` (BASE: the 30 s default), so a trickled pong can't stretch the 45 s after-timeout
+    bound. A socket file is ours when its device and inode match. A refused request's action is logged as repr (as
+    BASE), and an action name is shown unquoted only when printable. `budget_s` treats an int too big for a float as
+    not a number. A broken stdout exits 0 (BASE: 120, its exit flush failed again).
 
 **Notes for the tests (WS4's test agent) and WS5.**
 - Transport goldens: the 9 tool-golden cases with a `wire` script (timeouts, recovery, resend, host down/gone) replay
   exactly through `ExtensionClient.send` with a `FakeClock` and a fake `connect` whose `recv` advances the clock by the
   socket timeout before raising `TimeoutError` (texts, flags, key order, and each `send_to`'s wait and transfer).
 - TR3: `budget_s` equals every golden call's `wait_s` (661 goldens, 1053 calls) except sheets' `action`, also inside
-  browser_batch (80 s at BASE, 65.2 s by the formula: `extra_s = 14.8` at WS5's call site gives 80.0, §6.3); and it
-  equals `fakes.contract_wait_s` on a sweep of every budget term at absent, 0, −1, range ends, huge, bool and string. Equal as numbers; the formula gives a float where BASE had an int
+  browser_batch (80 s at BASE, 65.2 s by the formula: `extra_s = 14.8` at WS5's call site gives 80.0, §6.3; the 14.8 is
+  ACTION_S − ACTION_TIMEOUT_MS/1000 − `tools/sheets.py`'s STEP_SETTLE_MS/1000, that 200 ms being sheets' own constant
+  sent as `wait`, not a contract limit); and it equals `fakes.contract_wait_s` on a sweep of every budget term at
+  absent, 0, −1, range ends, huge, bool and string. Equal as numbers; the formula gives a float where BASE had an int
   (runScript 50.0, openTabs 10.0), exactly as `fakes.contract_wait_s` does.
 - FakeChrome's `port` is one object for every `connectNative`, so a native.js test that reconnects sees listeners pile
   up on it (each connect adds its own); count connects from the call log and fire messages knowing that.
