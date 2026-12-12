@@ -104,7 +104,8 @@ class ClientHub:
         """One request line: an object goes on to on_request; anything else gets an error, and the client stays (H7)."""
         try:
             req = wire.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # RecursionError: nested past the interpreter's limit, which no request needs
             self.reply(conn, None, {"error": "bad request: not JSON"})
             return
         if not isinstance(req, dict):

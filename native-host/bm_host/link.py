@@ -60,7 +60,8 @@ class ExtensionLink:
                 return
             try:
                 message = wire.loads(body)
-            except ValueError:
+            except (ValueError, RecursionError):
+                # RecursionError: JSON nested past the interpreter's limit (~1000 levels: a deep run_script value)
                 message = None
             if not isinstance(message, dict):
                 # Skipped, not the end of the drain: the frames behind it still go to their clients
@@ -69,6 +70,10 @@ class ExtensionLink:
             # What arrived, not what it holds: replies carry page text, scripts' results and screenshots
             self.log.message("Received", message.get("action") or "reply", message.get("id"), len(body))
             yield message
+
+    def buffered(self) -> int:
+        """Bytes read from the extension that are not yet a whole message."""
+        return len(self._frames)
 
     def send(self, message: dict[str, Any]) -> bool:
         """Write one message to the extension; False (nothing sent) past limit_out bytes (H4); exit 0 on EPIPE (H5)."""

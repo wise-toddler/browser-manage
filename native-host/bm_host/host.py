@@ -164,18 +164,34 @@ class Host:
         for key, events in self.sel.select(timeout):
             if key.data == STDIN:
                 self.link.read()
-                # Every complete frame: several replies can arrive in one read
-                for message in self.link.messages():
-                    try:
-                        self.handle(message)
-                    except Exception:  # noqa: BLE001 - logged with its traceback
-                        # One message this code didn't expect must not end the host for every client
-                        self.log.line(f"Error handling an extension message:\n{traceback.format_exc()}")
+                self.drain()
             elif key.data == LISTENER:
                 if self.listener.sock is not None:
                     self.clients.accept(self.listener.sock)
             else:
                 self.client_ready(cast(socket.socket, key.fileobj), events)
+
+    def drain(self) -> None:
+        """Handle every complete frame (several replies can arrive in one read); one bad frame never ends the host."""
+        while True:
+            before = self.link.buffered()
+            try:
+                for message in self.link.messages():
+                    self.handle_logged(message)
+                return
+            except Exception:  # noqa: BLE001 - logged with its traceback
+                self.log.line(f"Error reading an extension message:\n{traceback.format_exc()}")
+            # The frame that failed was taken off the buffer: go on with the ones behind it, but never spin on one
+            if self.link.buffered() >= before:
+                return
+
+    def handle_logged(self, message: dict[str, Any]) -> None:
+        """handle(), an error this code didn't expect logged instead of raised."""
+        try:
+            self.handle(message)
+        except Exception:  # noqa: BLE001 - logged with its traceback
+            # One message this code didn't expect must not end the host for every client
+            self.log.line(f"Error handling an extension message:\n{traceback.format_exc()}")
 
     def client_ready(self, conn: socket.socket, events: int) -> None:
         """A client's socket has room or data; an error this code didn't expect drops that client only."""
