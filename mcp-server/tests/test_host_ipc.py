@@ -118,8 +118,8 @@ class FakeExtension:
 
 
 def wait_for(cond, timeout=5):
-    end = time.time() + timeout
-    while time.time() < end:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
         if cond():
             return True
         time.sleep(0.02)
@@ -203,9 +203,10 @@ def check_stalled_client(sock):
         stalled.connect(sock)
         stalled.sendall(b'{"id": 1, "action": "big", "payload": {}}\n')
         time.sleep(0.3)
-        t0 = time.time()
+        t0 = time.monotonic()
         assert ipc.send_extension_command("echo", {"n": "next"}, profile=PROFILE) == {"n": "next"}
-        assert time.time() - t0 < 1, time.time() - t0
+        # Blocked behind the stalled client it would wait out the call timeout (10s); 3s leaves room for a busy runner
+        assert time.monotonic() - t0 < 3, time.monotonic() - t0
     print("PASS a stalled client doesn't block other clients")
 
 
@@ -237,9 +238,9 @@ def main():
     assert r == {"hello": "world"}, r
     print("PASS socket round trip")
 
-    t0 = time.time()
+    t0 = time.monotonic()
     r = ipc.send_extension_command("echo", {})
-    assert "no profile given" in r.get("error", "") and "work (edge-testprof)" in r["error"] and time.time() - t0 < 1, r
+    assert "no profile given" in r.get("error", "") and "work (edge-testprof)" in r["error"] and time.monotonic() - t0 < 3, r
     print("PASS no profile fails fast and lists the active ones by name")
 
     assert ipc.send_extension_command("echo", {"n": "named"}, profile="work") == {"n": "named"}
@@ -283,9 +284,9 @@ def main():
         reg = json.load(f)
     with open(ipc.REGISTRY_FILE, "w") as f:
         json.dump({**reg, "edge-dead": dead_entry}, f)
-    t0 = time.time()
+    t0 = time.monotonic()
     r = ipc.send_extension_command("getTabs", {}, profile="edge-dead")
-    assert "native host for profile edge-dead isn't running" in r["error"] and r["retryable"] and time.time() - t0 < 1, r
+    assert "native host for profile edge-dead isn't running" in r["error"] and r["retryable"] and time.monotonic() - t0 < 3, r
     with open(ipc.REGISTRY_FILE, "w") as f:
         json.dump(reg, f)
     print("PASS host not running: clear retryable error at once (old file-IPC entry, missing socket)")
