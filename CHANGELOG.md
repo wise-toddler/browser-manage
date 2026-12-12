@@ -4,7 +4,7 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (`tests/test_contract.py`
 checks the manifest's version has a section here, and the release workflow checks the tag matches the manifest).
 
-## Unreleased
+## 3.5.0 (2026-12-12)
 
 - After the Mac slept, a profile whose host is still running is no longer reported as gone ("Active: []") until
   its next heartbeat: a stale registry entry with a live host process gets one quick ping. `write_out` itself refuses a
