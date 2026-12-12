@@ -1,8 +1,9 @@
 // @ts-check
-// Running caller code in a tab's page, the run_script way: the domain allowlist (checked before the run, and again
-// once attached: SC1), the frozen-tab wake, the script log, a timeout that stops a script still running, and a result
-// cap. Two features run code this way: run_script and download's page mode (added by WS2: features never import each
-// other, so the path both share lives here). The allowlist is a human's: only the popup writes it (PU4, SE1).
+// Running caller code in a tab's page, the run_script way: the domain allowlist (checked before the run, again once
+// attached, and after the frozen-tab wake: SC1), the frozen-tab wake, the script log, a timeout that stops a script
+// still running, and a result cap. Two features run code this way: run_script and download's page mode (added by WS2:
+// features never import each other, so the path both share lives here). The allowlist is a human's: only the popup
+// writes it (PU4, SE1).
 // Debugger path: REPL-mode Runtime.evaluate; without a debugger (or blocked by another extension's frame): indirect
 // eval in the page's main world (subject to the page's CSP), retried only on a parse error, never after a rejection
 // (SC2, page-src pageEval).
@@ -203,19 +204,29 @@ async function wakeIfFrozen(tabId, cmd) {
 }
 
 /**
- * Evaluate in a session: the allowlist again (the tab may have navigated since), the frozen-tab probe (and wake), then
- * the script (scriptOutcome).
+ * Refuse a tab whose host the allowlist doesn't allow (it may have navigated since the check before attaching).
+ * @param {Cmd} cmd
+ * @param {Run} run
+ */
+async function recheckHost(cmd, run) {
+  if (!run.allowed((await evalValue(cmd, 'location.hostname')) || '')) {
+    throw new Error('tab navigated to a non-allowlisted domain');
+  }
+}
+
+/**
+ * Evaluate in a session: the allowlist again (the tab may have navigated since), the frozen-tab probe (and wake), the
+ * allowlist once more (a tab can change host while it wakes: SC1), then the script (scriptOutcome).
  * @param {number} tabId
  * @param {string} code
  * @param {Run} run
  */
 function evalWithDebugger(tabId, code, run) {
   return withDebugger(tabId, async cmd => {
-    if (!run.allowed((await evalValue(cmd, 'location.hostname')) || '')) {
-      throw new Error('tab navigated to a non-allowlisted domain');
-    }
+    await recheckHost(cmd, run);
     const woke = await wakeIfFrozen(tabId, cmd);
     if (isFailure(woke)) return woke;
+    await recheckHost(cmd, run);
     const out = await scriptOutcome(tabId, cmd, code, run);
     return woke && !isFailure(out) ? { ...out, woke: WOKE } : out;
   });

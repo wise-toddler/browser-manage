@@ -532,8 +532,8 @@ through `src/dispatch.js` alone. BASE's replay (`node extension/golden.test.mjs`
    instead, so a slip shows up as a golden difference.
 5. Page answers `{error, ...}` become Failures with their fields in order (`toFailure`). One BASE answer has a field
    outside `rules.failureFields`: find with a whitespace-only query answers `{url, title, scroll, error: 'query is
-   empty'}` from the page. Strict mode throws on `scroll`, the extension drops it (with a warning). **Open (WS0):** add
-   `scroll` to `rules.failureFields` to keep BASE's wire there. No golden reaches it.
+   empty'}` from the page. Strict mode throws on `scroll`, the extension drops it (with a warning) until `scroll` is in
+   `rules.failureFields` (the coordinator adds it at integration, keeping BASE's wire there). No golden reaches it.
 6. Import order: `registry.js` imports the features in the order BASE's `main.js` loaded those modules, so import-time
    listeners register in BASE's order (tabs.onRemoved: tracking, debug capture, handles).
 7. Storage goes through `platform/store.js` handles (`keys([...])` for BASE's multi-key writes): the same writes, keys
@@ -546,11 +546,12 @@ through `src/dispatch.js` alone. BASE's replay (`node extension/golden.test.mjs`
    `runInPageMaybe`'s `CDP_MS` (BASE had no bound).
 10. Spec texts kept as BASE: DL2's "blob: refused in both modes" (BASE's page mode fetches blob: URLs the page made;
     only extension mode refuses them); CP1's "tiles ≤ MAX_TILES" (one call captures one tile; the server loops, so
-    `MAX_TILES` is the server's); SC1's "at frozen-tab wake" (the host is re-checked once after attach, before the wake
-    probe, as BASE).
+    `MAX_TILES` is the server's). SC1 goes beyond BASE (coordinator decision): the host is re-checked after attach, as
+    BASE, and again right after the frozen-tab wake, so a tab that changed host while waking gets the same refusal
+    (`tab navigated to a non-allowlisted domain`); no golden changes.
 11. D11's skew hint is WS4's client (decision 4 there); dispatch's `Unknown action: X` is BASE's text.
-12. `platform/native.js` (WS4) fails `tsc --strict` at two `e?.message` reads of a catch variable (`unknown`), lines
-    43 and 110 (`messageOf(e)` fixes both); WS2's files are clean.
+12. `platform/native.js` (WS4) failed `tsc --strict` at two `e?.message` reads of a catch variable on WS2's base; WS4
+    fixed both (ba29a37). WS2's files are clean.
 
 **For WS7.** The swap points the manifest at `src/worker.js` (module) and `popup/popup.html`; `golden.test.mjs`'s
 default target becomes `rewrite` (or BASE's main.js is deleted and `BM_DISPATCH=rewrite` is the run); the `CHANGED`
