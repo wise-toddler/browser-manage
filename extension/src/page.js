@@ -200,12 +200,13 @@ export function markByText(text, mark) {
     '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
   // Whitespace runs collapsed to one space, trimmed
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  // Text as the text targets compare it (click text=, wait_for text, expect_text): whitespace runs collapsed, case ignored
+  const normText = s => clean(s).toLowerCase();
   // end of shared helpers
-  const norm = s => clean(s).toLowerCase();
-  const want = norm(text);
+  const want = normText(text);
   if (!want) return { error: 'text is empty' };
   const shown = e => !e.closest('[hidden],[aria-hidden=true]') && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }));
-  const label = e => norm([e.getAttribute('aria-label'), e.getAttribute('title'), e.tagName === 'INPUT' ? e.value : '']
+  const label = e => normText([e.getAttribute('aria-label'), e.getAttribute('title'), e.tagName === 'INPUT' ? e.value : '']
     .filter(Boolean).join(' '));
   // An element's cleaned text, or null once it passes 200 chars. Read node by node so it stops there: this runs for
   // every text node holding the first word, and a big ancestor's whole textContent costs its whole subtree
@@ -215,9 +216,9 @@ export function markByText(text, mark) {
     let s = '';
     for (let n; (n = w.nextNode());) {
       s += n.data.replace(/\s+/g, ' ');
-      if (s.length > MAX_TEXT && norm(s).length > MAX_TEXT) return null;
+      if (s.length > MAX_TEXT && normText(s).length > MAX_TEXT) return null;
     }
-    return norm(s);
+    return normText(s);
   };
   // Text nodes holding the first word, climbed (a few levels, short texts only) to the element whose whole text
   // has the wanted text: "View <b>Statement</b>" splits across nodes. Labels (aria-label, title, button value) too.
@@ -734,20 +735,24 @@ export function pageText(opts) {
     for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
     return null;
   };
+  // An element's rendered text (innerText), or, when that is empty (a tab that never painted can report it so while its
+  // text is there), its text nodes outside scripts and styles: [text, fromTextContent]
+  const renderedText = e => {
+    const t = (e && e.innerText) || '';
+    if (t.trim() || !e) return [t, false];
+    let s = '';
+    const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script,style,noscript,template')) s += n.data + ' ';
+    return [s, !!s.trim()];
+  };
   // end of shared helpers
   const { selector = null, scope = ' (selector)', offset = 0, maxChars = 8000 } = opts || {};
   // Keeps line breaks (unlike the whitespace-collapsing `clean` of the other in-page functions)
   const tidy = t => (t || '').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  // [text, fromTextContent]: a tab that never painted can report empty innerText while its text is there, so the
-  // text nodes are read then (not those of scripts and styles)
+  // [text, fromTextContent]: the rendered text, tidied (text nodes in a tab that never painted: renderedText)
   const textOf = e => {
-    const t = tidy(e && e.innerText);
-    if (t || !e) return [t, false];
-    let s = '';
-    const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
-    for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script,style,noscript,template')) s += n.data + ' ';
-    const c = tidy(s.replace(/[ \t]+/g, ' '));
-    return [c, !!c];
+    const [raw, fromContent] = renderedText(e);
+    return [tidy(fromContent ? raw.replace(/[ \t]+/g, ' ') : raw), fromContent];
   };
   const main = () => {
     const body = document.body;
@@ -775,7 +780,9 @@ export function pageText(opts) {
   };
 }
 
-// wait_for probe: is the selector present (open shadow roots included) / is the text on the page?
+// wait_for probe: is the selector present (open shadow roots included) / is the text on the page? Text is matched the way
+// click text= matches it (normText: case and whitespace runs ignored), in the rendered text, or the text nodes of a tab
+// that never painted
 export function waitProbe(p) {
   // shared helpers (generated from page-src/lib)
   // The first match, open shadow roots included (depth-first), or null
@@ -785,6 +792,20 @@ export function waitProbe(p) {
     for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
     return null;
   };
+  // Whitespace runs collapsed to one space, trimmed
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  // Text as the text targets compare it (click text=, wait_for text, expect_text): whitespace runs collapsed, case ignored
+  const normText = s => clean(s).toLowerCase();
+  // An element's rendered text (innerText), or, when that is empty (a tab that never painted can report it so while its
+  // text is there), its text nodes outside scripts and styles: [text, fromTextContent]
+  const renderedText = e => {
+    const t = (e && e.innerText) || '';
+    if (t.trim() || !e) return [t, false];
+    let s = '';
+    const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script,style,noscript,template')) s += n.data + ' ';
+    return [s, !!s.trim()];
+  };
   // end of shared helpers
   const out = {};
   try {
@@ -792,7 +813,7 @@ export function waitProbe(p) {
   } catch (e) {
     return { error: `bad selector: ${e.message}` };
   }
-  if (p.text) out.text = !!document.body && document.body.innerText.includes(p.text);
+  if (p.text) out.text = !!document.body && normText(renderedText(document.body)[0]).includes(normText(p.text));
   return out;
 }
 

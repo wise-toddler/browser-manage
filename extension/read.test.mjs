@@ -36,4 +36,20 @@ r = await uploadFiles(1, { selector: '#f', paths: ['/x/a.txt'], files: [{ name: 
 assert.deepStrictEqual(r, { error: 'page returned nothing (not scriptable: browser/extension page?)' });
 console.log('PASS upload with no answer from the page is an error');
 
+// waitProbe (wait_for text, expect_text) matches text the way click text= does: case and whitespace runs ignored. A tab
+// that never painted (empty innerText) is read from its text nodes
+const { waitProbe } = await import('./src/page.js');
+let nodes = [];
+const walker = () => ({ i: 0, nextNode() { return this.i < nodes.length ? { data: nodes[this.i++], parentElement: { closest: () => null } } : null; } });
+globalThis.NodeFilter = { SHOW_TEXT: 4 };
+globalThis.document = { body: { innerText: 'Welcome back.\n  Please SIGN\n in to continue' }, createTreeWalker: walker };
+assert.deepStrictEqual([waitProbe({ text: 'sign in' }), waitProbe({ text: 'Sign  In' }), waitProbe({ text: 'sign out' })],
+  [{ text: true }, { text: true }, { text: false }]);
+document.body.innerText = '';
+nodes = ['Please ', 'Sign', '\n In'];
+assert.deepStrictEqual(waitProbe({ text: 'sign in' }), { text: true });
+delete globalThis.document;
+delete globalThis.NodeFilter;
+console.log('PASS wait_for text matches like click text=: case and whitespace ignored, text nodes of an unpainted tab');
+
 console.log('read OK');
