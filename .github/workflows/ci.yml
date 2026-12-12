@@ -100,7 +100,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.13"]
+        # "python (3.10)" and "python (3.13)" are required checks by these names: add versions, don't rename
+        python: ["3.10", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -111,6 +112,25 @@ jobs:
       - name: Tests (plain scripts, not pytest); on 3.13 under coverage.py, with the report and its floor (mcp-server/.coveragerc)
         env:
           COVERAGE: ${{ matrix.python == '3.13' && '1' || '' }}
+        run: scripts/test.sh py
+
+  python-macos:
+    # The owner's platform: the path policy (~/Library, firmlinks), the runtime dir and AF_UNIX limits differ there.
+    # Its own job, so the Linux job's required check names stay as they are
+    runs-on: macos-15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+          cache-dependency-glob: mcp-server/uv.lock
+      - name: Tests (plain scripts, not pytest)
         run: scripts/test.sh py
 
   host-py39:
@@ -132,3 +152,23 @@ jobs:
         env:
           PY39: ${{ steps.py39.outputs.python-path }}
         run: scripts/test.sh py39
+
+  host-py39-macos:
+    # What the browser really runs on a Mac: host.py under /usr/bin/python3 (the Xcode tools' 3.9); uv's 3.9 only if
+    # the runner's system Python isn't 3.9 any more
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"   # the test client and the MCP server side
+          enable-cache: true
+          cache-dependency-glob: mcp-server/uv.lock
+      - name: host.py imported and run as the native host under the macOS system Python
+        run: |
+          if /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info[:2] != (3, 9))'; then PY39=/usr/bin/python3
+          else uv python install 3.9 && PY39=$(uv python find 3.9); fi
+          export PY39
+          "$PY39" --version
+          scripts/test.sh py39
