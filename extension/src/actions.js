@@ -9,18 +9,13 @@ import { refSelector, notFound, targetSelector, waitFor, uploadFiles } from './r
 import { setVisible, isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
 import { pumpFrames, paintWhile, observeAround, waitLoaded } from './observe.js';
+import {
+  actionTimeout, MAX_COORD, MAX_WAIT_MS, SETTLE_MS, SCROLL_DELTA_Y, PAINT_MS, PAINT_MIN_MS, PAINT_MAX_MS, UPLOAD_PAUSE_MS,
+} from './limits.js';
 
 const HIDDEN_KEY_TIMEOUT_MS = 3000;
 // How long type waits for its target to exist, take focus and be editable (a slow app may still be booting)
 const TYPE_READY_MS = 5000;
-// timeout_ms: the budget for a navigation's load (and settle) plus an expectation
-const ACTION_TIMEOUT_MS = 15000;
-const ACTION_TIMEOUT_MAX_MS = 60000;
-// Caller numbers that reach CDP input events or hold the call open: absurd ones are refused before anything is sent
-const MAX_COORD = 100000; // CSS px: x/y of a click, scroll deltas
-const MAX_WAIT_MS = 30000; // the settle wait after an action
-// action=paint: how long a hidden tab is kept painting
-const PAINT_MS = 3000, PAINT_MIN_MS = 100, PAINT_MAX_MS = 15000;
 
 // In-page snippets, evaluated as strings: built here from shared parts, each still one self-contained expression
 // The focused element, followed into open shadow roots, as `a`
@@ -58,14 +53,12 @@ const NOTHING_CHANGED_WARNING = 'no visible change detected: if the click should
   + 'or action=visible first; if it toggles state, check before retrying';
 
 async function settled(tabId, p, extra = {}) {
-  await sleep(p.wait ?? 400);
+  await sleep(p.wait ?? SETTLE_MS);
   // Several elements carried that text: the visible one was clicked; say so, so the caller can check `hit`
   const many = p.textMatches > 1 ? { textMatches: p.textMatches } : {};
   const url = await tabUrl(tabId);
   return { ok: true, ...extra, ...many, url, ...(url === null ? { tabClosed: true } : {}) };
 }
-
-const actionTimeout = p => clampNumber(p.timeoutMs, 1000, ACTION_TIMEOUT_MAX_MS, ACTION_TIMEOUT_MS);
 
 // After a navigation, wait_until=load (default): wait for the page to load, then for its DOM to settle (a hidden tab
 // gets screencast frames meanwhile unless paint=false), all within timeout_ms; wait_until=none returns at once. Says
@@ -163,7 +156,7 @@ async function cdpInput(tabId, p, cmd, hidden, stop) {
     case 'key': return pressKey(tabId, p, hidden, input);
     case 'scroll':
       await cmd('Input.dispatchMouseEvent',
-        { type: 'mouseWheel', x: point.x ?? 400, y: point.y ?? 300, deltaX: p.deltaX || 0, deltaY: p.deltaY ?? 600 });
+        { type: 'mouseWheel', x: point.x ?? 400, y: point.y ?? 300, deltaX: p.deltaX || 0, deltaY: p.deltaY ?? SCROLL_DELTA_Y });
       return settled(tabId, p);
     default:
       return { error: `unknown action: ${p.action}` };
@@ -605,7 +598,7 @@ async function reported(tabId, p, run, { target = p.selector ?? null, actionKeys
 export async function uploadReported(tabId, p = {}) {
   if (typeof tabId !== 'number') return { error: 'tabId (number) required' };
   return reported(tabId, { ...p, action: 'upload' }, () => uploadFiles(tabId, p),
-    { target: targetSelector(p) ?? null, actionKeys: false, pause: 400 });
+    { target: targetSelector(p) ?? null, actionKeys: false, pause: UPLOAD_PAUSE_MS });
 }
 
 // click text=...: mark the element with an attribute of this call's own, click it through the selector path, then
