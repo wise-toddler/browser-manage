@@ -8,7 +8,7 @@ from tools.dispatch import dispatch
 from tools.handles import HANDLE_RE
 from tools.registry import tool
 from tools.results import Args, Content, Failed, as_json, ext_call, ext_error, ext_result, ext_send, fail, text, text_of
-from tools.schemas import TAB_IDS, schema
+from tools.schemas import TAB_IDS, clamp, schema
 from tools.shapes import as_list, tab_list, tab_row
 
 
@@ -19,15 +19,19 @@ GROUP_COLOR = "blue"
 TAB_FIELDS = ("tab_id", "id", "title", "url", "group", "groupId", "groupInfo", "windowId", "active", "pinned", "discarded", "status", "handle")
 # open_tabs wait_until=load: all tabs load in parallel within this total (ms)
 OPEN_TIMEOUT_MS = 20000
+OPEN_TIMEOUT_MIN_MS = 1000
 OPEN_TIMEOUT_MAX_MS = 60000
 # browser_tab: load + settle wait for a tab it opens (ms)
 HANDLE_TIMEOUT_MS = 15000
+HANDLE_TIMEOUT_MIN_MS = 1000
 HANDLE_TIMEOUT_MAX_MS = 60000
+# Closing tabs: the IPC wait grows with their number up to this (s)
+CLOSE_TIMEOUT_MAX_S = 120
 
 
 def _close_timeout(n: int) -> float:
     """IPC wait for closing n tabs: Edge resolves one tabs.remove only after every tab is gone (50 took >10s)."""
-    return min(DEFAULT_TIMEOUT_S + 0.5 * n, 120)
+    return min(DEFAULT_TIMEOUT_S + 0.5 * n, CLOSE_TIMEOUT_MAX_S)
 
 
 @tool("browser_create_group", "Group tabs under a title (joins an existing group with that title).", schema({
@@ -191,7 +195,8 @@ async def open_tabs(args: Args) -> Content:
     if not urls or not all(isinstance(u, str) and u for u in urls):
         return fail("Error: urls must be a non-empty list of URL strings")
     wait_until = args.get("wait_until") or "load"
-    timeout_ms = min(max(int(args.get("timeout_ms") or OPEN_TIMEOUT_MS), 1000), OPEN_TIMEOUT_MAX_MS)
+    # 0 counts as not given (the default), as before, not as the minimum
+    timeout_ms = clamp(args.get("timeout_ms") or None, OPEN_TIMEOUT_MS, OPEN_TIMEOUT_MIN_MS, OPEN_TIMEOUT_MAX_MS)
     payload = {"urls": urls, "active": args.get("active", False), "allowFocus": args.get("allow_focus", False),
                "waitUntil": wait_until, "timeoutMs": timeout_ms}
     result = ext_call("openTabs", payload, args, timeout=DEFAULT_TIMEOUT_S + (timeout_ms / 1000 if wait_until == "load" else 0))
@@ -255,7 +260,7 @@ async def browser_tab(args: Args) -> Content:
         return fail("Error: name is required (or list=true)")
     if op != "list" and not HANDLE_RE.fullmatch(name):
         return fail(f"Error: bad handle name {given!r}: a letter, then letters, digits, _ . - (at most 40 chars)")
-    timeout_ms = min(max(int(args.get("timeout_ms") or HANDLE_TIMEOUT_MS), 1000), HANDLE_TIMEOUT_MAX_MS)
+    timeout_ms = clamp(args.get("timeout_ms") or None, HANDLE_TIMEOUT_MS, HANDLE_TIMEOUT_MIN_MS, HANDLE_TIMEOUT_MAX_MS)
     result = ext_call("tabHandle", {
         "op": op, "name": name or None, "url": args.get("url"), "match": args.get("match"), "group": args.get("group"),
         "color": args.get("color") or GROUP_COLOR, "tabId": args.get("tab_id"), "open": args.get("open") is not False,

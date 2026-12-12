@@ -21,6 +21,7 @@ import tools  # noqa: E402
 import tools.actions  # noqa: E402
 import tools.debug  # noqa: E402
 import tools.download  # noqa: E402
+import tools.learning  # noqa: E402
 import tools.page  # noqa: E402
 import tools.script  # noqa: E402
 import tools.tabs  # noqa: E402
@@ -86,7 +87,16 @@ def check_defaults() -> None:
     # both sides cap the file so that, with 64 KiB for the other fields, it still fits
     assert js_const("download.js", "DOWNLOAD_MAX_BYTES") == tools.download.DOWNLOAD_MAX_BYTES
     assert -(-tools.download.DOWNLOAD_MAX_BYTES // 3) * 4 + (64 << 10) <= host.MAX_FROM_EXTENSION_BYTES, tools.download.DOWNLOAD_MAX_BYTES
-    print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours, download size cap match the extension")
+    # Limits the Python side names (in tool texts, the settle-wait cap, the scroll default in captions)
+    for js_file, const, value in (("debug.js", "DEBUG_BUFFER_CAP", tools.debug.DEBUG_BUFFER_CAP), ("debug.js", "BODY_CAP", tools.debug.BODY_CAP),
+                                  ("script.js", "SCRIPT_RESULT_CAP", tools.script.SCRIPT_RESULT_CAP),
+                                  ("tracking.js", "DECISION_LOG_CAP", tools.learning.DECISION_LOG_CAP),
+                                  ("limits.js", "MAX_WAIT_MS", tools.actions.MAX_WAIT_MS), ("limits.js", "SCROLL_DELTA_Y", tools.actions.SCROLL_DELTA_Y),
+                                  ("limits.js", "PAINT_MIN_MS", tools.actions.PAINT_RANGE_MS[0]), ("limits.js", "PAINT_MAX_MS", tools.actions.PAINT_RANGE_MS[1]),
+                                  ("visible.js", "MAX_MS", tools.actions.VISIBLE_MAX_MS)):
+        assert js_const(js_file, const) == value, (js_file, const, value)
+    print("PASS defaults: read_page/page_text chars, wait_for and script timeouts, capture duration, stale hours, download size cap, "
+          "buffer/body/result/decision-log caps, settle cap, scroll default and paint/visible ranges match the extension")
 
 
 # Pairs of URLs and whether the duplicate rule calls them the same page: the exact full URL, query and hash included

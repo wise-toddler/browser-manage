@@ -14,7 +14,7 @@ from ipc import CDP_S, TRANSFER_S
 from tools.files import out_path_error, path_policy_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, ext_error, ext_send, fail, text
-from tools.schemas import REF_PROP, TAB_ID, schema
+from tools.schemas import REF_PROP, TAB_ID, clamp, schema
 from tools.shapes import Download, b64_bytes, typed_fields
 
 # Default and range of the fetch's own time limit; the IPC wait adds a CDP call and the transfer (ipc.MAX_TIMEOUT_S caps it)
@@ -132,8 +132,8 @@ async def browser_download(args: Args) -> Content:
     into_dir = os.path.isabs(out_path) and os.path.isdir(out_path)
     if not into_dir and (err := out_path_error(out_path, overwrite)):
         return fail(err)
-    lo, hi = DOWNLOAD_TIMEOUT_RANGE_MS
-    timeout_ms = min(max(int(args.get("timeout_ms") or DOWNLOAD_TIMEOUT_MS), lo), hi)
+    # 0 counts as not given (the default), as before, not as the minimum
+    timeout_ms = clamp(args.get("timeout_ms") or None, DOWNLOAD_TIMEOUT_MS, *DOWNLOAD_TIMEOUT_RANGE_MS)
     target = targets[0]
     answer = ext_send("download", {"tabId": args["tab_id"], **{target: args[target]}, "timeoutMs": timeout_ms}, args.get("profile"),
                       timeout=timeout_ms / 1000 + CDP_S + TRANSFER_S)

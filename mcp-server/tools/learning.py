@@ -10,6 +10,9 @@ from tools.results import Args, Content, Failed, as_json, ext_call, ext_error, e
 from tools.schemas import schema
 from tools.shapes import tab_list
 
+# The extension keeps this many decisions (tracking.js; test_extension_drift checks)
+DECISION_LOG_CAP = 500
+
 
 def learning_data(profile: str | None) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]] | Failed:
     """Decision log, domain stats and tab tracking for a profile, unwrapped from the extension's {data: ...}; Failed if a read failed."""
@@ -96,7 +99,7 @@ def decisions_report(args: Args) -> Content:
     return ext_result(ext_send("getDecisionLog", {}, args.get("profile")))
 
 
-@tool("browser_get_decision_log", "Get raw decision log (last 500 tab close/keep decisions with features).", schema(), hidden=True)
+@tool("browser_get_decision_log", f"Get raw decision log (last {DECISION_LOG_CAP} tab close/keep decisions with features).", schema(), hidden=True)
 async def get_decision_log(args: Args) -> Content:
     return decisions_report(args)
 

@@ -11,7 +11,7 @@ from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S
 from tools.files import path_policy_error
 from tools.registry import tool
 from tools.results import Args, Content, Failed, ext_call, ext_error, ext_send, fail, text
-from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, schema
+from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, clamp, observe_payload, schema
 from tools.shapes import as_list
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
@@ -31,11 +31,6 @@ TIMEOUT_RANGE_MS = (1000, 60000)
 # so no single IPC wait outgrows the host's request bookkeeping
 WAIT_TOTAL_MAX_MS = 600000
 WAIT_SLICE_MS = 50000
-
-
-def _clamp(value: object, default: int, lo: int, hi: int) -> int:
-    """An int argument within [lo, hi]; default when it is missing."""
-    return min(max(int(value) if isinstance(value, (int, float)) else default, lo), hi)
 
 
 @tool("browser_read_page", "Accessibility tree of a tab: `role \"name\" [ref=N]` per element, refs for "
@@ -89,9 +84,9 @@ async def browser_find(args: Args) -> Content:
 async def browser_get_page_text(args: Args) -> Content:
     if args.get("selector") and args.get("ref") is not None:
         return fail("Error: give selector or ref, not both")
-    offset = _clamp(args.get("offset"), 0, 0, 1 << 31)
-    max_chars = _clamp(args.get("max_chars"), PAGE_TEXT_MAX_CHARS, *PAGE_TEXT_CHARS_RANGE)
-    timeout_ms = _clamp(args.get("timeout_ms"), PAGE_TEXT_TIMEOUT_MS, *TIMEOUT_RANGE_MS)
+    offset = clamp(args.get("offset"), 0, 0, 1 << 31)
+    max_chars = clamp(args.get("max_chars"), PAGE_TEXT_MAX_CHARS, *PAGE_TEXT_CHARS_RANGE)
+    timeout_ms = clamp(args.get("timeout_ms"), PAGE_TEXT_TIMEOUT_MS, *TIMEOUT_RANGE_MS)
     payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "offset": offset,
                "maxChars": max_chars, "timeoutMs": timeout_ms}
     r = ext_call("getPageText", payload, args, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000)
@@ -141,7 +136,7 @@ def _page_text(r: dict[str, Any], offset: int) -> str:
 async def browser_wait_for(args: Args) -> Content:
     if not any(args.get(k) is not None for k in ("selector", "ref", "text", "url_contains")):
         return fail("Error: give at least one of selector, ref, text, url_contains")
-    timeout_ms = _clamp(args.get("timeout_ms"), WAIT_TIMEOUT_MS, 0, WAIT_TOTAL_MAX_MS)
+    timeout_ms = clamp(args.get("timeout_ms"), WAIT_TIMEOUT_MS, 0, WAIT_TOTAL_MAX_MS)
     payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "text": args.get("text"),
                "urlContains": args.get("url_contains"), "gone": bool(args.get("gone")), "paint": args.get("paint", True) is not False}
     waited = 0

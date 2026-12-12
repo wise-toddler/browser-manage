@@ -19,6 +19,8 @@ CELL_RE = re.compile(r"\$?[A-Za-z]{1,3}\$?[0-9]{1,7}")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
 GID_RE = re.compile(r"[#&?]gid=([0-9]+)")
 SAVE_WAIT_S = 1.5
+# Each type/key step settles this long (ms) before the next one
+STEP_SETTLE_MS = 200
 # The gviz read-back script's own limit (ms), and its IPC wait (that plus an attach and slack)
 READ_SCRIPT_MS = 30000
 READ_TIMEOUT_S = READ_SCRIPT_MS / 1000 + CDP_S + 2
@@ -48,7 +50,7 @@ return ed.innerText;"""
 def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | None]:
     """One type/key step in the tab: (its 'Error: ...' text or None, its warning or None)."""
     # report=false: the read-back checks every cell, so the per-step change report would only cost time
-    r = ext_send("action", {"tabId": tab_id, "wait": 200, "report": False, **p}, profile, timeout=2 * ACTION_TIMEOUT_S)
+    r = ext_send("action", {"tabId": tab_id, "wait": STEP_SETTLE_MS, "report": False, **p}, profile, timeout=2 * ACTION_TIMEOUT_S)
     if (err := ext_error(r, dict)):
         return err, None
     return None, r.get("warning")

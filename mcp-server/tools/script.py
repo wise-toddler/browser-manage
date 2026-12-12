@@ -8,19 +8,21 @@ from ipc import CDP_S, TRANSFER_S
 from tools.files import out_path_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, Failed, as_json, ext_call, ext_result, ext_send, fail, text
-from tools.schemas import TAB_ID, schema
+from tools.schemas import TAB_ID, clamp, schema
 from tools.shapes import ScriptRun, b64_bytes, typed_fields
 
 # Default and range of a script's run time; the extension clamps the same way (script.js)
 SCRIPT_TIMEOUT_MS = 20000
 SCRIPT_TIMEOUT_MIN_MS = 1000
 SCRIPT_TIMEOUT_MAX_MS = 60000
+# A result longer than this is cut (script.js; test_extension_drift checks)
+SCRIPT_RESULT_CAP = 20000
 
 
 @tool("browser_run_script", "Run JavaScript in a tab's page: raw=true prints only the value "
       "(a string verbatim, so JSON.stringify(rows) arrives unescaped); out_path=/abs/file writes the whole result (up to 60 MB; "
       "out_encoding=base64 writes a base64 string as bytes). Don't sleep in page JS: use browser_wait_for. The last expression "
-      "is the result; top-level await/return work; frozen tabs are woken. Results over 20,000 chars are cut. "
+      f"is the result; top-level await/return work; frozen tabs are woken. Results over {SCRIPT_RESULT_CAP:,} chars are cut. "
       "info=true: allowlist + last 20 runs.", schema({
     **TAB_ID,
     "code": {"type": "string"},
@@ -38,7 +40,8 @@ async def run_script(args: Args) -> Content:
     if not isinstance(tab_id, int) or not isinstance(code, str) or not code:
         return fail("Error: tab_id (integer) and code (non-empty string) are required (or info=true)")
     # Allowlist is enforced inside the extension against the tab's real hostname
-    timeout_ms = min(max(int(args.get("timeout_ms") or SCRIPT_TIMEOUT_MS), SCRIPT_TIMEOUT_MIN_MS), SCRIPT_TIMEOUT_MAX_MS)
+    # 0 counts as not given (the default), as before, not as the minimum
+    timeout_ms = clamp(args.get("timeout_ms") or None, SCRIPT_TIMEOUT_MS, SCRIPT_TIMEOUT_MIN_MS, SCRIPT_TIMEOUT_MAX_MS)
     out_path, overwrite = args.get("out_path"), bool(args.get("overwrite"))
     if out_path and (err := out_path_error(out_path, overwrite)):
         return fail(err)

@@ -10,7 +10,7 @@ from ipc import ACTION_TIMEOUT_S, TRANSFER_S
 from tools.files import out_path_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, Failed, ext_call, fail, text
-from tools.schemas import TAB_ID, schema
+from tools.schemas import TAB_ID, clamp, schema
 from tools.shapes import as_list
 
 INFOBAR = "Shows the debugging infobar."
@@ -18,6 +18,9 @@ INFOBAR = "Shows the debugging infobar."
 READ_LIMIT = 100
 # A one-shot capture runs at most this long (debug.js DURATION_MAX_MS)
 DURATION_MAX_MS = 60000
+# The capture keeps this many console messages and requests, and shows a response body up to BODY_CAP chars (debug.js)
+DEBUG_BUFFER_CAP = 500
+BODY_CAP = 20000
 
 
 def _clock(ms: float | None) -> str:
@@ -38,13 +41,13 @@ def _header(r: dict[str, Any], noun: str) -> str:
     """Counts line shared by both readers."""
     h = f"{r.get('matched', 0)} of {r.get('total', 0)} {noun}"
     if r.get("dropped"):
-        h += f" ({r['dropped']} older dropped, buffer keeps the last 500)"
+        h += f" ({r['dropped']} older dropped, buffer keeps the last {DEBUG_BUFFER_CAP})"
     if r.get("hiddenNoise"):
         h += f" ({r['hiddenNoise']} extension/browser-noise messages hidden; page_only=false shows them)"
     return h + (f"\nNote: {r['note']}" if r.get("note") else "")
 
 
-@tool("browser_debug", "Start, stop or check console + network capture on a tab (last 500 each). reload=true "
+@tool("browser_debug", f"Start, stop or check console + network capture on a tab (last {DEBUG_BUFFER_CAP} each). reload=true "
       f"captures from page load; duration_ms stops it after that long. {INFOBAR}", schema({
     **TAB_ID,
     "action": {"type": "string", "enum": ["start", "stop", "status"], "default": "status"},
@@ -53,7 +56,7 @@ def _header(r: dict[str, Any], noun: str) -> str:
 }, ["tab_id"]))
 async def browser_debug(args: Args) -> Content:
     tab_id = args.get("tab_id")
-    duration_ms = max(0, min(int(args.get("duration_ms") or 0), DURATION_MAX_MS))
+    duration_ms = clamp(args.get("duration_ms"), 0, 0, DURATION_MAX_MS)
     result = ext_call("debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
                                                                "durationMs": duration_ms}, args, timeout=ACTION_TIMEOUT_S + duration_ms / 1000)
     if isinstance(result, Failed):
@@ -85,7 +88,7 @@ async def browser_read_console(args: Args) -> Content:
     return [text("\n".join(lines))]
 
 
-@tool("browser_read_network", "Read a tab's network requests. request_id: that response's body (20KB; out_path writes all "
+@tool("browser_read_network", f"Read a tab's network requests. request_id: that response's body ({BODY_CAP // 1000}KB; out_path writes all "
       f"of it). Starts capture if off (browser_debug start reload=true catches the page load). {INFOBAR}", schema({
     **TAB_ID,
     "url_pattern": {"type": "string", "description": "URL substring"},
@@ -120,7 +123,7 @@ async def browser_read_network(args: Args) -> Content:
             return fail(err)
         return [text(f"{r.get('status')} {r.get('mime')} {r.get('url')}: wrote {len(data)} bytes to {out_path}" + (" (cut at 60 MB)" if r.get("truncated") else ""))]
     if args.get("request_id"):
-        head = f"{r.get('status')} {r.get('mime')} {r.get('url')} ({r.get('length')} chars{', truncated to 20000' if r.get('truncated') else ''}{', base64' if r.get('base64') else ''})"
+        head = f"{r.get('status')} {r.get('mime')} {r.get('url')} ({r.get('length')} chars{f', truncated to {BODY_CAP}' if r.get('truncated') else ''}{', base64' if r.get('base64') else ''})"
         return [text(head + "\n\n" + str(r.get("body") or ""))]
     lines = [_header(r, "requests")]
     for q in (q for q in as_list(r.get("requests")) if isinstance(q, dict)):

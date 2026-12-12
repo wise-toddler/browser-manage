@@ -6,7 +6,14 @@ from ipc import ACTION_TIMEOUT_S
 from tools.capture import screenshot
 from tools.registry import tool
 from tools.results import Args, Content, Failed, ext_call, text
-from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, schema
+from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, clamp, observe_payload, schema
+
+# The extension's own limits for browser_action (limits.js, visible.js; test_extension_drift checks them): the settle
+# wait's cap, the scroll default, paint's range and the longest visible window
+MAX_WAIT_MS = 30000
+SCROLL_DELTA_Y = 600
+PAINT_RANGE_MS = (100, 15000)
+VISIBLE_MAX_MS = 600000
 
 
 @tool("browser_action", "Act in a tab (background tabs too, no focus change). click by ref, selector, text (visible text) or x,y "
@@ -27,13 +34,13 @@ from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, sche
     "clear": {"type": "boolean", "default": False},
     "key": {"type": "string"},
     "url": {"type": "string"},
-    "deltaY": {"type": "number", "description": "scroll px, default 600"},
+    "deltaY": {"type": "number", "description": f"scroll px, default {SCROLL_DELTA_Y}"},
     "deltaX": {"type": "number"},
     "double": {"type": "boolean"}, "button": {"type": "string", "enum": ["left", "right", "middle"]},
     "real": {"type": "boolean", "default": False},
     "hard": {"type": "boolean", "default": False},
     "accept": {"type": "boolean", "default": True},
-    "ms": {"type": "integer", "description": "paint 100-15000; visible up to 600000, 0 = off"},
+    "ms": {"type": "integer", "description": "paint %d-%d; visible up to %d, 0 = off" % (*PAINT_RANGE_MS, VISIBLE_MAX_MS)},
     "method": {"type": "string", "enum": ["screencast", "pump"], "description": "paint: frame source"},
     "wait": {"type": "integer", "description": "Settle ms after the action (400)"},
     "wait_until": {"type": "string", "enum": ["load", "none"], "default": "load"},
@@ -47,7 +54,7 @@ async def browser_action(args: Args) -> Content:
     payload["allowFocus"] = args.get("allow_focus", False)
     payload.update(observe_payload(args))
     # The extension may settle (wait), then wait up to timeoutMs for the load and the expected change
-    wait_s = min(max(args["wait"], 0), 30000) / 1000 if isinstance(args.get("wait"), (int, float)) else 0
+    wait_s = clamp(args.get("wait"), 0, 0, MAX_WAIT_MS) / 1000
     # tabId last: a stray tabId in args must not override the validated tab_id
     result = ext_call("action", {**payload, "tabId": tab_id}, args, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000 + wait_s)
     # A failed expectation keeps its `changed`, `expect` (met: false, last), url and title in the second block
@@ -73,7 +80,7 @@ def _label(args: Args) -> str:
     elif a == "navigate":
         target = args.get("url", "")
     elif a == "scroll":
-        target = f"{args.get('deltaY', 600)}px"
+        target = f"{args.get('deltaY', SCROLL_DELTA_Y)}px"
     elif args.get("x") is not None:
         target = f"({args['x']}, {args.get('y')})"
     else:
