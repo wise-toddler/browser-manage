@@ -105,6 +105,55 @@ await check('[ST2] the queue goes on after a failed write: the next update start
   assert.strictEqual(fake.state.storage.local.st2Queue, 110);
 });
 
+await check('[ST2] an update that changes an object or array in place, then fails to write, leaves the value as it was', async () => {
+  const obj = store.key('st2Object', { fallback: {} });
+  await obj.set({ a: 1, list: [1], nested: { n: 1 } });
+  const list = store.key('st2Array', { fallback: [] });
+  await list.set(['kept']);
+  world.errors = { 'storage.local.set': 'QUOTA_BYTES quota exceeded' };
+  let r1, r2;
+  try {
+    r1 = await outcome(obj.update(v => { v.a = 2; v.list.push(2); v.nested.n = 2; v.added = true; }));
+    r2 = await outcome(list.update(v => { v.push('lost'); v[0] = 'changed'; }));
+  } finally {
+    delete world.errors;
+  }
+  assert.match(String(r1.error?.message), /QUOTA_BYTES/);
+  assert.match(String(r2.error?.message), /QUOTA_BYTES/);
+  assert.deepStrictEqual(await obj.get(), { a: 1, list: [1], nested: { n: 1 } }, 'the failed update changed the cached object');
+  assert.deepStrictEqual(await list.get(), ['kept'], 'the failed update changed the cached array');
+});
+
+await check('[ST2] a value read is the caller\'s own copy: changing it changes neither the cache nor a later write', async () => {
+  const k = store.key('st2Copy', { fallback: {} });
+  await k.set({ a: 1, list: [1] });
+  const got = await k.get();
+  got.a = 'changed';
+  got.list.push('changed');
+  assert.deepStrictEqual(await k.get(), { a: 1, list: [1] });
+  await k.update(v => { v.b = 2; });
+  assert.deepStrictEqual(fake.state.storage.local.st2Copy, { a: 1, list: [1], b: 2 });
+});
+
+await check('[ST2] the cache keeps what was written: changing the object given to set, or the one update answered, changes '
+  + 'neither get() nor a later write', async () => {
+  const k = store.key('st2Alias', { fallback: {} });
+  const given = { a: 1, nested: { n: 1 } };
+  await k.set(given);
+  given.a = 999;
+  given.nested.n = 999;
+  assert.deepStrictEqual(await k.get(), { a: 1, nested: { n: 1 } }, 'the cache is the caller\'s object');
+  const answered = await k.update(v => { v.b = 2; });
+  if (answered && typeof answered === 'object') {
+    answered.a = 'changed';
+    answered.b = 'changed';
+  }
+  assert.deepStrictEqual(await k.get(), { a: 1, nested: { n: 1 }, b: 2 }, 'the cache is the object update answered');
+  assert.deepStrictEqual(fake.state.storage.local.st2Alias, { a: 1, nested: { n: 1 }, b: 2 });
+  await k.update(v => { v.c = 3; });
+  assert.deepStrictEqual(fake.state.storage.local.st2Alias, { a: 1, nested: { n: 1 }, b: 2, c: 3 }, 'a stale value was written');
+});
+
 await check('[ST3] a stored value that fails validate reads as the fallback', async () => {
   const list = store.key('corruptList', { fallback: [], validate: Array.isArray });
   assert.deepStrictEqual(await list.get(), []);
