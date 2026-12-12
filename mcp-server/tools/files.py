@@ -32,11 +32,15 @@ def guarded_dirs() -> list[tuple[str, str]]:
     dirs = [(os.path.join(h, "Library"), "~/Library") for h in homes]
     # Linux keeps app config, autostart entries and systemd user units there (runtime units in $XDG_RUNTIME_DIR/systemd).
     # The defaults (~/.config, ~/.local/...) are hidden folders, refused anyway, but these variables can point anywhere
-    # (one set to the home itself is ignored). The server's run dir holds the registry clients trust and the sockets: only
-    # the server's own files go there (on macOS it is inside ~/Library already)
+    # (one set to the home, a temp dir (/tmp, $TMPDIR, some containers' XDG_RUNTIME_DIR) or a folder holding one of them is
+    # ignored rather than refusing every path there). The server's run dir holds the registry clients trust and the
+    # sockets: only the server's own files go there (on macOS it is inside ~/Library already)
+    broad = {*homes, tempfile.gettempdir(), "/tmp", "/var/tmp"}
+    broad |= {os.path.realpath(b) for b in broad}
     xdg = [(f"${var}", os.environ.get(var, "")) for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")]
     for label, v in [*xdg, ("the server's run dir", BASE_DIR)]:
-        if os.path.isabs(v) and os.path.normpath(v) not in {*homes, os.sep}:
+        if os.path.isabs(v) and not any(b == d or b.startswith(d.rstrip(os.sep) + os.sep)
+                                        for d in {os.path.normpath(v), os.path.realpath(v)} for b in broad):
             dirs.append((os.path.normpath(v), label))
     return dirs
 

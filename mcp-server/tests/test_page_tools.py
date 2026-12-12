@@ -411,6 +411,13 @@ with tempfile.TemporaryDirectory() as d:
         os.environ["XDG_RUNTIME_DIR"] = run_root
         unit = os.path.join(run_root, "systemd", "user", "evil.service")
         assert "inside $XDG_RUNTIME_DIR" in run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": unit}) and not os.path.exists(unit)
+        # One set to a temp dir (/tmp, $TMPDIR: some containers and dotfiles do that) or a folder above one is ignored, as
+        # the home is: it would refuse every temp path for writes and uploads
+        for broad in ("/tmp", "/var/tmp", "/", tempfile.gettempdir(), os.path.dirname(tempfile.gettempdir()), os.path.realpath("/tmp")):
+            os.environ["XDG_RUNTIME_DIR"] = broad
+            for p in ("/tmp/shot.png", os.path.join(tempfile.gettempdir(), "out.json"), os.path.join(d, "fine.txt")):
+                assert path_policy_error(p) is None, (broad, p, path_policy_error(p))
+        os.environ["XDG_RUNTIME_DIR"] = run_root
         registry = ipc.REGISTRY_FILE
         assert "inside the server's run dir" in (path_policy_error(registry) or "") and os.path.dirname(registry) == ipc.BASE_DIR, registry
         assert "inside the server's run dir" in run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": registry, "overwrite": True})
