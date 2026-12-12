@@ -9,8 +9,13 @@ from browser_manage.shared.contract import ACTIONS, LIMITS
 
 
 def _finite(v: Any) -> bool:
-    """A finite number that is not a bool."""
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    """A finite number that is not a bool (an int too big for a float is not: JSON would have made it Infinity)."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
 
 
 def _clamp(v: Any, lo: float, hi: float, default: float) -> float:
