@@ -52,4 +52,13 @@ delete globalThis.document;
 delete globalThis.NodeFilter;
 console.log('PASS wait_for text matches like click text=: case and whitespace ignored, text nodes of an unpainted tab');
 
+// The upload's input description counts matches in open shadow roots too, where the input itself was found
+const { describeUploadTarget } = await import('./src/page.js');
+const fileInput = { getAttribute: () => null, accept: '', closest: () => null };
+const host = { shadowRoot: { querySelectorAll: q => (q === '*' ? [] : [fileInput]) } };
+globalThis.document = { querySelectorAll: q => (q === '*' ? [host] : []) };
+assert.deepStrictEqual(describeUploadTarget.call(fileInput, 'input[type=file]'), { target: 'input', matches: 1 });
+delete globalThis.document;
+console.log('PASS upload target description counts shadow-root matches');
+
 console.log('read OK');

@@ -918,17 +918,24 @@ export function uploadTarget(sel) {
   return inputs.find(x => x.closest(DIALOG_SEL)) || inputs[0];
 }
 
-// Describes the file input an upload went into, with how many inputs the selector matched (this = the input)
+// Describes the file input an upload went into, with how many elements the selector matched, open shadow roots
+// included like the pick (this = the input)
 export function describeUploadTarget(sel) {
   // shared helpers (generated from page-src/lib)
   // An open dialog
   const DIALOG_SEL = '[role=dialog],[aria-modal=true]';
+  // Every match (open shadow roots included)
+  const deepAll = (q, root = document, out = []) => {
+    out.push(...root.querySelectorAll(q));
+    for (const x of root.querySelectorAll('*')) if (x.shadowRoot) deepAll(q, x.shadowRoot, out);
+    return out;
+  };
   // end of shared helpers
   const tid = this.getAttribute('data-testid');
   return {
     target: 'input' + (tid ? `[data-testid="${tid}"]` : '') + (this.accept ? `[accept="${this.accept.slice(0, 40)}"]` : '')
       + (this.closest(DIALOG_SEL) ? ' (in dialog)' : ''),
-    matches: document.querySelectorAll(sel).length,
+    matches: deepAll(sel).length,
   };
 }
 
