@@ -253,6 +253,7 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | Odd extension results (wrong types, missing fields) sent to every tool | `test_result_shapes.py` |
 | Values mirrored between the extension and the server (timeouts, ranges, defaults, action lists, runtime dir) | `test_extension_drift.py` |
 | Python ↔ extension contract (action names, payload keys), README tool and test lists, CHANGELOG version | `test_contract.py` |
+| tools package layout: import directions, a logic-free facade, dispatch's one tab_id check, ext_call results | `test_tools_layout.py` |
 
 To add a tool: register the handler in `ACTIONS` (`extension/src/main.js`), add the `@tool` in `mcp-server/tools/`, add it to the
 table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `send_extension_command`
