@@ -119,7 +119,9 @@ def check_names():
     unsafe = [("../../.ssh/authorized_keys", "authorized_keys"), (".bashrc", "bashrc"), ("..", ""), ("C:\\Windows\\evil.exe", "evil.exe"),
               ('a:b*?"<>|.pdf', "a_b______.pdf"), ("tab\there\x00.pdf", "tab_here_.pdf"), ("  spaced.pdf ", "spaced.pdf"),
               ("x" * 200 + ".pdf", "x" * 116 + ".pdf"), ("invoice\u202efdp.exe", "invoice_fdp.exe"),
-              ("a\u2066b\u2069\u200f\u061c.txt", "a_b___.txt")]
+              ("a\u2066b\u2069\u200f\u061c.txt", "a_b___.txt"),
+              # 255 bytes at most (ext4): 110 CJK chars are 330 bytes, cut to 83 (249) plus the extension
+              ("文" * 110 + ".pdf", "文" * 83 + ".pdf"), ("é" * 119 + ".tar", "é" * 116 + ".tar")]
     for raw, want in unsafe:
         assert dl.safe_name(raw) == want, (raw, dl.safe_name(raw), want)
     assert dl.url_name("https://x.test/files/report%202026.pdf?x=1#y") == "report 2026.pdf" and dl.url_name("https://x.test/dir/") == ""

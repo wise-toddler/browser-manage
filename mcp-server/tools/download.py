@@ -27,6 +27,8 @@ DOWNLOAD_MAX_BYTES = (64 * 1024 * 1024 - 64 * 1024) * 3 // 4
 # The cap in MB, rounded down, for the texts
 DOWNLOAD_MAX_MB = DOWNLOAD_MAX_BYTES * 10 // (1 << 20) / 10
 NAME_MAX = 120
+# ext4 and most Linux file systems take at most 255 bytes per name (APFS counts characters): 120 CJK characters are 360
+NAME_MAX_BYTES = 255
 # Not allowed in a file name made from a server's or URL's name (path separators, Windows-reserved, control chars, and
 # bidi controls, which can make "invoice<RLO>fdp.exe" display as "invoiceexe.pdf")
 UNSAFE_CHARS = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
@@ -60,13 +62,17 @@ def disposition_name(header: str | None) -> str | None:
 
 
 def safe_name(name: str | None) -> str:
-    """name as a safe file name: last path part, unsafe chars as _, no leading dot, at most NAME_MAX chars ('' if nothing is left)."""
+    """name as a safe file name: last path part, unsafe chars as _, no leading dot, at most NAME_MAX chars and NAME_MAX_BYTES bytes."""
     base = re.split(r"[/\\]", name or "")[-1]
     base = UNSAFE_CHARS.sub("_", base).strip().lstrip(".").strip()
-    if len(base) > NAME_MAX:
+    if len(base) > NAME_MAX or len(base.encode()) > NAME_MAX_BYTES:
         stem, ext = os.path.splitext(base)
         ext = ext if len(ext) <= 16 else ""
-        base = stem[:NAME_MAX - len(ext)] + ext
+        stem = stem[:NAME_MAX - len(ext)]
+        # The extension stays; the stem loses characters until the UTF-8 name fits
+        while stem and len((stem + ext).encode()) > NAME_MAX_BYTES:
+            stem = stem[:-1]
+        base = stem + ext
     return base
 
 
