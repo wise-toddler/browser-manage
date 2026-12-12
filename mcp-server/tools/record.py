@@ -106,6 +106,7 @@ def _discard(key: tuple[str, int]) -> None:
         rec = RECORDINGS.pop(key, None)
     if rec:
         shutil.rmtree(rec["dir"], ignore_errors=True)
+        capture.KEEP_DIRS.discard(rec["dir"])
 
 
 @atexit.register
@@ -135,9 +136,11 @@ async def browser_record(args: dict) -> list:
     if action == "start":
         _discard(key)
         try:
-            frames_dir = tempfile.mkdtemp(prefix=f"tab-manager-rec-{tab_id}-", dir=private_dir(BASE_DIR))
+            frames_dir = tempfile.mkdtemp(prefix=f"{capture.REC_PREFIX}{tab_id}-", dir=private_dir(BASE_DIR))
         except OSError as e:
             return fail(f"Error: couldn't create a folder for the frames in {BASE_DIR}: {e.strerror or e}")
+        # However long it runs, pruning leaves it alone
+        capture.KEEP_DIRS.add(frames_dir)
         with _LOCK:
             RECORDINGS[key] = {"active": True, "started": time.time(), "frames": [], "capped": False, "dir": frames_dir}
         shot = capture.screenshot(tab_id, profile, label="start")
@@ -168,7 +171,7 @@ async def browser_record(args: dict) -> list:
         if given and (err := out_path_error(given, overwrite)):
             return fail(err)
         try:
-            path = given or new_tmp_file(f"tab-manager-rec-{tab_id}-{int(time.time())}-", ".gif")
+            path = given or new_tmp_file(f"{capture.REC_PREFIX}{tab_id}-{int(time.time())}-", ".gif")
         except OSError as e:
             return fail(f"Error: couldn't create a file for the GIF in {BASE_DIR}: {e.strerror or e}")
         r = export_gif(state["frames"], path, args.get("fps"), overwrite, own=not given)

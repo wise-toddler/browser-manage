@@ -10,6 +10,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 
 # Must be set before ipc/tools import: default screenshot and recording files land here, never in the live dir
 os.environ["TAB_MANAGER_DIR"] = tempfile.mkdtemp(prefix="tm-tools-")
@@ -231,6 +232,26 @@ def test_shot_paths():
     print("PASS default screenshot paths: unguessable, unique per shot, 0600; given paths need overwrite=true and mustn't be hidden; own files exempt")
 
 
+def test_prune():
+    # Default-path files older than a day go: screenshots, default GIFs and frame dirs a crash left; a live recording stays
+    run("browser_record", {"tab_id": 9, "action": "start", "profile": "edge-aaa"})
+    live = record.RECORDINGS[("edge-aaa", 9)]["dir"]
+    old_shot, old_gif, new_gif = (os.path.join(capture.SHOT_DIR, n) for n in ("tab-manager-shot-1-1-x.jpg", "tab-manager-rec-1-1-x.gif", "tab-manager-rec-2-2-y.gif"))
+    orphan = os.path.join(capture.SHOT_DIR, "tab-manager-rec-3-zz")
+    os.mkdir(orphan)
+    for f in (old_shot, old_gif, new_gif, os.path.join(orphan, "0000.jpg")):
+        open(f, "wb").close()
+    day_ago = time.time() - capture.SHOT_TTL_S - 60
+    for f in (old_shot, old_gif, orphan, live):
+        os.utime(f, (day_ago, day_ago))
+    run("browser_screenshot", {"tab_id": 3})
+    assert not any(os.path.exists(f) for f in (old_shot, old_gif, orphan)), os.listdir(capture.SHOT_DIR)
+    assert os.path.exists(new_gif) and os.path.isdir(live) and record.RECORDINGS[("edge-aaa", 9)]["frames"], os.listdir(capture.SHOT_DIR)
+    os.remove(new_gif)
+    record._discard_all()
+    print("PASS prune: day-old default screenshots, GIFs and orphaned frame dirs deleted; newer files and live recordings kept")
+
+
 def test_shot_errors():
     t = texts(run("browser_screenshot", {"tab_id": 405}))
     assert t == ["Screenshot error: the extension sent image data that isn't valid base64"], t
@@ -400,6 +421,7 @@ test_run_script_raw()
 test_record()
 test_record_keys()
 test_shot_paths()
+test_prune()
 test_shot_errors()
 test_sheets_steps()
 test_debug_output()

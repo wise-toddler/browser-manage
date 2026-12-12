@@ -5,6 +5,8 @@ import binascii
 import contextlib
 import json
 import os
+import shutil
+import stat
 import sys
 import time
 import traceback
@@ -26,6 +28,10 @@ MAX_TILES = 10
 SHOT_DIR = BASE_DIR
 SHOT_PREFIX = "tab-manager-shot-"
 SHOT_TTL_S = 24 * 3600
+# Recording files there too (record.py): default GIFs, and frame dirs (deleted at exit, so only a crash leaves one); pruned
+# the same way, except the frame dirs of live recordings in KEEP_DIRS
+REC_PREFIX = "tab-manager-rec-"
+KEEP_DIRS: set[str] = set()
 
 
 def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
@@ -44,20 +50,25 @@ def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
 
 
 def _prune_shots() -> None:
-    """Delete default-path screenshots older than a day (every action saves one, ~1MB each)."""
+    """Delete default-path screenshots (every action saves one, ~1MB each) and recording files older than a day."""
     cutoff = time.time() - SHOT_TTL_S
     try:
         names = os.listdir(SHOT_DIR)
     except OSError:
         return
     for name in names:
-        if name.startswith(SHOT_PREFIX):
-            try:
-                full = os.path.join(SHOT_DIR, name)
-                if os.path.getmtime(full) < cutoff:
+        full = os.path.join(SHOT_DIR, name)
+        if not name.startswith((SHOT_PREFIX, REC_PREFIX)) or full in KEEP_DIRS:
+            continue
+        try:
+            st = os.lstat(full)
+            if st.st_mtime < cutoff:
+                if stat.S_ISDIR(st.st_mode):
+                    shutil.rmtree(full, ignore_errors=True)
+                else:
                     os.remove(full)
-            except OSError:
-                pass
+        except OSError:
+            pass
 
 
 def _save(result: dict, path: str, overwrite: bool, own: bool) -> tuple[int, str | None]:
