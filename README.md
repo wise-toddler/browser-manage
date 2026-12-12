@@ -32,7 +32,7 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_tab_report` | Read-only reports by `kind`: cleanup (merged/closed PRs, exact-URL duplicates, sign-in/search/new-tab pages; ids safe to close), stale, activity, memory (JS heap, hogs), predictions, decisions, domains | Extension |
 | `browser_reload_extension` | Reload extension code from disk | Extension |
 | **Page** (background tabs, no focus) | | |
-| `browser_action` | click/type/key/scroll/navigate/back/forward/reload/dialog by ref, selector, text or x,y; navigations wait for load and settle; `expect_text`/`expect_selector`/`expect_url` wait for the result; `changed` says what changed; `screenshot=true` is opt-in | Extension |
+| `browser_action` | click/type/key/scroll/navigate/back/forward/reload/dialog by ref, selector, text or x,y; paint/visible keep a hidden tab rendering, activate brings it forward (`allow_focus=true`); navigations wait for load and settle; `expect_text`/`expect_selector`/`expect_url` wait for the result; `changed` says what changed; `screenshot=true` is opt-in | Extension |
 | `browser_run_script` | JS in page context, logged: last expression, top-level `await`/`return`, `timeout_ms` (20s default, 60s max), wakes sleeping tabs; `raw=true` prints only the value, `out_path` writes all of it, `info=true` shows the allowlist and last 20 runs | Extension |
 | `browser_get_page_text` | Readable text (article/main/body, or a `selector`/`ref`), 8000 chars per call; the last line gives the `offset` of the rest | Extension |
 | `browser_read_page` | Role/name tree with stable `[ref=N]` | Extension |
@@ -60,6 +60,9 @@ Note: before #55 (2026-10-19), typing several refs into the Sheets name box coul
 
 Focus-changing calls (`activate`, `open_tabs active=true`) need `allow_focus=true`.
 
+In-page tools load a tab that has no page yet (restored after a browser restart, or discarded) before they run, one tab at
+a time, and say so in the result's `loaded` field.
+
 File paths the caller gives (`out_path` of `browser_run_script` / `browser_read_network` / `browser_download`, `path` of `browser_screenshot` / `browser_record` export, `browser_upload` paths) may not be hidden (any path part starting with `.`, e.g. `~/.zshrc`, `~/.ssh/...`) or under `~/Library` (macOS) or a non-hidden `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME` / `$XDG_STATE_HOME` (Linux; the default `~/.config` and `~/.local` are hidden already), also after following symlinks or another name for the same folder. Writes never replace an existing file unless the call passes `overwrite=true`. The server's own default screenshot and recording files in its run dir are exempt.
 
 Failed calls come back as MCP errors (`isError`): the `Error: ...` text first, then any extra fields the extension or transport reported (`retryable`, `extension_alive`, `frozen`, `unsupported`...) as a JSON line.
@@ -81,7 +84,7 @@ cd native-host
 ```
 This registers the native messaging host for Chrome and Edge (macOS paths under `~/Library/Application Support`; it asks for the extension ID).
 
-The browser runs `native-host/host.py` directly, so the interpreter on its first line (`#!/opt/homebrew/bin/python3.13`) must exist on your machine; if it doesn't, point that line at a Python you have. host.py needs only the standard library and runs on Python 3.9+ (the macOS system Python is 3.9; CI checks 3.9).
+The browser runs `native-host/host.py` directly through its first line, `#!/usr/bin/env python3`, with a minimal PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), so on a Mac that is usually `/usr/bin/python3`, the system Python 3.9 from the Xcode command line tools. install.sh warns when that finds no Python 3.9+; then install the tools (`xcode-select --install`) or put a full interpreter path on that line. host.py needs only the standard library and runs on Python 3.9+ (CI runs it under 3.9 on Linux and under `/usr/bin/python3` on macOS).
 
 ### 3. Configure MCP Server
 Add to Claude settings:
@@ -133,18 +136,23 @@ browser-manage/
 │   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
 │   ├── src/keys.js            # pure key tables for CDP keyboard input
 │   ├── src/actions.js         # click/type/key/scroll/navigate with real CDP input, the focus gate
+│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits
 │   ├── src/read.js            # read_page, find, page text, wait_for, upload
 │   ├── src/capture.js         # screenshots (background tabs too)
 │   ├── src/viewport.js        # viewport / device emulation
 │   ├── src/visible.js         # makes a background tab render as if it were visible
 │   ├── src/script.js          # run_script behind the popup-managed domain allowlist
+│   ├── src/download.js        # browser_download: fetch with the page's session (cookies)
+│   ├── src/handles.js         # named tab handles (browser_tab), found again after restarts
 │   ├── src/debug.js           # console + network capture
-│   ├── src/tabs.js            # tab listing, open/close/group, memory, the popup's pending changes
+│   ├── src/tabs.js            # tab listing, open/close/group, memory
 │   ├── src/tracking.js        # time tracking, decision log, domain stats, checkpoint
 │   ├── src/util.js            # small shared helpers (tab-edit retry, timeouts, focus gate)
 │   ├── preview.html/js        # popup
 │   ├── features.fixture.json  # one tab's features, checked by both the JS and the Python tests
-│   └── *.test.js / *.test.mjs # node tests, no deps (page/capture drive a throwaway headless Chrome)
+│   ├── *.test.js / *.test.mjs # node tests, no deps (page/capture drive a throwaway headless Chrome)
+│   ├── extension.smoke.mjs    # the real extension loaded into Chrome for Testing
+│   └── virtual-clock.mjs      # test helper: timers and Date on a virtual clock
 ├── native-host/
 │   ├── host.py                # native messaging <-> Unix socket (<run dir>/tab-manager-<browser>-<profile>.sock)
 │   └── install.sh             # registers the host for Chrome and Edge (macOS)
@@ -158,7 +166,9 @@ browser-manage/
 │   │                          #   profile aliases are hard-coded at the top, untested
 │   └── tests/                 # plain scripts, one per area (see Development)
 ├── scripts/test.sh            # every check; CI runs the same targets
-└── .github/workflows/ci.yml
+├── scripts/lint/              # pinned ESLint (package-lock.json), its config and the suppressions of older findings
+├── CHANGELOG.md               # one section per release
+└── .github/workflows/         # ci.yml (every PR and push to main), release.yml (checks + extension zip on a release)
 ```
 
 ## Debug
@@ -177,46 +187,65 @@ mcp-call browser-manage browser_get_tabs_ext --profile=work | python3 -m json.to
 
 ## Development
 
-Needs [uv](https://docs.astral.sh/uv/), Node 22.4 or newer, and Google Chrome for the headless-Chrome tests
-(found at the macOS path or as `google-chrome`/`chromium` on PATH; `CHROME=/path` overrides). The product itself is macOS-only
-(install.sh writes the macOS NativeMessagingHosts paths); the tests also run on Linux.
+Needs [uv](https://docs.astral.sh/uv/), Node 22.13 or newer (npm/npx included), and Google Chrome for the headless-Chrome
+tests (found at the macOS path or as `google-chrome`/`chromium` on PATH; `CHROME=/path` overrides). The product itself is
+macOS-only (install.sh writes the macOS NativeMessagingHosts paths); the tests also run on Linux.
 
 ```bash
-scripts/test.sh            # everything: lint, js, chrome, py, and py39 when a Python 3.9 is found
-scripts/test.sh lint       # ruff (version pinned in test.sh), node --check, shellcheck if installed
+scripts/test.sh            # everything: lint, js, chrome, smoke, py, and py39 when a Python 3.9 is found
+scripts/test.sh lint       # ruff, mypy (in the server's locked env, with its real dependencies), node --check, ESLint
+                           #   (scripts/lint), shellcheck; every version pinned
 scripts/test.sh js         # browserless node tests: every extension/*.test.* that doesn't use Chrome
 scripts/test.sh chrome     # node tests that read process.env.CHROME; a missing Chrome fails unless ALLOW_SKIP_CHROME=1
+scripts/test.sh smoke      # extension/*.smoke.mjs: the real extension in headless Chrome for Testing (CFT=/path, else
+                           #   downloaded once by @puppeteer/browsers into ~/.cache/browser-manage; CFT_CACHE moves it)
 scripts/test.sh py         # every mcp-server/tests/test_*.py (TAB_MANAGER_DIR keeps them off the live sockets)
 scripts/test.sh py39       # host.py imported and run as the native host under Python 3.9 (PY39=/path, else python3.9 or /usr/bin/python3)
 ```
 
 Test files are found by glob, and CI calls these same targets, so a new test file runs in CI without editing the workflow.
-`SKIP_TESTS="a.test.mjs ..."` skips named files (CI skips capture.test on Linux, where headless Chrome never paints a hidden tab).
-No GNU coreutils needed: without `timeout` the script bounds each test with a perl watchdog.
-`COVERAGE=1 scripts/test.sh py` runs the Python tests under coverage.py (host.py and server.py subprocesses included) and
-prints the report; CI does this on Python 3.13, with the floor in `mcp-server/.coveragerc`.
+A failing file doesn't stop the run: every failure is listed at the end. `SKIP_TESTS="a.test.mjs ..."` skips named files
+(CI skips capture.test on Linux, where headless Chrome never paints a hidden tab). The run's temp files go in one dir
+under `$TMPDIR`, removed at the end. No GNU coreutils needed: without `timeout` the script bounds each test with a perl watchdog.
+`COVERAGE=1 scripts/test.sh py` runs the Python tests under coverage.py with branch coverage (host.py and server.py
+subprocesses included) and prints the report; CI does this on Python 3.13, with the floor in `mcp-server/.coveragerc`.
+`COVERAGE=1` with `js` or `chrome` prints a c8 report of `extension/src` and the popup (no floor; page.js runs inside
+Chrome, so node doesn't see it). ESLint findings that predate the linter are listed in `scripts/lint/eslint-suppressions.json`
+(only new ones fail; drop fixed ones with `--prune-suppressions`).
+
+Waits in browserless JS tests run on a virtual clock: call `useVirtualClock()` from `extension/virtual-clock.mjs` before
+importing the modules, and timers and `Date` advance 1ms per event-loop turn, so a 1s wait is measured exactly and takes no
+real time. Python tests measure with `time.monotonic()` and give upper bounds room for a busy runner.
 
 | Area | Tests |
 |------|-------|
 | Action registry, focus gate, unloaded tabs, popup messages | `extension/registry.test.mjs` |
-| Tab listing, close/group, pending changes, activity, stale tabs, checkpoint | `extension/tabs.test.mjs` |
+| Tab listing, close/group, activity, stale tabs, checkpoint | `extension/tabs.test.mjs` |
 | Decision log and domain stats under bulk closes | `extension/tracking.test.mjs` |
 | Popup helpers and rendering (escaping) | `extension/popup.test.mjs` |
-| Shared lists and classifier maths, in-page copies, key tables, debugger sessions, console/network, script allowlist | `shared`, `page_copies`, `keys`, `cdp`, `debug`, `host_allowed` tests |
+| Named tab handles: open, find, restart, replaced and closed tabs | `extension/handles.test.mjs` |
+| Change reports (snapshot diffs) | `extension/observe.test.mjs` |
+| Shared lists and classifier maths, in-page copies, key tables | `shared.test.mjs`, `page_copies.test.mjs`, `keys.test.mjs` |
+| Debugger sessions and pins, console/network capture, script allowlist | `cdp.test.mjs`, `debug.test.mjs`, `host_allowed.test.js` |
 | Page reading, actions, uploads, dialogs, screenshots in real headless Chrome | `extension/page.test.mjs`, `extension/capture.test.mjs` |
+| The real extension in Chrome for Testing: manifest, module worker, chrome.runtime messaging, popup | `extension/extension.smoke.mjs` |
 | Native host and socket IPC, every tool through the registry | `mcp-server/tests/test_host_ipc.py`, `test_host_frames.py` |
 | server.py over stdio (raw JSON-RPC, as mcp-call speaks it) | `test_protocol.py` |
 | Page tools, page text paging, wait_for slices, tab handles, run_script out_path, safe file writes, profile resolution, timeouts | `test_page_tools.py` |
 | Argument coercion, unknown arguments/tools, profile filter | `test_args.py` |
 | browser_download: file vs folder, path policy, file names, HTTP errors | `test_download.py` |
-| Batch, browser_action settle/expect payloads, run_script raw/info, recording, debug output | `test_p2_tools.py` |
+| Batch, browser_action settle/expect payloads, run_script raw/info, recording, tiled screenshots, debug output | `test_p2_tools.py` |
 | browser_sheets_write: write path, every safety abort, dialogs, retry | `test_sheets.py` |
-| Cleanup categories, the dispose classifier, JS/Python feature parity | `test_analysis.py`, `test_classifier.py` |
-| Python ↔ extension contract (action names, payload keys), README tool list | `test_contract.py` |
+| Cleanup categories, PR status via gh, the dispose classifier, JS/Python feature parity | `test_analysis.py`, `test_classifier.py` |
+| Odd extension results (wrong types, missing fields) sent to every tool | `test_result_shapes.py` |
+| Values mirrored between the extension and the server (timeouts, ranges, defaults, action lists, runtime dir) | `test_extension_drift.py` |
+| Python ↔ extension contract (action names, payload keys), README tool and test lists, CHANGELOG version | `test_contract.py` |
 
 To add a tool: register the handler in `ACTIONS` (`extension/src/main.js`), add the `@tool` in `mcp-server/tools/`, add it to the
 table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `send_extension_command`
-the way `test_page_tools.py` does.
+the way `test_page_tools.py` does. A new test file goes in the table above too (test_contract.py checks every one is named).
+A release bumps `extension/manifest.json` and gives that version its CHANGELOG.md section; publishing the GitHub release runs
+every check and attaches the extension zip.
 
 ## License
 
