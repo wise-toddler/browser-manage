@@ -2,6 +2,7 @@
 // L1 platform: the native port to the host (native-host/), the only module that calls chrome.runtime.connectNative.
 // The host relays the MCP server's requests as {id, action, payload}; each gets one {id, result} back (wire unchanged,
 // D2). identify also tells the host the extension's version and the wire protocol, which go into the registry entry
+import { messageOf } from '../core/errors.js';
 import { NATIVE_REPLY_MAX, RECONNECT_MAX_MS, RECONNECT_MIN_MS, WIRE_PROTOCOL } from '../gen/contract.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
@@ -20,7 +21,8 @@ const MIB = 1024 * 1024;
 let port = null;
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let reconnectTimer;
-// A host that is missing or keeps exiting would be spawned every 2s: back off up to 30s, back to 2s once one answers (N2)
+// A host that is missing or keeps exiting would be spawned every 2s: back off up to 30s, back to 2s once one answers
+// (N2)
 let reconnectDelay = RECONNECT_MIN_MS;
 /** @type {OnCall | null} */
 let onCall = null;
@@ -28,7 +30,8 @@ let onCall = null;
 let identify = null;
 
 /**
- * One reply as the port carries it, or BASE's error for one that can't go: over the 64 MB message cap, or not JSON (N3).
+ * One reply as the port carries it, or BASE's error for one that can't go: over the 64 MB message cap, or not JSON
+ * (N3).
  * @param {unknown} id
  * @param {unknown} result
  * @param {number} [max]
@@ -40,13 +43,16 @@ export function sizedReply(id, result, max = NATIVE_REPLY_MAX) {
   } catch (e) {
     // swallow: answered as an error reply below. A BigInt or a cycle (TypeError) is not JSON at all, whatever its size;
     // only a RangeError means too big to encode
-    if (!(e instanceof RangeError)) return { id, result: { error: `the answer can't be encoded as JSON (${e?.message ?? e}): return plain data` } };
+    if (!(e instanceof RangeError)) {
+      return { id, result: { error: `the answer can't be encoded as JSON (${messageOf(e)}): return plain data` } };
+    }
     size = Infinity;
   }
   // A bigger reply was dropped by the browser and the caller waited out its whole timeout as if the tab hung
   if (size <= max) return { id, result };
   const what = size === Infinity ? 'too big to encode' : `${Math.round(size / MIB)} MB`;
-  const error = `the answer is ${what}, over the 64 MB one native message can carry: narrow it (a smaller selection or filter) or split it`;
+  const error = `the answer is ${what}, over the 64 MB one native message can carry: narrow it (a smaller selection or `
+    + 'filter) or split it';
   return { id, result: { error } };
 }
 
@@ -93,11 +99,19 @@ function connect() {
   }
   port = p;
   console.log('Connected to native host');
-  // The listeners below use this connection's own port: the global one may already be null or a newer one
-  const call = onCall, who = identify;
-  who().then(info => p.postMessage({ action: 'identify', payload: { ...info, version: chrome.runtime.getManifest().version, protocol: PROTOCOL } }))
+  const version = chrome.runtime.getManifest().version;
+  identify().then(info => p.postMessage({ action: 'identify', payload: { ...info, version, protocol: PROTOCOL } }))
     // swallow: logged, as BASE did; the host stays unregistered until the port reconnects
-    .catch(e => console.error('identify failed:', e?.message));
+    .catch(e => console.error('identify failed:', messageOf(e)));
+  listen(p, onCall);
+}
+
+/**
+ * The port's listeners. They use this connection's own port: the global one may already be null or a newer one.
+ * @param {chrome.runtime.Port} p
+ * @param {OnCall} call
+ */
+function listen(p, call) {
   p.onMessage.addListener(async message => {
     // Any message proves the host works: the next reconnect starts from the shortest wait again (N2)
     reconnectDelay = RECONNECT_MIN_MS;
@@ -106,8 +120,12 @@ function connect() {
     console.log('Received from native:', action);
     const result = await call(action, payload || {}, { source: 'native' });
     // Back to the host that asked; it may have gone meanwhile (N4)
-    // swallow: a dead port has nobody to answer; the warning names the action
-    try { p.postMessage(sizedReply(id, result)); } catch (e) { console.warn(`reply to ${action} dropped:`, e?.message); }
+    try {
+      p.postMessage(sizedReply(id, result));
+    } catch (e) {
+      // swallow: a dead port has nobody to answer; the warning names the action
+      console.warn(`reply to ${action} dropped:`, messageOf(e));
+    }
   });
   p.onDisconnect.addListener(() => {
     console.log('Native host disconnected:', chrome.runtime.lastError?.message);
