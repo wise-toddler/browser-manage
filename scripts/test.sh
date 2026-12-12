@@ -134,7 +134,7 @@ if want lint; then
   # §3.8: no numeric literal >= 100 in browser_manage/tools outside module constants
   check run uv run --project mcp-server --locked python3 scripts/lint/py_numbers.py
   echo "== node --check extension JS"
-  for f in $(find extension/src extension/popup -name '*.js'); do check node --check "$f"; done
+  while IFS= read -r f; do check node --check "$f"; done < <(find extension/src extension/popup -name '*.js')
   # ESLint and tsc, pinned by scripts/lint/package-lock.json (installed there again only when the lockfile changes); rules
   # in scripts/lint/eslint.config.mjs (correctness everywhere, §3.8's gates on the rewrite's code). Every finding fails
   # (none is suppressed)
