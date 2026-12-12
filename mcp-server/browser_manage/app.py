@@ -92,6 +92,10 @@ class App:
         content = await self.call_tool(params.name, params.arguments or {})
         return CallToolResult(content=list(content), is_error=isinstance(content, Failed))
 
+    def close(self) -> None:
+        """Let the pool's threads end once their calls are done (tests build one App per case)."""
+        self._pool.shutdown(wait=False)
+
     async def serve(self) -> None:
         """Serve MCP over stdio until the client closes stdin."""
         async with stdio_server() as (read_stream, write_stream):
