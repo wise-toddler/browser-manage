@@ -185,7 +185,8 @@ try {
     windows: { get: async id => ({ id, state: 'normal', focused: true }) },
     storage: { local: { get: async () => ({}), set: async () => {} } },
   };
-  const { readPage, findInPage, getPageText, waitFor, uploadFiles } = await import('./src/read.js');
+  const { readPage, findInPage, getPageText, waitFor } = await import('./src/read.js');
+  const { uploadFiles } = await import('./src/upload.js');
   const { doAction } = await import('./src/actions.js');
   const { screenshotTab } = await import('./src/capture.js');
   const { domAction } = await import('./src/page.js');

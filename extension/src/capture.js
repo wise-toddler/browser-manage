@@ -2,7 +2,7 @@
 import { withDebugger, inPage, evalValue, pageCall, isDebuggerUnavailable, isDebuggerMissing, unavailableReason } from './cdp.js';
 import { saveScroll, restoreScroll, cropBox } from './page.js';
 import { sleep, withTimeout, clampNumber, CDP_TIMEOUT_MS } from './util.js';
-import { targetSelector, notFound } from './read.js';
+import { targetSelector, notFound } from './target.js';
 import { getViewportOverride } from './viewport.js';
 import { isVisibleMode } from './visible.js';
 

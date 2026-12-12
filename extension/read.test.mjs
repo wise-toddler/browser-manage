@@ -1,5 +1,5 @@
 // Run: node extension/read.test.mjs
-// read.js against a chrome stub with no debugger: wait_for on a page that never takes scripts says why, an
+// read.js and upload.js against a chrome stub with no debugger: wait_for on a page that never takes scripts says why, an
 // expectation that could not be checked says so instead of "did not match", and an upload with no answer is an error.
 import assert from 'node:assert';
 
@@ -16,7 +16,8 @@ globalThis.chrome = {
   // No injection result at all (null scriptError): what a page that can't be scripted answers
   scripting: { executeScript: async () => { if (scriptError) throw new Error(scriptError); return [{}]; } },
 };
-const { waitFor, uploadFiles } = await import('./src/read.js');
+const { waitFor } = await import('./src/read.js');
+const { uploadFiles } = await import('./src/upload.js');
 const { doAction } = await import('./src/actions.js');
 
 // wait_for: every probe failed, so nothing was checked; the timeout says why

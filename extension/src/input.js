@@ -6,7 +6,7 @@ import {
   inputCount,
 } from './page.js';
 import { sleep, isTimeout, TimeoutError, tabUrl, isPainting } from './util.js';
-import { notFound } from './read.js';
+import { notFound } from './target.js';
 import { isVisibleMode } from './visible.js';
 import { charEvent, keyEvent, selectAllEvent } from './keys.js';
 import { pumpFrames } from './observe.js';

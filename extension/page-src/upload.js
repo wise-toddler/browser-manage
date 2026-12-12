@@ -1,4 +1,4 @@
-// In-page functions for browser_upload (read.js)
+// In-page functions for browser_upload (upload.js)
 import { DIALOG_SEL, deepAll, deepQuery } from './lib/dom.js';
 
 // upload, debugger path: the file input itself (Runtime.evaluate keeps it as a remote object), or an error string

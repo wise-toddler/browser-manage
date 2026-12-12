@@ -210,7 +210,7 @@ await assert.rejects(withDebugger(24, cmd => evalValue(cmd, 'boom()')), e => e.m
 assert.strictEqual(await withDebugger(24, cmd => evalValue(cmd, 'fine')), 'on');
 // upload: a target lookup that threw in the page answers with the page's error and releases the thrown object (it
 // would stay in the page's object table until the session ends)
-const { uploadFiles } = await import('./src/read.js');
+const { uploadFiles } = await import('./src/upload.js');
 evalHooks.set(25, () => Promise.resolve({ result: { type: 'object', subtype: 'error', objectId: 'thrown-1' },
   exceptionDetails: { text: 'Uncaught', exception: { type: 'object', subtype: 'error', objectId: 'thrown-1', description: 'TypeError: nope\n    at x' } } }));
 assert.deepStrictEqual(await uploadFiles(25, { selector: '#f', paths: ['/x/a.txt'] }), { error: 'page script failed: TypeError: nope' });

@@ -10,7 +10,7 @@ import { markByText, unmarkText, linkTarget, pageDownload } from './page.js';
 import { runScriptCapped, hostAllowed } from './script.js';
 import { clampNumber, CDP_TIMEOUT_MS } from './util.js';
 import { SCRIPT_ALLOWLIST_DEFAULT } from './shared.js';
-import { targetSelector, notFound } from './read.js';
+import { targetSelector, notFound } from './target.js';
 
 const DOWNLOAD_TIMEOUT_MS = 30000;
 const DOWNLOAD_TIMEOUT_MAX_MS = 90000;
