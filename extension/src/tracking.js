@@ -204,21 +204,15 @@ async function initTracking() {
 const ready = initTracking().catch(e => console.error('tab tracking init failed', e)).finally(() => { state.initialized = true; });
 
 // A focus that was running when the worker stopped (focusStartedAt of the stored active tab) must end exactly once:
-// with no activation since the restart it is still running, so activeTabId comes back with it and the next
-// activation ends it; an activation that already came in (it is what woke the worker) ended it then. Any other
-// running focus in storage has no known end: dropped, since it would otherwise count until the tab closes
+// activeTabId comes back with it, so the next activation ends it. That includes an activation that came in before
+// this load (it is often what woke the worker): its listener read the clock before waiting for the load, so the focus
+// ends at that activation. Any other running focus in storage has no known end: dropped, since it would otherwise
+// count until the tab closes
 function restoreFocus(stored, storedActive) {
   for (const [id, e] of Object.entries(stored)) {
     if (state.tabTracking[id] !== e || !e.focusStartedAt) continue; // a live entry won, or no focus was running
-    if (Number(id) === storedActive && state.activeTabId == null) {
-      state.activeTabId = storedActive;
-      continue;
-    }
-    if (Number(id) === storedActive) {
-      const endedAt = state.tabTracking[state.activeTabId]?.focusStartedAt ?? Date.now();
-      e.totalFocusMs = (e.totalFocusMs || 0) + Math.max(0, endedAt - e.focusStartedAt);
-    }
-    e.focusStartedAt = null;
+    if (Number(id) === storedActive) state.activeTabId = storedActive;
+    else e.focusStartedAt = null;
   }
 }
 
