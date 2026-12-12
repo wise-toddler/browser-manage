@@ -4,7 +4,8 @@ import math
 import re
 import subprocess
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
@@ -16,8 +17,9 @@ ONE_TIME_PATTERNS = [
     'mail.google.com',         # email opened in browser
 ]
 
-# Sign-in / auth pages, by URL only: a title like "Sign in fails on Safari" (an issue, a doc) doesn't make one
-SIGNIN_URL_PATTERNS = ['accounts.google.com', '/signin', '/oauth/']
+# Sign-in / auth pages, by URL only: a title like "Sign in fails on Safari" (an issue, a doc) doesn't make one. /signin and
+# /oauth count as whole path segments: /signin?next=... is a sign-in page, /signing-commits is not
+SIGNIN_URL_RE = re.compile(r'accounts\.google\.com|/(signin|oauth)(?=[/?#]|$)')
 
 # New-tab pages, matched as URL prefixes (find_duplicates closes them all); the popup keeps the same list (extension/src/shared.js)
 NEW_TAB_URLS = ['edge://newtab/', 'chrome://newtab/', 'about:newtab', 'about:blank']
@@ -28,9 +30,9 @@ def duplicate_key(url: str) -> str:
     return url
 
 
-def find_duplicates(tabs: list[dict]) -> list[int]:
+def find_duplicates(tabs: Sequence[Mapping[str, Any]]) -> list[int]:
     """Ids to close for Close Duplicates: every new-tab page, plus each tab of a URL after its first (the popup's rule)."""
-    same_key: dict[str, list[dict]] = {}
+    same_key: dict[str, list[Mapping[str, Any]]] = {}
     for t in tabs:
         same_key.setdefault(duplicate_key(t.get('url') or ''), []).append(t)
     to_close: list[int] = []
@@ -96,59 +98,64 @@ NUMERIC_FEATURES = [
 ]
 
 
-def compute_centroid(decisions: list, feature_keys: list) -> dict:
+def _num(value: object, default: float = 0) -> float:
+    """value when it is a finite number (a bool as 0/1), else default: the extension's stored data is checked, not trusted."""
+    if isinstance(value, bool):
+        return int(value)
+    return value if isinstance(value, (int, float)) and math.isfinite(value) else default
+
+
+def _features(decision: dict[str, Any]) -> dict[str, Any]:
+    """A logged decision's features, {} when they aren't a dict."""
+    feats = decision.get('features')
+    return feats if isinstance(feats, dict) else {}
+
+
+def compute_centroid(decisions: list[dict[str, Any]], feature_keys: list[str]) -> dict[str, float]:
     """Compute average feature vector from decisions."""
     if not decisions:
         return {k: 0.0 for k in feature_keys}
     centroid = {k: 0.0 for k in feature_keys}
     for d in decisions:
-        feats = d.get('features', {})
+        feats = _features(d)
         for k in feature_keys:
-            val = feats.get(k, 0)
-            if isinstance(val, bool):
-                val = 1 if val else 0
-            centroid[k] += float(val) if val else 0.0
+            centroid[k] += float(_num(feats.get(k)))
     n = len(decisions)
     return {k: centroid[k] / n for k in feature_keys}
 
 
-def compute_std(decisions: list, feature_keys: list, centroid: dict) -> dict:
+def compute_std(decisions: list[dict[str, Any]], feature_keys: list[str], centroid: dict[str, float]) -> dict[str, float]:
     """Compute per-feature standard deviation."""
     if len(decisions) < 2:
         return {k: 1.0 for k in feature_keys}
     variance = {k: 0.0 for k in feature_keys}
     for d in decisions:
-        feats = d.get('features', {})
+        feats = _features(d)
         for k in feature_keys:
-            val = feats.get(k, 0)
-            if isinstance(val, bool):
-                val = 1 if val else 0
-            diff = (float(val) if val else 0.0) - centroid[k]
+            diff = float(_num(feats.get(k))) - centroid[k]
             variance[k] += diff * diff
     n = len(decisions)
     return {k: math.sqrt(variance[k] / n) or 1.0 for k in feature_keys}
 
 
-def euclidean_distance(vec: dict, centroid: dict, feature_keys: list) -> float:
+def euclidean_distance(vec: dict[str, Any], centroid: dict[str, float], feature_keys: list[str]) -> float:
     """Euclidean distance between feature vector and centroid."""
     total = 0.0
     for k in feature_keys:
-        val = vec.get(k, 0)
-        if isinstance(val, bool):
-            val = 1 if val else 0
-        diff = (float(val) if val else 0.0) - centroid.get(k, 0)
+        diff = float(_num(vec.get(k))) - centroid.get(k, 0)
         total += diff * diff
     return math.sqrt(total)
 
 
-def predict_dispose_probability(features: dict, decision_log: list, domain_stats: dict) -> dict:
+def predict_dispose_probability(features: dict[str, Any], decision_log: list[dict[str, Any]], domain_stats: dict[str, Any]) -> dict[str, Any]:
     """Nearest-centroid classifier for tab dispose probability."""
     # Enrich with domain historical data
     domain = features.get('domain', '')
-    ds = domain_stats.get(domain, {})
-    total_d = ds.get('totalClosed', 0) + ds.get('totalKept', 0)
-    features['domainKeptRate'] = ds.get('totalKept', 0) / max(total_d, 1)
-    features['domainAvgLifespan'] = ds.get('avgLifespanMinutes', 0)
+    ds = domain_stats.get(domain)
+    ds = ds if isinstance(ds, dict) else {}
+    total_d = _num(ds.get('totalClosed')) + _num(ds.get('totalKept'))
+    features['domainKeptRate'] = _num(ds.get('totalKept')) / max(total_d, 1)
+    features['domainAvgLifespan'] = _num(ds.get('avgLifespanMinutes'))
     features['domainTotalDecisions'] = total_d
     # Bool to numeric
     for k in ['hasOpener', 'isDuplicate', 'isGrouped']:
@@ -185,25 +192,27 @@ def predict_dispose_probability(features: dict, decision_log: list, domain_stats
     }
 
 
-def extract_features_server_side(tab: dict, tracking: dict, all_tracking: dict) -> dict:
+def extract_features_server_side(tab: Mapping[str, Any], tracking: dict[str, Any], all_tracking: dict[str, Any]) -> dict[str, Any]:
     """Extract features from tab + tracking data on server side."""
     now = time.time() * 1000
-    created = tracking.get('createdAt', now)
-    last_visited = tracking.get('lastVisitedAt', now)
-    domain = tracking.get('domain', '')
+    created = _num(tracking.get('createdAt'), now)
+    last_visited = _num(tracking.get('lastVisitedAt'), now)
+    domain = tracking.get('domain') if isinstance(tracking.get('domain'), str) else ''
     # Fallback: extract domain from tab URL if tracking has none
     if not domain:
         tab_url = tab.get('url', '')
         if tab_url:
             domain = urlparse(tab_url).hostname or ''
-            domain = domain.replace('www.', '')
+            # Only a leading www. (util.js does the same): awww.com stays awww.com
+            domain = domain.removeprefix('www.')
     domain_count = sum(1 for t in all_tracking.values() if isinstance(t, dict) and t.get('domain') == domain) if domain else 1
-    ts = tracking.get('activationTimestamps', [])
+    stamps = tracking.get('activationTimestamps')
+    ts = [t for t in stamps if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)] if isinstance(stamps, list) else []
     gaps = [ts[i] - ts[i-1] for i in range(1, len(ts))] if len(ts) > 1 else []
     avg_gap = (sum(gaps) / len(gaps) / 60000) if gaps else 0
     max_gap = (max(gaps) / 60000) if gaps else 0
-    total_focus = tracking.get('totalFocusMs') or 0
-    act_count = tracking.get('activationCount') or 0
+    total_focus = _num(tracking.get('totalFocusMs'))
+    act_count = _num(tracking.get('activationCount'))
     return {
         'ageMinutes': round((now - created) / 60000, 1),
         'idleMinutes': round((now - last_visited) / 60000, 1),
@@ -212,21 +221,21 @@ def extract_features_server_side(tab: dict, tracking: dict, all_tracking: dict) 
         'maxGapMinutes': round(max_gap, 1),
         'totalFocusMs': round(total_focus),
         'avgFocusPerVisit': round(total_focus / act_count) if act_count > 0 else 0,
-        'sessionCount': tracking.get('sessionCount', 1),
+        'sessionCount': _num(tracking.get('sessionCount'), 1),
         'hasOpener': tracking.get('openerTabId') is not None,
-        'openerDomain': tracking.get('openerDomain', ''),
+        'openerDomain': tracking.get('openerDomain') if isinstance(tracking.get('openerDomain'), str) else '',
         'domainTabCount': domain_count,
         # Another tab on the same domain (the decision log's name for it), not the exact-URL duplicate rule
         'isDuplicate': domain_count > 1,
-        'redirectCount': tracking.get('redirectCount', 0),
+        'redirectCount': _num(tracking.get('redirectCount')),
         'isGrouped': tab.get('groupId', -1) != -1,
         'domain': domain,
     }
 
 
-def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
+def categorize_tabs(tabs: Sequence[Mapping[str, Any]], check_prs: bool = True) -> dict[str, list[Mapping[str, Any]]]:
     """Categorize tabs into actionable groups."""
-    categories: dict[str, list[dict]] = {
+    categories: dict[str, list[Mapping[str, Any]]] = {
         'merged_prs': [],      # safe to close
         'closed_prs': [],      # safe to close
         'open_prs': [],        # keep
@@ -257,7 +266,8 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
         if 'github.com' in url and '/pull/' in url:
             if check_prs:
                 status = check_pr_status(url)
-                t['pr_status'] = status
+                # A copy: the caller's tab list stays as it was
+                t = {**t, 'pr_status': status}
                 if status == 'merged':
                     categories['merged_prs'].append(t)
                 elif status == 'closed':
@@ -269,7 +279,7 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
             continue
 
         # Sign-in / auth pages
-        if any(p in url for p in SIGNIN_URL_PATTERNS):
+        if SIGNIN_URL_RE.search(url):
             categories['signin_pages'].append(t)
             continue
 

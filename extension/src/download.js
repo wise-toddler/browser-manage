@@ -14,8 +14,10 @@ import { targetSelector, notFound } from './read.js';
 
 const DOWNLOAD_TIMEOUT_MS = 30000;
 const DOWNLOAD_TIMEOUT_MAX_MS = 90000;
-// The file itself; its base64 (4/3 of it, about 85 MB at the limit) is what crosses to the server
-const DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024;
+// The file itself. Its base64 (4/3 of it) plus a few short fields cross to the server in one native message, which the
+// browser caps at 64 MiB: (64 MiB - 64 KiB for the fields) * 3/4 = 50282496, about 47.9 MiB (tools/download.py has the
+// same; test_extension_drift checks)
+const DOWNLOAD_MAX_BYTES = 50282496;
 // The page's answer: that base64 plus a few short fields
 const PAGE_ANSWER_CAP = Math.ceil(DOWNLOAD_MAX_BYTES / 3) * 4 + 64 * 1024;
 const TARGETS = ['url', 'selector', 'ref', 'text'];
@@ -56,7 +58,8 @@ function finish(v, mode, url) {
     return { error: `GET ${v.url || url} returned ${v.status}; nothing written`, status: v.status, bodyStart: v.bodyStart || '' };
   }
   if (v.tooBig) {
-    return { error: `${url} is ${v.tooBig} bytes, over the ${DOWNLOAD_MAX_BYTES / 1048576} MB limit; nothing written`, status: v.status };
+    const cap = Math.floor(DOWNLOAD_MAX_BYTES / 104857.6) / 10;
+    return { error: `${url} is ${v.tooBig} bytes, over the ${cap} MB limit; nothing written`, status: v.status };
   }
   return { status: v.status, mime: v.mime, url: v.url || url, disposition: v.disposition || null, bytes: v.bytes, b64: v.b64, mode };
 }

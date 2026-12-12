@@ -28,7 +28,8 @@ class FakeSheet:
     Knobs: hidden (refs Sheets skips: the selection lands one row below), named (ref -> named range shown in the name
     box), steal_keys (refs whose name-box typing goes to an open editor instead), mangle (refs whose editor ends up
     holding other text), protected (ref -> 'warning' or 'error' dialog on commit), lose_once / lose_always (refs whose
-    first / every commit is lost), filter_on, read_error (the gviz read-back fails)."""
+    first / every commit is lost), filter_on, read_error (the gviz read-back fails), script_errors (code part -> the
+    error runScript answers for a snippet containing it; '' matches all)."""
 
     def __init__(self, **knobs):
         self.cells = {"A1": "old"}
@@ -39,6 +40,7 @@ class FakeSheet:
         self.dialog = None  # (ref, kind, value) waiting for a click
         self.hidden, self.named, self.steal_keys, self.mangle = set(), {}, set(), set()
         self.protected, self.lose_once, self.lose_always, self.filter_on, self.read_error = {}, set(), set(), False, False
+        self.script_errors = {}
         self.__dict__.update(knobs)
         self.log = []  # (step, detail) in order
         self.calls = []  # (action, payload, profile)
@@ -105,6 +107,9 @@ class FakeSheet:
 
     def script(self, code):
         """The tool's in-page snippets, recognised by what they touch."""
+        for part, error in self.script_errors.items():
+            if part in code:
+                return {"error": error}
         if "#t-autofilter-toggle" in code:
             return {"result": self.filter_on}
         if "querySelector('#t-name-box').value" in code:
@@ -235,6 +240,20 @@ s = FakeSheet()
 summary, r = write(s, {"B2": "=1/0"})
 assert not r["ok"] and r["cells"]["B2"]["read_back"] == "#DIV/0!", r
 print("PASS formula with an error result isn't landed")
+
+# A snippet that fails (allowlist, debugger) is reported with its own error, never read as "keys went elsewhere"
+s = FakeSheet(script_errors={"": "Domain 'docs.google.com' is not in the script allowlist"})
+summary, r = write(s, {"B2": "x"})
+assert summary == "Error: Domain 'docs.google.com' is not in the script allowlist (checking the sheet before writing; nothing written)", summary
+assert [c[0] for c in s.calls] == ["getTabs", "runScript"] and r is None, s.calls
+for part, step, cancelled in (("querySelector('#t-name-box').value", "reading the name box failed: Error: boom; nothing typed", True),
+                              (".modal-dialog", "checking for a Sheets dialog failed: Error: boom; nothing typed", False),
+                              ("ClipboardEvent('paste'", "pasting the value failed: Error: boom; edit cancelled, cell unchanged", True)):
+    s = FakeSheet(script_errors={part: "boom"})
+    summary, r = write(s, {"B2": "x"})
+    assert not r["ok"] and r["cells"]["B2"]["failed"] == step and "B2" not in s.cells and s.steps("commit") == [], (part, r, s.log)
+    assert len(s.steps("name_box")) == 2 and (s.log[-1][0] == "escape") is cancelled, (part, s.log)  # failed: retried once
+print("PASS a failing snippet: allowlist refusal stops before typing; name box, dialog or paste errors fail the cell with the error")
 
 # Refused up front: no tab id, bad refs or values, a tab that isn't a Sheet, a failing read-back
 s = FakeSheet()

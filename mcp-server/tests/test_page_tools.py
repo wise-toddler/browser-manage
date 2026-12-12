@@ -264,7 +264,14 @@ with tempfile.TemporaryDirectory() as d:
     assert write_out(new, b"abc") is None and read(new) == b"abc" and os.stat(new).st_mode & 0o777 == 0o600
     os.chmod(new, 0o644)
     assert write_out(new, b"x") == f"Error: {new} already exists; pass overwrite=true to replace it" and read(new) == b"abc"
-    assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o644  # keeps the mode
+    # A replaced file ends up 0600 too: what a page sent is this user's only
+    assert write_out(new, b"x", overwrite=True) is None and read(new) == b"x" and os.stat(new).st_mode & 0o777 == 0o600
+    # Page bytes never replace a program or script: a file with any execute bit is refused, untouched
+    for mode in (0o755, 0o744, 0o601):
+        os.chmod(new, mode)
+        assert write_out(new, b"evil", overwrite=True) == f"Error: refusing to write {new}: it is executable", mode
+        assert read(new) == b"x" and os.stat(new).st_mode & 0o777 == mode, mode
+    os.chmod(new, 0o600)
     victim, link, hard, fifo = (os.path.join(d, n) for n in ("victim", "link", "hard", "fifo"))
     with open(victim, "wb") as f:
         f.write(b"keep")
@@ -279,7 +286,7 @@ with tempfile.TemporaryDirectory() as d:
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link}).startswith(f"Error: {link} already exists; pass overwrite=true")
     assert run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": link, "overwrite": True}).startswith("Error: refusing to write")
     assert read(victim) == b"keep"
-print("PASS write_out: 0600, no overwrite without overwrite=true, symlink/hard link/FIFO refused, errors as text")
+print("PASS write_out: 0600 (also a replaced file), no overwrite without overwrite=true, executable/symlink/hard link/FIFO refused, errors as text")
 
 # Path policy: hidden paths and ~/Library are never written or read; the server's own run-dir files are exempt
 with tempfile.TemporaryDirectory() as d:
@@ -378,8 +385,17 @@ with tempfile.TemporaryDirectory() as d:
         conn = srv.accept()[0]
         conn.recv(1 << 16)
         conn.close()
-    threading.Thread(target=hang_up, daemon=True).start()
-    assert ipc.send_extension_command("getTabs", {}, profile="59a2") == {"error": "native host closed the connection"}
+    # A host gone mid-call (an extension reload restarts it): a read may be retried, an action may have run already
+    for action, payload, retryable in (("getTabs", {}, True), ("action", {"tabId": 1}, False), ("readConsole", {"clear": True}, False)):
+        threading.Thread(target=hang_up, daemon=True).start()
+        r = ipc.send_extension_command(action, payload, profile="59a2")
+        assert r["error"].startswith("native host closed the connection before answering (it restarts on an extension reload)") and r["retryable"] is retryable, r
+        assert ("check the page before retrying" in r["error"]) is not retryable, r
+    saved = ipc._send_to_socket
+    ipc._send_to_socket = lambda *a, **kw: (_ for _ in ()).throw(BrokenPipeError(32, "Broken pipe"))
+    r = ipc.send_extension_command("readPage", {"tabId": 1}, profile="59a2")
+    ipc._send_to_socket = saved
+    assert r == {"error": "native host socket error: [Errno 32] Broken pipe (it restarts on an extension reload); retry in a few seconds", "retryable": True}, r
     srv.close()
     ipc.REGISTRY_FILE = registry_file
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
@@ -478,8 +494,8 @@ print(f"PASS two slow tool calls overlap ({elapsed:.2f}s for 2 x 0.5s) and the l
 
 # A lost answer: a ping tells a stuck command (extension alive) from a silent extension; reads are retried once it's back
 replies = []
-ipc.send_to_entry = lambda entry, action, payload, timeout=10: replies.pop(0)
-ipc.RECOVER_WAIT_S = 2
+ipc.send_to_entry = lambda entry, action, payload, timeout=10, **kw: replies.pop(0)
+recover_wait, ipc.RECOVER_WAIT_S = ipc.RECOVER_WAIT_S, 2
 replies[:] = ["pong"]
 r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "action", {}, 18)
 assert r["extension_alive"] and not r["retryable"] and "may still have run" in r["error"], r
@@ -492,4 +508,57 @@ replies[:] = [{"error": ipc.TIMEOUT_ERROR}] * 10
 r = ipc._after_timeout({"pid": 1, "last_seen": 0}, "runScript", {}, 18)
 assert not r["extension_alive"] and not r["retryable"] and "still silent" in r["error"], r
 print("PASS timeout diagnosis")
+
+
+class Clock:
+    """A fake clock for ipc: moved only by sleeps and by each fake send's own wait."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def time(self) -> float:
+        return 1e9 + self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+def hung_send(entry, action, payload, timeout=10, **kw):
+    """An extension that answers pings again from 5s on and never answers anything else (a reply that dribbles to its cap)."""
+    sends.append((action, timeout))
+    if action == "ping":
+        alive = clock.t >= 5
+        clock.t += 0.01 if alive else timeout
+        return "pong" if alive else {"error": ipc.TIMEOUT_ERROR}
+    clock.t += timeout + kw.get("transfer", ipc.REPLY_TRANSFER_S)
+    return {"error": ipc.TIMEOUT_ERROR}
+
+
+# The whole after-timeout path stays within AFTER_TIMEOUT_S, and a call with a long timeout isn't sent again
+saved_time, ipc.RECOVER_WAIT_S, ipc.send_to_entry = ipc.time, recover_wait, hung_send
+try:
+    for action, timeout, resent in (("getTabs", 10, True), ("readPage", 30, True), ("screenshot", 60, False), ("getPageText", 45, False)):
+        clock, sends = Clock(), []
+        ipc.time = clock
+        r = ipc._after_timeout({"pid": 1, "last_seen": 1e9}, action, {}, timeout)
+        assert clock.t <= ipc.AFTER_TIMEOUT_S, (action, clock.t, sends)
+        assert (action in [a for a, _ in sends]) is resent and r["retryable"] and r["extension_alive"], (action, sends, r)
+finally:
+    ipc.time = saved_time
+print(f"PASS after a timeout: ping, recovery wait and resend all within {ipc.AFTER_TIMEOUT_S}s; no resend past {ipc.RESEND_MAX_S}s timeouts")
+
+# A backlog of tool calls is refused at once (retryable) instead of queueing behind calls that may each take minutes
+held = [server._SLOTS.acquire(blocking=False) for _ in range(server.TOOL_WORKERS + server.TOOL_QUEUE)]
+try:
+    assert all(held)
+    out = asyncio.run(server.call_tool("browser_get_tab_activity", {"profile": "p"}))
+    assert isinstance(out, Failed) and "tool calls are already running or waiting" in out[0].text and json.loads(out[1].text) == {"retryable": True}, out
+finally:
+    for _ in held:
+        server._SLOTS.release()
+assert json.loads(asyncio.run(server.call_tool("browser_get_tab_activity", {"profile": "p"}))[0].text) == {"ok": "getTabActivity"}
+print(f"PASS tool calls run on their own pool: past {server.TOOL_WORKERS} running + {server.TOOL_QUEUE} waiting one is refused, retryable")
 print("ALL PASS")

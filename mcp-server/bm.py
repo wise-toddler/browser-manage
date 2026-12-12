@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import server
 from analysis import COLD_START_DECISIONS, HIGH_CONFIDENCE_DECISIONS
-from tools import Failed
+from tools import Failed, text_of
 
 
 PROFILES = {
@@ -28,12 +28,12 @@ def resolve_profile(name: str | None = None) -> str:
     return PROFILES.get(name, name)
 
 
-async def call(tool: str, args: dict | None = None) -> Any:
+async def call(tool: str, args: dict[str, Any] | None = None) -> Any:
     """Call an MCP tool and return parsed JSON; exit with its message when the tool reports an error."""
     result = await server.call_tool(tool, args or {})
     if isinstance(result, Failed):
-        sys.exit(f'{tool}: {result[0].text}')
-    data = json.loads(result[0].text)
+        sys.exit(f'{tool}: {text_of(result)}')
+    data = json.loads(text_of(result))
     if isinstance(data, dict) and 'data' in data:
         return data['data']
     return data
@@ -197,7 +197,7 @@ def _domain(url: str) -> str:
     return (urlparse(url).hostname or '').removeprefix('www.')
 
 
-def _print_profile(title: str, decisions: list[dict]) -> None:
+def _print_profile(title: str, decisions: list[dict[str, Any]]) -> None:
     """Avg/min/max of each PROFILE_FEATURES value over some decisions."""
     print(title)
     for feat in PROFILE_FEATURES:

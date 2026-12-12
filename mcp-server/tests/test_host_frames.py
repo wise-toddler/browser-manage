@@ -64,6 +64,31 @@ def main():
     print("PASS a failing accept (EMFILE) and registry write are logged, not raised")
 
 
+def check_log():
+    """The host log gets the action and id of each extension message, never its data, and stays bounded while the host runs."""
+    h = host.Host()
+    h._inbuf.extend(frame({"id": "s9-9", "result": {"text": "SECRET page text"}}) + frame({"action": "identify", "payload": {"browser": "edge"}}))
+    while h.next_message() is not None:
+        pass
+    with open(host.LOG_FILE) as f:
+        log = f.read()
+    assert "SECRET" not in log and "Received reply id='s9-9'" in log and "Received identify id=None" in log, log[-300:]
+    saved = host.LOG_MAX_BYTES
+    host.LOG_MAX_BYTES = 2000
+    try:
+        for i in range(100):
+            host.log(f"line {i:03d} " + "x" * 50)
+        host.log("last")
+    finally:
+        host.LOG_MAX_BYTES = saved
+    # The line that passed the cap went out with the old log; the next one starts a new log
+    sizes = os.path.getsize(host.LOG_FILE), os.path.getsize(host.LOG_FILE + ".1")
+    assert sizes[0] <= 2000 and 2000 < sizes[1] < 2100, sizes
+    with open(host.LOG_FILE) as f:
+        assert f.read().splitlines()[-1].endswith(" last")
+    print("PASS host log: action and id only (no page data), moved to .1 past its size cap while running")
+
+
 def check_private_dirs():
     """private_dir's checks, and the short socket fallback (host only: this file also runs on Python 3.9)."""
     root = tempfile.mkdtemp(prefix="tm-private-")
@@ -115,4 +140,5 @@ def check_private_dirs():
 
 if __name__ == "__main__":
     main()
+    check_log()
     check_private_dirs()

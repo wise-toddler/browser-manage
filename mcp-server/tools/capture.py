@@ -5,29 +5,38 @@ import binascii
 import contextlib
 import json
 import os
+import shutil
+import stat
 import sys
 import time
 import traceback
 
 from collections.abc import Callable
+from typing import Any, cast
 
 from mcp.types import ImageContent
 
 from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, out_path_error, write_out, new_tmp_file, TAB_ID, REF_PROP
+from tools import Args, Content, tool, schema, text, fail, Failed, ext_error, tab_id_error, TAB_ID, REF_PROP
+from tools.files import new_tmp_file, out_path_error, write_out
+from tools.shapes import Shot
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here
-FRAME_LISTENERS: list[Callable[[int, str | None, dict, str, dict | None], None]] = []
+FRAME_LISTENERS: list[Callable[[int, str | None, Shot, str, dict[str, Any] | None], None]] = []
 # Full-page tiles per call: 10 × 8000px covers 80k CSS px; anything taller is a feed, not a page
 MAX_TILES = 10
 # Default-path screenshots: <SHOT_DIR>/<SHOT_PREFIX><tab>-<ts>-<random>.<ext>, pruned after SHOT_TTL_S
 SHOT_DIR = BASE_DIR
 SHOT_PREFIX = "tab-manager-shot-"
 SHOT_TTL_S = 24 * 3600
+# Recording files there too (record.py): default GIFs, and frame dirs (deleted at exit, so only a crash leaves one); pruned
+# the same way, except the frame dirs of live recordings in KEEP_DIRS
+REC_PREFIX = "tab-manager-rec-"
+KEEP_DIRS: set[str] = set()
 
 
-def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
+def _capture(tab_id: int, profile: str | None, payload: dict[str, Any]) -> Shot:
     """One screenshot call to the extension; returns its result dict (error included)."""
     result = send_extension_command("screenshot", {"tabId": tab_id, **payload}, timeout=SHOT_TIMEOUT_S, profile=profile)
     if not isinstance(result, dict):
@@ -39,38 +48,43 @@ def _capture(tab_id: int, profile: str | None, payload: dict) -> dict:
             base64.b64decode(result["data"], validate=True)
         except (binascii.Error, ValueError, TypeError):
             return {"error": "the extension sent image data that isn't valid base64"}
-    return result
+    return cast(Shot, result)
 
 
 def _prune_shots() -> None:
-    """Delete default-path screenshots older than a day (every action saves one, ~1MB each)."""
+    """Delete default-path screenshots (every action saves one, ~1MB each) and recording files older than a day."""
     cutoff = time.time() - SHOT_TTL_S
     try:
         names = os.listdir(SHOT_DIR)
     except OSError:
         return
     for name in names:
-        if name.startswith(SHOT_PREFIX):
-            try:
-                full = os.path.join(SHOT_DIR, name)
-                if os.path.getmtime(full) < cutoff:
+        full = os.path.join(SHOT_DIR, name)
+        if not name.startswith((SHOT_PREFIX, REC_PREFIX)) or full in KEEP_DIRS:
+            continue
+        try:
+            st = os.lstat(full)
+            if st.st_mtime < cutoff:
+                if stat.S_ISDIR(st.st_mode):
+                    shutil.rmtree(full, ignore_errors=True)
+                else:
                     os.remove(full)
-            except OSError:
-                pass
+        except OSError:
+            pass
 
 
-def _save(result: dict, path: str, overwrite: bool, own: bool) -> tuple[int, str | None]:
+def _save(result: Shot, path: str, overwrite: bool, own: bool) -> tuple[int, str | None]:
     """Write the image; (its size in KB, 'Error: ...' text or None)."""
     data = base64.b64decode(result["data"])
     return len(data) // 1024, write_out(path, data, overwrite, own)
 
 
-def _tile_fields(result: dict) -> bool:
+def _tile_fields(result: Shot) -> bool:
     """Whether a tile answer has the numbers the tiling loop steps by."""
     return all(isinstance(result.get(k), (int, float)) and not isinstance(result.get(k), bool) for k in ("pageHeight", "tileY", "tileHeight"))
 
 
-def _describe(result: dict) -> str:
+def _describe(result: Shot) -> str:
     """Short capture description for the saved-file line."""
     parts = ["full page" if result.get("fullPage") else ("crop " + json.dumps(result["crop"]) if result.get("crop") else "viewport")]
     if isinstance(v := result.get("viewport"), dict):
@@ -84,8 +98,8 @@ def _describe(result: dict) -> str:
 
 
 def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: str = "jpeg", path: str | None = None,
-               label: str = "screenshot", at: dict | None = None, selector: str | None = None, ref: str | int | None = None,
-               clip: dict | None = None, tile: bool = False, overwrite: bool = False) -> list:
+               label: str = "screenshot", at: dict[str, Any] | None = None, selector: str | None = None, ref: str | int | None = None,
+               clip: dict[str, Any] | None = None, tile: bool = False, overwrite: bool = False) -> Content:
     """Capture a tab via the extension; return ImageContent(s) + saved path(s), or an error TextContent."""
     ext = "jpg" if fmt == "jpeg" else "png"
     payload = {"fullPage": full_page, "format": fmt}
@@ -129,7 +143,8 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
         # Tiles go to <stem>_<n>; the empty placeholder that reserved the name isn't one of them
         with contextlib.suppress(OSError):
             os.remove(path)
-    out, lines, n, save_failed = [], [], 0, False
+    out: Content = []
+    lines, n, save_failed = [], 0, False
     page_height = result["pageHeight"]
     while True:
         n += 1
@@ -173,7 +188,7 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
     "path": {"type": "string", "description": "Absolute; default: the run dir, pruned after a day"},
     "overwrite": {"type": "boolean", "default": False},
 }, ["tab_id"]))
-async def browser_screenshot(args: dict) -> list:
+async def browser_screenshot(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     clip = args.get("clip")
@@ -196,13 +211,13 @@ async def browser_screenshot(args: dict) -> list:
     "mobile": {"type": "boolean", "default": False},
     "reset": {"type": "boolean", "default": False},
 }, ["tab_id"]))
-async def browser_set_viewport(args: dict) -> list:
+async def browser_set_viewport(args: Args) -> Content:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return fail(err)
     if not args.get("reset") and (args.get("width") is None) != (args.get("height") is None):
         return fail("Error: give both width and height")
-    payload = {"tabId": tab_id, **{k: args[k] for k in ("width", "height", "dpr", "mobile", "reset") if k in args}}
+    payload: dict[str, Any] = {"tabId": tab_id, **{k: args[k] for k in ("width", "height", "dpr", "mobile", "reset") if k in args}}
     r = send_extension_command("setViewport", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
     if (err := ext_error(r)):
         return fail(err, r)

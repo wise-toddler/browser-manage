@@ -7,16 +7,23 @@ import json
 import mimetypes
 import os
 import re
+from typing import cast
 from urllib.parse import unquote, urlsplit
 
 from ipc import CDP_S, TRANSFER_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, out_path_error, path_policy_error, write_out, TAB_ID, REF_PROP
+from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, TAB_ID, REF_PROP
+from tools.files import out_path_error, path_policy_error, write_out
+from tools.shapes import Download
 
 # Default and range of the fetch's own time limit; the IPC wait adds a CDP call and the transfer (ipc.MAX_TIMEOUT_S caps it)
 DOWNLOAD_TIMEOUT_MS = 30000
 DOWNLOAD_TIMEOUT_RANGE_MS = (1000, 90000)
-# The extension caps a download at this size too (download.js, like run_script's full results)
-DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024
+# The file crosses as base64 (4/3 of it) plus a few short fields in one extension-to-host native message, which the browser
+# caps at 64 MiB (host.py MAX_FROM_EXTENSION_BYTES too): so (64 MiB - 64 KiB for the fields) * 3/4, about 47.9 MiB. The
+# extension caps a download at the same (download.js; test_extension_drift checks)
+DOWNLOAD_MAX_BYTES = (64 * 1024 * 1024 - 64 * 1024) * 3 // 4
+# The cap in MB, rounded down, for the texts
+DOWNLOAD_MAX_MB = DOWNLOAD_MAX_BYTES * 10 // (1 << 20) / 10
 NAME_MAX = 120
 # Not allowed in a file name made from a server's or URL's name (path separators, Windows-reserved, control chars)
 UNSAFE_CHARS = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f]')
@@ -76,7 +83,7 @@ def pick_name(disposition: str | None, url: str | None, mime: str) -> tuple[str,
     return name, source
 
 
-def _http_error(r: dict, url: str | None) -> list:
+def _http_error(r: Download, url: str | None) -> Content:
     """An HTTP error answer (status >= 400) as 'Error: GET <url> returned <status>; nothing written' plus the start of a text body."""
     body = r.get("bodyStart")
     if not isinstance(body, str) and isinstance(r.get("b64"), str) and str(r.get("mime") or "").startswith(("text/", "application/json")):
@@ -93,7 +100,7 @@ def _http_error(r: dict, url: str | None) -> list:
 
 @tool("browser_download", "Download with a tab's session (cookies, origin) to out_path: a file, or an existing folder "
       "(named by the server, else the URL). Give url (absolute, page-relative, blob:, data:) or the element (selector, ref, text). "
-      "Not for POST forms or downloads a navigation starts.", schema({
+      f"Up to {DOWNLOAD_MAX_MB} MB. Not for POST forms or downloads a navigation starts.", schema({
     **TAB_ID,
     "url": {"type": "string"},
     "selector": {"type": "string"},
@@ -103,7 +110,7 @@ def _http_error(r: dict, url: str | None) -> list:
     "overwrite": {"type": "boolean", "default": False},
     "timeout_ms": {"type": "integer", "default": DOWNLOAD_TIMEOUT_MS, "description": "%d-%d" % DOWNLOAD_TIMEOUT_RANGE_MS},
 }, ["tab_id", "out_path"]))
-async def browser_download(args: dict) -> list:
+async def browser_download(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     targets = [k for k in ("url", "selector", "ref", "text") if args.get(k) not in (None, "")]
@@ -121,12 +128,13 @@ async def browser_download(args: dict) -> list:
     lo, hi = DOWNLOAD_TIMEOUT_RANGE_MS
     timeout_ms = min(max(int(args.get("timeout_ms") or DOWNLOAD_TIMEOUT_MS), lo), hi)
     target = targets[0]
-    r = send_extension_command("download", {"tabId": args["tab_id"], **{target: args[target]}, "timeoutMs": timeout_ms},
-                               timeout=timeout_ms / 1000 + CDP_S + TRANSFER_S, profile=args.get("profile"))
-    if (err := ext_error(r, dict)):
-        if isinstance(r, dict) and isinstance(r.get("status"), int) and r["status"] >= 400:
-            return _http_error(r, args.get("url"))
-        return fail(err, r)
+    answer = send_extension_command("download", {"tabId": args["tab_id"], **{target: args[target]}, "timeoutMs": timeout_ms},
+                                    timeout=timeout_ms / 1000 + CDP_S + TRANSFER_S, profile=args.get("profile"))
+    if (err := ext_error(answer, dict)):
+        if isinstance(answer, dict) and isinstance(answer.get("status"), int) and answer["status"] >= 400:
+            return _http_error(cast(Download, answer), args.get("url"))
+        return fail(err, answer)
+    r = cast(Download, answer)
     if isinstance(r.get("status"), int) and r["status"] >= 400:
         return _http_error(r, args.get("url"))
     b64 = r.get("b64")
@@ -137,8 +145,8 @@ async def browser_download(args: dict) -> list:
     except (binascii.Error, ValueError) as e:
         return fail(f"Error: the file data isn't valid base64: {e}; nothing written")
     if len(data) > DOWNLOAD_MAX_BYTES:
-        return fail(f"Error: the file is over 64 MB ({len(data)} bytes); nothing written")
-    mime = r.get("mime") if isinstance(r.get("mime"), str) else ""
+        return fail(f"Error: the file is over the {DOWNLOAD_MAX_MB} MB limit ({len(data)} bytes); nothing written")
+    mime = m if isinstance(m := r.get("mime"), str) else ""
     if into_dir:
         name, source = pick_name(r.get("disposition"), r.get("url") or args.get("url"), mime)
         path = os.path.join(out_path, name)

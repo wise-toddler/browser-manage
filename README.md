@@ -60,7 +60,7 @@ Note: before #55 (2026-10-19), typing several refs into the Sheets name box coul
 
 Focus-changing calls (`activate`, `open_tabs active=true`) need `allow_focus=true`.
 
-File paths the caller gives (`out_path` of `browser_run_script` / `browser_read_network` / `browser_download`, `path` of `browser_screenshot` / `browser_record` export, `browser_upload` paths) may not be hidden (any path part starting with `.`, e.g. `~/.zshrc`, `~/.ssh/...`) or under `~/Library` (macOS) or a non-hidden `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME` / `$XDG_STATE_HOME` (Linux; the default `~/.config` and `~/.local` are hidden already), also after following symlinks or another name for the same folder. Writes never replace an existing file unless the call passes `overwrite=true`. The server's own default screenshot and recording files in its run dir are exempt.
+File paths the caller gives (`out_path` of `browser_run_script` / `browser_read_network` / `browser_download`, `path` of `browser_screenshot` / `browser_record` export, `browser_upload` paths) may not be hidden (any path part starting with `.`, e.g. `~/.zshrc`, `~/.ssh/...`) or under `~/Library` (macOS) or a non-hidden `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME` / `$XDG_STATE_HOME` (Linux; the default `~/.config` and `~/.local` are hidden already), also after following symlinks or another name for the same folder. Writes never replace an existing file unless the call passes `overwrite=true`, never replace an executable one, and leave the file 0600. `browser_upload` reads by the same rule only: any other file you can read can be uploaded into a page, as if picked in its file dialog. The server's own default screenshot and recording files in its run dir are exempt.
 
 Failed calls come back as MCP errors (`isError`): the `Error: ...` text first, then any extra fields the extension or transport reported (`retryable`, `extension_alive`, `frozen`, `unsupported`...) as a JSON line.
 
@@ -152,7 +152,8 @@ browser-manage/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script,
-│   │                          #   sheets, debug, batch, record (+ __init__.py: the registry, argument checks, shared helpers)
+│   │                          #   sheets, debug, batch, record (+ __init__.py: the registry, argument checks, shared helpers;
+│   │                          #   files.py: the file path policy and safe writes; shapes.py: extension results as TypedDicts)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # the owner's ad-hoc CLI over the tools (status, domains, predictions, insights);
 │   │                          #   profile aliases are hard-coded at the top, untested

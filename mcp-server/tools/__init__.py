@@ -4,18 +4,22 @@ import contextlib
 import difflib
 import json
 import math
-import os
-import pwd
 import re
-import stat
-import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
-from mcp.types import Tool, TextContent
+from mcp.types import ImageContent, Tool, TextContent
 
-from ipc import BASE_DIR, private_dir, send_extension_command
+from ipc import send_extension_command
+# The file path policy lives in tools/files.py; re-exported so `from tools import write_out` keeps working
+from tools.files import guarded_dirs, new_tmp_file, out_path_error, path_policy_error, write_out  # noqa: F401
+from tools.shapes import Tab
+
+# A tool call's arguments: the client's JSON, coerced to the schema by prepare()
+Args = dict[str, Any]
+# What a tool returns: MCP content blocks (a Failed list when the call failed)
+Content = list[TextContent | ImageContent]
 
 # profile param of extension-backed tools: not in `required`, but ipc refuses a call without it
 PROFILE_PROP = {
@@ -33,7 +37,7 @@ REF_PROP = {"ref": {"type": ["string", "integer"]}}
 HANDLE_RE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
 
 # A tool handler: args -> content list (a Failed list when the call failed)
-Handler = Callable[[dict], Awaitable[list]]
+Handler = Callable[[Args], Awaitable[Content]]
 # After an action (browser_action, browser_upload): settle, wait for an expected change, report what changed
 OBSERVE_TIMEOUT_MS = 15000
 OBSERVE_TIMEOUT_RANGE_MS = (1000, 60000)
@@ -57,7 +61,7 @@ TOOL_SYNONYMS = {"list_tabs": "get_tabs_ext", "tabs": "get_tabs_ext", "get_tabs"
 NUMBER_RE = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
 
-class Failed(list):
+class Failed(Content):
     """Content of a failed tool call: server.py sends it with MCP isError set, browser_batch counts the step as failed."""
 
 
@@ -73,7 +77,7 @@ class Entry:
 REGISTRY: dict[str, Entry] = {}
 
 
-def tool(name: str, description: str, input_schema: dict, hidden: bool = False) -> Callable[[Handler], Handler]:
+def tool(name: str, description: str, input_schema: dict[str, Any], hidden: bool = False) -> Callable[[Handler], Handler]:
     """Register an async handler(args) -> list[content] under `name` (hidden: callable, not listed)."""
     def register(fn: Handler) -> Handler:
         REGISTRY[name] = Entry(Tool(name=name, description=description, input_schema=input_schema), fn, hidden)
@@ -86,7 +90,7 @@ def listed() -> list[str]:
     return [n for n, e in REGISTRY.items() if not e.hidden]
 
 
-def schema(properties: dict | None = None, required: list | None = None, profile: bool = True) -> dict:
+def schema(properties: dict[str, Any] | None = None, required: list[str] | None = None, profile: bool = True) -> dict[str, Any]:
     """JSON schema for a tool's input; extension-backed tools also take `profile`. Other arguments are refused."""
     # Flags are off unless given: `"default": false` on every boolean only made tools/list longer
     props = {k: {a: b for a, b in v.items() if not (a == "default" and b is False)} for k, v in {**(properties or {}), **(PROFILE_PROP if profile else {})}.items()}
@@ -108,7 +112,7 @@ def unknown_tool_error(name: str) -> str:
     return f"Error: unknown tool {name}.{hint} (mcp-call browser-manage --tools lists all {len(names)})"
 
 
-def _unknown_args_error(name: str, unknown: list[str], s: dict) -> str:
+def _unknown_args_error(name: str, unknown: list[str], s: dict[str, Any]) -> str:
     """'Error: unknown argument ...' with a did-you-mean per argument and the valid ones."""
     props, required = s.get("properties", {}), s.get("required", [])
     hints = []
@@ -126,7 +130,7 @@ def _unknown_args_error(name: str, unknown: list[str], s: dict) -> str:
                      *hints, f"Valid: {valid} (* = required)"])
 
 
-def _types(prop: Any) -> set:
+def _types(prop: Any) -> set[str]:
     """The JSON types a schema property allows."""
     t = prop.get("type") if isinstance(prop, dict) else None
     return {t} if isinstance(t, str) else set(t or ())
@@ -144,14 +148,17 @@ def _number(value: Any, integer: bool) -> int | float | None:
         return None
     s = value.strip()
     if re.fullmatch(r"[+-]?\d+", s):
-        return int(s)
+        # Python refuses int() past 4300 digits: such a string stays one, for the schema check to name
+        with contextlib.suppress(ValueError):
+            return int(s)
+        return None
     if integer or not NUMBER_RE.fullmatch(s):
         return None
     f = float(s)
     return f if math.isfinite(f) else None
 
 
-def coerce(value: Any, prop: dict) -> Any:
+def coerce(value: Any, prop: dict[str, Any]) -> Any:
     """value converted to the type a schema property asks for when that is unambiguous (what a shell CLI sends), else as is."""
     types = _types(prop)
     if "array" in types and "string" not in types and not isinstance(value, list) and value is not None:
@@ -186,7 +193,7 @@ def coerce(value: Any, prop: dict) -> Any:
     return value
 
 
-def prepare(name: str, args: dict) -> tuple[dict, str | None]:
+def prepare(name: str, args: Args) -> tuple[Args, str | None]:
     """A call's arguments checked against the tool's schema (unknown names refused) and coerced to its types: (args, error)."""
     entry = REGISTRY.get(name)
     if not entry:
@@ -210,7 +217,10 @@ def _resolve_tab(key: str, value: Any, profile: Any, names: dict[str, int]) -> A
         return value
     s = value.strip()
     if re.fullmatch(r"[+-]?\d+", s):
-        return int(s)
+        try:
+            return int(s)
+        except ValueError:
+            return fail(f"Error: {key} has {len(s.lstrip('+-'))} digits: not a tab id")
     if not s:
         return fail(f"Error: {key} is empty (did a shell variable expand to nothing?)")
     name = s.casefold()
@@ -227,7 +237,7 @@ def _resolve_tab(key: str, value: Any, profile: Any, names: dict[str, int]) -> A
     return names[name]
 
 
-def resolve_handles(args: dict) -> dict | Failed:
+def resolve_handles(args: Args) -> Args | Failed:
     """args with handle names in tab_id / tab_ids replaced by tab ids (one resolveTab per name), or the Failed content."""
     out, names = dict(args), dict[str, int]()
     for key in ("tab_id", "tab_ids"):
@@ -244,7 +254,7 @@ def resolve_handles(args: dict) -> dict | Failed:
     return out
 
 
-async def dispatch(name: str, arguments: dict) -> list:
+async def dispatch(name: str, arguments: Args) -> Content:
     """Run a registered tool, its tab handle names resolved first (also used by tools that compose others)."""
     entry = REGISTRY.get(name)
     if not entry:
@@ -253,7 +263,7 @@ async def dispatch(name: str, arguments: dict) -> list:
     return args if isinstance(args, Failed) else await entry.handler(args)
 
 
-def observe_payload(args: dict, wait_until: bool = True) -> dict:
+def observe_payload(args: Args, wait_until: bool = True) -> dict[str, Any]:
     """The extension's camelCase payload for OBSERVE_PROPS (and wait_until), defaults filled in so both sides agree."""
     lo, hi = OBSERVE_TIMEOUT_RANGE_MS
     timeout_ms = args.get("timeout_ms")
@@ -272,7 +282,13 @@ def text(s: str) -> TextContent:
     return TextContent(type="text", text=s)
 
 
-def as_json(obj: Any, indent: int | None = 2) -> list:
+def text_of(content: Content) -> str:
+    """The first block's text: '' when there is none or it is an image."""
+    first = content[0] if content else None
+    return first.text if isinstance(first, TextContent) else ""
+
+
+def as_json(obj: Any, indent: int | None = 2) -> Content:
     """Content list holding obj as JSON."""
     return [text(json.dumps(obj, indent=indent))]
 
@@ -294,126 +310,37 @@ def ext_error(result: Any, expect: type | tuple[type, ...] = object) -> str | No
     return None
 
 
-def as_list(value: Any) -> list:
+def as_list(value: Any) -> list[Any]:
     """value when it is a list, else [] (extension fields that should hold a list)."""
     return value if isinstance(value, list) else []
 
 
-def tab_list(result: Any) -> list[dict]:
+def tab_list(result: Any) -> list[Tab]:
     """A getTabs answer as tab dicts with an int id, string url and title, and groupInfo a dict or None (others dropped)."""
-    return [{**t, "url": t.get("url") or "", "title": t.get("title") or "",
-             "groupInfo": t.get("groupInfo") if isinstance(t.get("groupInfo"), dict) else None}
+    # cast: the four fields Tab requires are set here; the rest pass through as the extension sent them
+    return [cast(Tab, {**t, "url": t.get("url") or "", "title": t.get("title") or "",
+                       "groupInfo": t.get("groupInfo") if isinstance(t.get("groupInfo"), dict) else None})
             for t in as_list(result) if isinstance(t, dict) and isinstance(t.get("id"), int)]
 
 
-def tab_row(t: dict) -> dict:
+def tab_row(t: Tab) -> dict[str, Any]:
     """A tab as the tools list it: tab_id first (id stays as an alias until v3.3), handle (its name or None) last."""
     return {"tab_id": t["id"], **{k: v for k, v in t.items() if k != "handle"}, "handle": t.get("handle")}
 
 
-def tab_id_error(args: dict) -> str | None:
+def tab_id_error(args: Args) -> str | None:
     """'Error: ...' text when args has no integer tab_id, else None."""
     return None if isinstance(args.get("tab_id"), int) else "Error: tab_id (integer) is required"
 
 
-def guarded_dirs() -> list[tuple[str, str]]:
-    """(folder, label) pairs no caller-given path may be in: ~/Library on macOS, the XDG config/data/state dirs on Linux."""
-    # $HOME's Library and the account's real one: overriding HOME must not move the guard
-    homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
-    dirs = [(os.path.join(h, "Library"), "~/Library") for h in homes]
-    # Linux keeps app config, autostart entries and systemd user units there. The defaults (~/.config, ~/.local/...) are
-    # hidden folders, refused anyway, but these variables can point anywhere (one set to the home itself is ignored)
-    for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
-        v = os.environ.get(var, "")
-        if os.path.isabs(v) and os.path.normpath(v) not in {*homes, os.sep}:
-            dirs.append((os.path.normpath(v), f"${var}"))
-    return dirs
-
-
-def path_policy_error(path: str) -> str | None:
-    """Why a caller-given path is off limits to read or write (hidden, ~/Library, XDG config/data/state), else None."""
-    dirs = guarded_dirs()
-    # The path as given (.. resolved) and where its symlinks lead: neither may be a dotfile/dotdir or in a guarded dir
-    for p in {os.path.abspath(path), os.path.realpath(path)}:
-        if any(part.startswith(".") for part in p.split(os.sep)):
-            return "it is hidden or inside a hidden folder (a path part starts with '.')"
-        for d, label in dirs:
-            if p.casefold() == d.casefold() or p.casefold().startswith(d.casefold() + os.sep):
-                return f"it is inside {label}"
-    # The same folder under another name (macOS firmlinks: /System/Volumes/Data/Users/<u>/Library; bind mounts): compare
-    # the identity of every existing ancestor with the guarded folders'
-    ids = {}
-    for d, label in dirs:
-        with contextlib.suppress(OSError):
-            st = os.stat(d)
-            ids[(st.st_dev, st.st_ino)] = label
-    a = os.path.realpath(path)
-    while ids:
-        with contextlib.suppress(OSError):
-            st = os.stat(a)
-            if (hit := ids.get((st.st_dev, st.st_ino))):
-                return f"it is inside {hit}"
-        if (parent := os.path.dirname(a)) == a:
-            break
-        a = parent
-    return None
-
-
-def out_path_error(path: str, overwrite: bool = False) -> str | None:
-    """'Error: ...' text when an output path isn't allowed (see write_out), else None."""
-    if os.path.isabs(path) and (why := path_policy_error(path)):
-        return f"Error: refusing to write {path}: {why}"
-    if not (os.path.isabs(path) and os.path.isdir(os.path.dirname(path))):
-        return f"Error: out_path must be an absolute path in an existing directory: {path}"
-    if os.path.lexists(path) and not overwrite:
-        return f"Error: {path} already exists; pass overwrite=true to replace it"
-    return None
-
-
-def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False) -> str | None:
-    """Write data to path (new files 0600); 'Error: ...' text or None. own: a file the server made in its run dir."""
-    # Caller-given paths: never hidden, ~/Library or an XDG config/data/state path, never over an existing file unless overwrite
-    if not own and (why := path_policy_error(path)):
-        return f"Error: refusing to write {path}: {why}"
-    # The bytes come from pages (run_script results, response bodies), so a planted link must not redirect them
-    if os.path.islink(path):
-        return f"Error: refusing to write {path}: it is a symlink"
-    existed = os.path.lexists(path)
-    try:
-        # O_NOFOLLOW closes the race with the check above; O_NONBLOCK keeps a FIFO from hanging the open; O_EXCL: no overwrite
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | (0 if overwrite or own else os.O_EXCL), 0o600)
-        with os.fdopen(fd, "wb") as f:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
-                return f"Error: refusing to write {path}: not a regular file, or it has other hard links"
-            f.truncate()
-            f.write(data)
-    except FileExistsError:
-        return f"Error: {path} already exists; pass overwrite=true to replace it"
-    except OSError as e:
-        # A file this call created doesn't stay behind empty or half-written
-        if not existed:
-            with contextlib.suppress(OSError):
-                os.unlink(path)
-        return f"Error: could not write {path}: {e.strerror or e}"
-    return None
-
-
-def new_tmp_file(prefix: str, suffix: str) -> str:
-    """A new empty 0600 file named prefix<random>suffix in the private runtime dir (created if missing)."""
-    fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=private_dir(BASE_DIR))
-    os.close(fd)
-    return path
-
-
-def ext_result(result: Any) -> list:
+def ext_result(result: Any) -> Content:
     """Return extension result as JSON, or its error text."""
     err = ext_error(result)
     return fail(err, result) if err else as_json(result)
 
 
 def unwrap(value: Any, kind: type) -> Any:
-    """Extension learning endpoints answer {data: ...}; return the inner value, or an empty `kind` on error."""
+    """Extension learning endpoints answer {data: ...}; return the inner value, or an empty `kind` (check ext_error first)."""
     if isinstance(value, dict) and 'data' in value:
         value = value['data']
     if not isinstance(value, kind) or (isinstance(value, dict) and 'error' in value):
