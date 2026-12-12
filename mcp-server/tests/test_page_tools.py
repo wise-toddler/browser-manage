@@ -144,7 +144,7 @@ def resolve_send(action, payload, timeout=10, profile=None):
             }.get(payload["name"], {"error": f"no tab handle '{payload['name']}' in profile p. Handles: stmt. Create it: browser_tab name={payload['name']} url=<URL>"})
 
 
-tools.send_extension_command = resolve_send
+tools.handles.send_extension_command = resolve_send
 run("browser_read_page", {"tab_id": "stmt", "profile": "p"})
 assert resolved == [("resolveTab", {"name": "stmt"}, "p")] and sent[-1][1]["tabId"] == 812, (resolved, sent[-1])
 closed = []

@@ -85,7 +85,7 @@ def payload_keys(node, func):
 
 
 def py_calls():
-    """Every send_extension_command / send_to_entry call with a literal action: (file:line, action, payload keys or None)."""
+    """Every send_extension_command / send_to_entry / ext_call call with a literal action: (file:line, action, payload keys or None)."""
     calls = []
     files = [f for f in glob.glob(os.path.join(SERVER_DIR, "**", "*.py"), recursive=True)
              if f"{os.sep}tests{os.sep}" not in f and f"{os.sep}.venv{os.sep}" not in f]
@@ -97,7 +97,13 @@ def py_calls():
             if not isinstance(node, ast.Call):
                 continue
             name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-            idx = {"send_extension_command": 0, "send_to_entry": 1}.get(name)
+            idx = {"send_extension_command": 0, "send_to_entry": 1, "ext_call": 1}.get(name)
+            if name == "ext_call":
+                # ext_call(send_extension_command, action, payload, args): the module's own send (a test's patch of it is the one
+                # called), and action and payload positional, so the checks below see them
+                send = node.args[0] if node.args else None
+                assert len(node.args) >= 3 and isinstance(send, ast.Name) and send.id == "send_extension_command", \
+                    f"{path}:{node.lineno}: ext_call needs (send_extension_command, action, payload, ...) positionally, got {ast.unparse(node)}"
             if idx is None or len(node.args) <= idx:
                 continue
             action = node.args[idx]
