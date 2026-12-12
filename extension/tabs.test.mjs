@@ -2,6 +2,7 @@
 // The tab-management core against a chrome.tabs/tabGroups stub: getTabs, closeTabs (and how its closes are logged),
 // createGroup/addToGroup, activity, stale tabs, checkpoint.
 import assert from 'node:assert';
+import { useVirtualClock } from './virtual-clock.mjs';
 
 const calls = [];
 const store = {};
@@ -34,6 +35,8 @@ globalThis.chrome = {
   windows: { getAll: async () => [{ id: 1, type: 'normal' }, { id: 2, type: 'popup' }] },
 };
 
+// Timers and Date on a virtual clock (the load waits below take virtual seconds, measured exactly)
+useVirtualClock();
 // tracking.js stamps entries with Date.now(): drive the clock by hand
 let now = 1_000_000_000;
 const realNow = Date.now;
@@ -134,7 +137,7 @@ assert.deepStrictEqual([opened('site1.com'), opened('site2.com'), opened('site0.
 console.log('PASS runCheckpoint counts surviving tabs per domain');
 
 // openTabs waits for its tabs to load, in parallel, within timeout_ms in all: one completes, one stays loading; each
-// row says which, with its title. wait_until=none returns at once. Real time here: the waits poll the clock
+// row says which, with its title. wait_until=none returns at once. The virtual clock again: the waits poll it
 Date.now = realNow;
 const createdAt = {};
 let nextTab = 500;
@@ -153,17 +156,18 @@ let t1 = realNow();
 r = await openTabs(['https://fast.example/', 'https://slow.example/'], false, { timeoutMs: 1000 });
 let took = realNow() - t1;
 assert.deepStrictEqual(r.tabs.map(t => [t.url, t.ready, t.title, t.windowId]), [['https://fast.example/', 'complete', 'Fast page', 1], ['https://slow.example/', 'loading', '', 1]]);
-assert.ok(took >= 1000 && took < 1600, `waited ${took}ms for a 1000ms cap`);
+// Virtual ms, the same on every run: the cap plus at most one 150ms poll
+assert.ok(took >= 1000 && took < 1200, `waited ${took}ms for a 1000ms cap`);
 assert.ok(calls.every(([, props]) => props.active === false), 'opened in the background');
 t1 = realNow();
 r = await openTabs(['https://fast.example/', 'https://slow.example/'], false, { waitUntil: 'none' });
 took = realNow() - t1;
-assert.deepStrictEqual([r.tabs.map(t => t.ready), took < 200], [['loading', 'loading'], true], `${took}ms`);
+assert.deepStrictEqual([r.tabs.map(t => t.ready), took < 150], [['loading', 'loading'], true], `${took}ms`);
 // The cap is clamped: 0 waits at least a second, not forever or not at all
 t1 = realNow();
 r = await openTabs(['https://slow.example/'], false, { timeoutMs: 0 });
 took = realNow() - t1;
-assert.ok(took >= 1000 && took < 1600, `${took}ms`);
+assert.ok(took >= 1000 && took < 1200, `${took}ms`);
 console.log('PASS openTabs: parallel load wait within timeout_ms, ready/title per row, wait_until=none');
 
 process.exit(0); // the 5s tabTracking persist timer would otherwise keep node alive

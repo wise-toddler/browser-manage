@@ -2,6 +2,10 @@
 // Imports the service worker modules against a minimal chrome stub; checks the action registry and the focus gate.
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
+import { useVirtualClock } from './virtual-clock.mjs';
+
+// Timers and Date on a virtual clock: the load, reconnect and wait_for waits below take virtual time, measured exactly
+const clock = useVirtualClock();
 
 const calls = [];
 const reloaded = new Set();
@@ -230,3 +234,4 @@ assert.deepStrictEqual([mem.total_memory_mb, mem.unmeasured_count], [0, 10]);
 tabList = [];
 
 console.log(`registry OK (${Object.keys(ACTIONS).length} actions, focus gate enforced, unloaded tabs loaded first, popup errors, gone-tab hint, one native port, bounded memory scan)`);
+clock.stop();
