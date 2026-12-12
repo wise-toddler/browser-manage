@@ -18,9 +18,10 @@ any finite number; neither accepts a bool (FakeExtension's jsonschema also takes
 
 **actions.json** entries have exactly `source, inPage, resend, focus, budget, worstCase, payload, reply`.
 - `source`: `both` for what the popup sends at BASE (`getTabs`, `getTabsWithMemory`, `closeTabs`), `popup` for
-  `setProfileName` (§2.1 PF says popup-only; BASE accepted it from native too, so no golden records a native
-  `setProfileName`, and the refusal text is WS2's to write), `native` for the rest. Dispatch refuses a `popup` action
-  from native (the spec's rule); refusing a `native` action from the popup changes nothing BASE's popup does.
+  `setProfileName` (§2.1 PF says popup-only; BASE accepted it from native too: the golden "from native (BASE accepted
+  it)" records that, and `tests/golden/CHANGES.md` lists it as a deliberate change; the refusal text is WS2's to write),
+  `native` for the rest. Dispatch refuses a `popup` action from native (the spec's rule) and nothing else, so `native`
+  and `both` behave the same: `native` only says the popup has no use for it.
 - `inPage`: `{"anyKey": [...]}` is BASE's truthiness test (`!!(p.selector || p.ref || p.text)`: `ref: 0` and `text: ""`
   don't count). The server adds the load wait for every action whose `inPage` is not `false` (BASE's upper bound).
 - `resend`: BASE's `readOnly: true` became `safe`, except `readConsole`: `{"safeUnless": "clear"}`.
@@ -63,12 +64,13 @@ exactly `{"*": reason}`. Otherwise `domLimits` names exactly the cdp-only fields
 
 **limits.json** entries: `{"value", "min"?, "max"?, "doc"}`; `value`/`min`/`max` may be expressions over other limits
 (`"2 * CDP_S + OFFSCREEN_SHOT_S + 4"`, `"(MAX_FROM_EXTENSION_BYTES - FIELDS_ROOM_BYTES) * 3 / 4"`), resolved by the
-generator. Server-only and JS-only tunables (pool size, poll intervals, list caps) stay constants in their modules.
+generator; `doc` is one line (it becomes a comment). Server-only and JS-only tunables (pool size, poll intervals, list
+caps) stay constants in their modules. No BASE tool reaches MAX_TIMEOUT_S (the longest wait is download's 148 s).
 
 **rules.json**: `browserPage {pattern, except}`, `newTabUrls`, `hogPatterns` (object, in try order), `featureKeys`,
 `coldStart {decisions, minPerOutcome}`, `disposeThreshold`, `highConfidenceDecisions`, `staleHours`, `handleName
 {pattern}`, `profileName {drop, maxLength}`, `scriptAllowlistDefault`, `failureFields` (every field BASE sends beside
-`error`, JS and Python side).
+`error`, JS and Python side), `wireProtocol` (the `protocol` identify carries, D2; also generated as `WIRE_PROTOCOL`).
 
 ## 2. Generators
 
@@ -86,22 +88,25 @@ generator. Server-only and JS-only tunables (pool size, poll intervals, list cap
 ## 3. Names other workstreams import
 
 - JS `extension/src/gen/contract.js`: `ACTIONS`, `ACTION_NAMES`, `SUB_ACTIONS`, `SUB_ACTION_NAMES`, `LIMITS`
-  (`{NAME: {value, min?, max?}}`), `RULES`, and one constant per limit (`CDP_MS`, `ACTION_TIMEOUT_MS`,
+  (`{NAME: {value, min?, max?}}`), `RULES`, `WIRE_PROTOCOL`, and one constant per limit (`CDP_MS`, `ACTION_TIMEOUT_MS`,
   `ACTION_TIMEOUT_MS_MIN`, `ACTION_TIMEOUT_MS_MAX`, ...). All deep-frozen.
 - Python `browser_manage.shared.contract` (3.9-safe): `ActionName`, `SubActionName` (Literal), `ACTIONS`,
-  `SUB_ACTIONS`, `LIMITS`, `RULES`, `PAYLOAD_SCHEMAS` (JSON Schema per action, additionalProperties false), the same
-  flat constants (`Final`), `<Action>Payload` / `<Action>Reply` TypedDicts, `PAYLOAD_TYPES`, `REPLY_TYPES`.
+  `SUB_ACTIONS`, `LIMITS`, `RULES`, `WIRE_PROTOCOL`, `PAYLOAD_SCHEMAS` (JSON Schema per action, additionalProperties
+  false), the same flat constants (`Final`), `<Action>Payload` / `<Action>Reply` TypedDicts (a reply's optional field
+  takes None only when its type says `null`), `PAYLOAD_TYPES`, `REPLY_TYPES`.
   The host imports the same from `bm_shared.contract`.
 - `browser_manage.core.reply`: `ExtensionPort` (Protocol: `call(action, payload, *, profile, extra_s=0) -> Reply`,
   `profiles() -> list[ProfileInfo]`), `Ok(value)`, `ExtFailure(message, fields)` (`.wire()`), `Reply = Ok | ExtFailure`,
-  `ProfileInfo` (TypedDict of a registry entry, incl. `ext_version`/`protocol`), `from_wire(value) -> Reply` (a dict
-  with `error` is a failure; its text formatted as BASE's `ext_error` did).
+  `ProfileInfo` (TypedDict of a registry entry, incl. `ext_version`/`protocol`; WS4's `transport/profiles.ProfileEntry`
+  should be this type, not a second one), `from_wire(value) -> Reply` (a dict with `error` is a failure; its text
+  formatted as BASE's `ext_error` did).
 - `mcp-server/tests/fakes.py`: `FakeExtension(replies, profile_list, clock, wait_s)` (`.script(action, *replies,
   delay_s)`, `.call`, `.profiles`, `.calls`, `.call_log`, `.unused()`), `FakeClock(time, monotonic)` (`time`,
   `monotonic`, `sleep`, `advance`, `.sleeps`), `tmp_run_dir(set_env=True)`, `contract_wait_s(action, payload,
   extra_s)`, `check_payload`, `PayloadError`, `CLOCK_TIME`, `CLOCK_MONOTONIC`. FakeExtension serves replies per action
   in order, the last one repeating; an unscripted action raises `LookupError`; a scripted raw dict becomes
-  `from_wire(...)`, an `Ok`/`ExtFailure` passes as is, a callable gets the payload.
+  `from_wire(...)`, an `Ok`/`ExtFailure` passes as is, a callable gets the payload; `unused()` counts every scripted
+  reply never served (the last one too).
 - `extension/test/harness/fake-chrome.mjs`: `createFakeChrome(world)` → `.install()`, `.chrome`, `.state`, `.log`,
   `.mutatingCalls()`, `.clearLog()`, `.hold(name)`, `.release(name, n)`, `.held(name)`, `.navigate`, `.openDialog`,
   `.removeTab`, `.addTab`, `.tab(id)`, `.cdpEvent`, `.events`, `.port`; plus `flush(n)`, `DEFAULT_PAGE`, `DEFAULT_CDP`,
@@ -112,40 +117,61 @@ generator. Server-only and JS-only tunables (pool size, poll intervals, list cap
   Answer forms: a value, `$seq`, `$error`, `$hang`, `$throw`, `$byTab`, `$merge`, `$remote`, `$unserializable`.
 - `extension/test/harness/virtual-clock.mjs`: BASE's, moved (node globals imported for the lint config).
 - `extension/test/harness/golden.mjs`: `loadGoldens(action)`, `runCase(case, {modulePath, exportName})` (in a fresh
-  process), `runInChild(case, {modulePath, exportName, tmpFile})`, `compare(case, got)`, `BASE_MAIN`, `GOLDEN_DIR`,
-  `CLOCK_START`, `SETTLE_MS`; CLI `node golden.mjs --run case.json [--module path] [--export name]`.
-- `mcp-server/tests/golden/golden.py`: `load_cases(tool)`, `dirs_map`, `substitute`, `normalize`, `snapshot`,
-  `materialize`, `content_json`, `image_marker`, `compact`/`expand`, `compare(expect, got)`.
+  process), `runInChild(case, {modulePath, exportName, tmpFile})`, `compare(case, got)`, `normalizeIds`, `sortedJson`,
+  `BASE_MAIN`, `GOLDEN_DIR`, `CLOCK_START`, `SETTLE_MS`; CLI `node golden.mjs --run case.json [--module path] [--export
+  name]`. `extension/golden.test.mjs` (js target) replays every extension golden against `BASE_MAIN`, four children at
+  a time; WS7 points it at the rewrite's dispatch.
+- `mcp-server/tests/golden/golden.py`: `load_cases(tool)`, `dirs_map` (with `<~TMP>`), `home_form`, `needs_home_tmp`,
+  `substitute` (raises on `<~TMP>` without a home form), `normalize`, `snapshot`, `materialize`, `content_json`,
+  `image_marker`, `compact`/`expand`, `compare(expect, got)` (every number compares as a float).
 
 ## 4. Goldens
 
-**Tool goldens** (`mcp-server/tests/golden/tools/<tool>.json`, format in `golden.py`'s header): 638 cases, 39 tool
+**Tool goldens** (`mcp-server/tests/golden/tools/<tool>.json`, format in `golden.py`'s header): 661 cases, 39 tool
 names (36 tools plus unknown-tool cases). Recorded by `tests/golden/record_base.py`: (A) each BASE Python test file
 (`test_args, test_analysis, test_classifier, test_download, test_sheets, test_page_tools, test_p2_tools,
 test_result_shapes, test_bm`) runs under `harvest_base.py`, whose import hooks note every top-level tool call
 (`_on_call_tool`, `dispatch`, or a bare `prepare()`) and the replies its fakes gave (calls through BASE's real socket
-transport are transport tests and are left out: 1); (B) every call, plus 36 explicit pipeline/profile/transport/
-recording cases, runs again through BASE's `server._on_call_tool` with those replies scripted under
-`ipc.send_to_entry`, on a FakeClock (`base_runner.py`). A call without `profile` gets `profile: "work"` (BASE's tests
+transport are transport tests and are left out: 1); (B) every call, plus 59 explicit pipeline/profile/transport/
+recording/focus/budget cases, runs again through BASE's `server._on_call_tool` with those replies scripted under
+`ipc.send_to_entry` (after BASE's own 1 MiB request check), `gh` faked at analysis's subprocess (its argv recorded
+as `gh_calls`), on a FakeClock (`base_runner.py`). The tests' own random temp dir names are numbered, so a re-recording
+changes nothing. A call without `profile` gets `profile: "work"` (BASE's tests
 leave it out; the real transport needs it); the registry holds one entry per profile name used. Files a call reads are
 snapshotted and recreated under `<TMP>`; checkout files become copies under `<TMP>/root`. `calls` are port-level
 (`ExtensionPort.call`), `wait_s` as BASE's `send_extension_command` computed it; `wire` (transport cases only) is the
-socket-level exchange, pings and resends included. Images compare by sha256; written files by sha256.
-`record_base.py --verify` replays them on BASE: 638 of 638 identical.
+socket-level exchange, pings and resends included; `profiles_called` names each call's profile where a case asks
+several. Images compare by sha256; written files by sha256. A replay runs with `TZ=UTC`, not as root (two upload cases
+need an unreadable file), and skips `<~TMP>` cases unless its `<TMP>` is under HOME. `record_base.py --verify`
+replays them on BASE: 661 of 661 identical.
 
 **Extension goldens** (`extension/test/golden/<action>.json`, format in `golden.mjs`'s header): recorded by
 `extension/test/harness/record-base.mjs` running BASE's `dispatch` (`extension/src/main.js`) on FakeChrome, one child
 process per case. Sets: B's 83 browser_action scenarios and 23 rebuilt from the cross-reviewer's list, each in the three
-debugger variants (`timing: exact`), plus ≥3 per action and every dispatch guard (`dispatch.json`): 488 cases
-(249 + 69 + 170) in 32 files. `--verify` replays them on BASE: 488 of 488 identical.
+debugger variants (`timing: exact`), plus ≥3 per action, a failure case for every action that has a failure path
+(`ping`, `getTabTracking` and `reloadExtension` make no chrome call that can fail into dispatch), popup-source cases and
+every dispatch guard (`dispatch.json`): 499 cases (249 + 69 + 181) in 32 files. `record-base.mjs --verify` and
+`extension/golden.test.mjs` replay them on BASE: 499 of 499 identical. `--only <name part>` re-records just those cases.
+
+What the extension goldens pin: results byte for byte (key order is part of the wire value); the mutating calls in
+order (`MUTATING_API`, `MUTATING_CDP`, page functions outside `READ_ONLY_PAGE`), compared with sorted argument keys,
+text-click marks and UUIDs normalized; the virtual elapsed time where `timing: exact` (all browser_action cases). Their
+arguments are contract where an agent can see the effect (CDP input params, tabs.update props, the page function's
+name and its own arguments); BASE's normalized `q` passed whole to `domAction` is pinned too, as BASE sent it. WS1/WS3
+may add to `EXPRESSIONS` and `DEFAULT_PAGE` in fake-chrome.mjs when the rewrite's raw expressions or page functions
+change shape (a WS0 file: say so in the PR).
 
 ## 5. Notes for the workstreams that replay them
 
 - Key order is part of the wire result. BASE traps: `openTabs` with nothing opened answers `{...out, error}` (error
   last); dispatch appends `loaded` after every field of an object result, errors included; the gone-tab rewrite keeps
   `error` where the handler had it (`{...out, ...gone}`). A `toWire` that always puts `error` first changes these.
-- `setProfileName` from native: BASE ran it; the contract now says popup-only (§2.1). No golden covers the refusal.
-- D11's skew hint and D12 are the only golden changes the spec expects (`tests/golden/CHANGES.md`).
+- `setProfileName` from native: BASE ran it; the contract now says popup-only (§2.1). Its golden shows BASE's answer,
+  and `tests/golden/CHANGES.md` lists the change.
+- D11's skew hint and D12 are the only other golden changes the spec expects (`tests/golden/CHANGES.md`).
+- `extension/contract.test.mjs` sits at the extension root because `scripts/test.sh` globs `extension/*.test.mjs`
+  (WS6 moves it with the test layout). The §3.8 function-length gates, once on, will flag `createFakeChrome` (one
+  closure) and `renderPy`: WS6 decides whether test harnesses and generators are measured.
 
 ## 6. Open questions
 
@@ -157,3 +183,5 @@ debugger variants (`timing: exact`), plus ≥3 per action and every dispatch gua
    `CHANGES.md` entry (WS5).
 4. The extension goldens' `calls` compare only mutating calls (`fake-chrome.mjs` `MUTATING_API`, `MUTATING_CDP`, and
    page functions outside `READ_ONLY_PAGE`); reads, and their channel, are free to change.
+5. Decided: waits compare numerically; reply `?` = may be absent (`T|null` where BASE sends null); BU1 states true
+   worst cases, screenshot being the one documented 0 s-slack exception.
