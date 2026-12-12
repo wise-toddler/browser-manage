@@ -385,8 +385,17 @@ with tempfile.TemporaryDirectory() as d:
         conn = srv.accept()[0]
         conn.recv(1 << 16)
         conn.close()
-    threading.Thread(target=hang_up, daemon=True).start()
-    assert ipc.send_extension_command("getTabs", {}, profile="59a2") == {"error": "native host closed the connection"}
+    # A host gone mid-call (an extension reload restarts it): a read may be retried, an action may have run already
+    for action, payload, retryable in (("getTabs", {}, True), ("action", {"tabId": 1}, False), ("readConsole", {"clear": True}, False)):
+        threading.Thread(target=hang_up, daemon=True).start()
+        r = ipc.send_extension_command(action, payload, profile="59a2")
+        assert r["error"].startswith("native host closed the connection before answering (it restarts on an extension reload)") and r["retryable"] is retryable, r
+        assert ("check the page before retrying" in r["error"]) is not retryable, r
+    saved = ipc._send_to_socket
+    ipc._send_to_socket = lambda *a, **kw: (_ for _ in ()).throw(BrokenPipeError(32, "Broken pipe"))
+    r = ipc.send_extension_command("readPage", {"tabId": 1}, profile="59a2")
+    ipc._send_to_socket = saved
+    assert r == {"error": "native host socket error: [Errno 32] Broken pipe (it restarts on an extension reload); retry in a few seconds", "retryable": True}, r
     srv.close()
     ipc.REGISTRY_FILE = registry_file
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")

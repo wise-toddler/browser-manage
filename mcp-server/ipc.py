@@ -135,6 +135,18 @@ def host_down_error(entry: dict) -> dict:
                      "retry in a few seconds", "retryable": True}
 
 
+def _safe_to_resend(action: str, payload: Any) -> bool:
+    """Whether sending action again can't act twice: a read, but not readConsole clear=true (a lost one may have emptied the buffer)."""
+    return action in READ_ONLY_ACTIONS and not (isinstance(payload, dict) and payload.get('clear'))
+
+
+def _host_gone(what: str, action: str, payload: Any) -> dict:
+    """Error for a host that went away mid-call (it restarts on an extension reload): a read may be retried, an action may have run."""
+    safe = _safe_to_resend(action, payload)
+    advice = "retry in a few seconds" if safe else "check the page before retrying: the action may have run"
+    return {"error": f"{what} (it restarts on an extension reload); {advice}", "retryable": safe}
+
+
 def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S, transfer: float | None = None) -> Any:
     """Send to one registry entry over its native host's Unix socket (transfer: see _send_to_socket); transport failures come back as {error}."""
     sock = entry.get('sock')
@@ -151,9 +163,12 @@ def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFA
         return host_down_error(entry)
     except TimeoutError:
         return {"error": TIMEOUT_ERROR}
+    except (ConnectionResetError, BrokenPipeError) as e:
+        # The host died mid-call
+        return _host_gone(f"native host socket error: {e}", action, payload)
     except OSError as e:
-        # The host died mid-reply (reset, broken pipe), or the OS refused the socket path
-        return {"error": f"native host socket error: {e}"}
+        # The OS refused the socket (path too long, no permission): the same again on a retry
+        return {"error": f"native host socket error: {e}", "retryable": False}
 
 
 def send_extension_command(action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S, profile: str | None = None) -> Any:
@@ -184,8 +199,7 @@ def _alive(entry: dict) -> bool:
 def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> Any:
     """A command got no answer: say whether the extension itself is alive, and retry a quick read once it is back (within AFTER_TIMEOUT_S)."""
     end = time.monotonic() + AFTER_TIMEOUT_S
-    # A lost readConsole clear=true may already have emptied the buffer: a retry would return nothing
-    safe = action in READ_ONLY_ACTIONS and not (isinstance(payload, dict) and payload.get('clear'))
+    safe = _safe_to_resend(action, payload)
     if _alive(entry):
         # The worker answers, so this command is stuck on its tab (busy page, frozen tab), not the extension
         advice = "retrying is safe" if safe else "check the page before retrying: the action may still have run"
@@ -238,7 +252,7 @@ def _send_to_socket(path: str, action: str, payload: dict, timeout: float, trans
             s.settimeout(left)
             chunk = s.recv(1 << 20)
             if not chunk:
-                return {"error": "native host closed the connection"}
+                return _host_gone("native host closed the connection before answering", action, payload)
             buf.extend(chunk)
             # Only the new chunk can hold the terminator; rescanning the whole buffer is quadratic on big screenshots
             if b'\n' in chunk:
