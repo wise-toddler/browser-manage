@@ -17,10 +17,10 @@ from typing import Any, cast
 
 from mcp.types import ImageContent
 
-from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
+from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S
 from tools.files import new_tmp_file, out_path_error, write_out
 from tools.registry import tool
-from tools.results import Args, Content, Failed, ext_call, fail, text
+from tools.results import Args, Content, Failed, ext_call, ext_send, fail, text
 from tools.schemas import REF_PROP, TAB_ID, schema
 from tools.shapes import Shot, typed_fields
 
@@ -43,7 +43,7 @@ _REC_OWNER_RE = re.compile(rf"{REC_PREFIX}\d+-p(\d+)-")
 
 def _capture(tab_id: int, profile: str | None, payload: dict[str, Any]) -> Shot:
     """One screenshot call to the extension; returns its result dict (error included)."""
-    result = send_extension_command("screenshot", {"tabId": tab_id, **payload}, timeout=SHOT_TIMEOUT_S, profile=profile)
+    result = ext_send("screenshot", {"tabId": tab_id, **payload}, profile, timeout=SHOT_TIMEOUT_S)
     if not isinstance(result, dict):
         return {"error": str(result)}
     if "error" not in result and not result.get("data"):
@@ -232,7 +232,7 @@ async def browser_set_viewport(args: Args) -> Content:
     if not args.get("reset") and (args.get("width") is None) != (args.get("height") is None):
         return fail("Error: give both width and height")
     payload: dict[str, Any] = {"tabId": tab_id, **{k: args[k] for k in ("width", "height", "dpr", "mobile", "reset") if k in args}}
-    r = ext_call(send_extension_command, "setViewport", payload, args, timeout=ACTION_TIMEOUT_S, expect=object)
+    r = ext_call("setViewport", payload, args, timeout=ACTION_TIMEOUT_S, expect=object)
     if isinstance(r, Failed):
         return r
     return [text(json.dumps(r))]

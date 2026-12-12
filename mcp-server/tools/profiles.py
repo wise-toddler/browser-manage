@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from ipc import get_active_profiles, match_profiles, profile_key, profile_label, send_extension_command, send_to_entry
+from ipc import get_active_profiles, match_profiles, profile_key, profile_label, send_to_entry
 from tools.registry import tool
 from tools.results import Args, Content, Failed, as_json, ext_call, ext_error, fail, text
 from tools.schemas import schema
@@ -54,7 +54,7 @@ async def search_all_tabs(args: Args) -> Content:
 
 @tool("browser_reload_extension", "Reload the extension from disk in one profile (after extension code changes).", schema())
 async def reload_extension(args: Args) -> Content:
-    result = ext_call(send_extension_command, "reloadExtension", {}, args, expect=object)
+    result = ext_call("reloadExtension", {}, args, expect=object)
     if isinstance(result, Failed):
         return result
     return [text(json.dumps(result))]

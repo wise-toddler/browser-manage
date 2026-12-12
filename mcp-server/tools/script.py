@@ -4,10 +4,10 @@ import binascii
 import json
 from typing import cast
 
-from ipc import CDP_S, TRANSFER_S, send_extension_command
+from ipc import CDP_S, TRANSFER_S
 from tools.files import out_path_error, write_out
 from tools.registry import tool
-from tools.results import Args, Content, Failed, as_json, ext_call, ext_result, fail, text
+from tools.results import Args, Content, Failed, as_json, ext_call, ext_result, ext_send, fail, text
 from tools.schemas import TAB_ID, schema
 from tools.shapes import ScriptRun, b64_bytes, typed_fields
 
@@ -33,7 +33,7 @@ SCRIPT_TIMEOUT_MAX_MS = 60000
 }))
 async def run_script(args: Args) -> Content:
     if args.get("info"):
-        return ext_result(send_extension_command("getScriptInfo", {}, profile=args.get("profile")))
+        return ext_result(ext_send("getScriptInfo", {}, args.get("profile")))
     tab_id, code = args.get("tab_id"), args.get("code")
     if not isinstance(tab_id, int) or not isinstance(code, str) or not code:
         return fail("Error: tab_id (integer) and code (non-empty string) are required (or info=true)")
@@ -44,7 +44,7 @@ async def run_script(args: Args) -> Content:
         return fail(err)
     # IPC wait outlives the script timeout (plus a debugger attach and the frozen-tab probe) so the extension's own
     # timeout/frozen error comes back, not ours; plus time to move a big result when it goes to a file
-    r = ext_call(send_extension_command, "runScript", {"tabId": tab_id, "code": code, "timeoutMs": timeout_ms, "full": bool(out_path)}, args,
+    r = ext_call("runScript", {"tabId": tab_id, "code": code, "timeoutMs": timeout_ms, "full": bool(out_path)}, args,
                  timeout=timeout_ms / 1000 + CDP_S + 2 + (TRANSFER_S if out_path else 0))
     if isinstance(r, Failed):
         return r
@@ -105,4 +105,4 @@ def _write_result(result: ScriptRun, path: str, encoding: str, overwrite: bool) 
 
 @tool("browser_script_info", "Read-only: the script allowlist and the last 20 script runs (url, code, ok/error).", schema(), hidden=True)
 async def script_info(args: Args) -> Content:
-    return ext_result(send_extension_command("getScriptInfo", {}, profile=args.get("profile")))
+    return ext_result(ext_send("getScriptInfo", {}, args.get("profile")))

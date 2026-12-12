@@ -19,9 +19,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PIL import Image  # noqa: E402
 
+import ipc  # noqa: E402
 import tools.capture as capture  # noqa: E402
-import tools.actions as actions  # noqa: E402
-import tools.debug as debug  # noqa: E402
+import tools.actions  # noqa: E402,F401  (registers its tools)
+import tools.debug  # noqa: E402,F401  (registers its tools)
 import tools.batch  # noqa: E402,F401
 import tools.record as record  # noqa: E402
 import tools.script as script  # noqa: E402
@@ -75,8 +76,7 @@ def fake_send(action, payload, timeout=10, profile=None):
     return {"error": f"unexpected {action}"}
 
 
-for mod in (capture, actions, debug):
-    mod.send_extension_command = fake_send
+ipc.send_extension_command = fake_send
 
 
 def run(name, args):
@@ -296,7 +296,7 @@ def test_shot_tiles():
         if y in plan:
             return plan[y]
         return {"data": shot, "format": "jpeg", "fullPage": True, "truncated": True, "pageHeight": plan["height"], "tileY": y, "tileHeight": 1000}
-    capture.send_extension_command = tile_send
+    ipc.send_extension_command = tile_send
     d = tempfile.mkdtemp(prefix="tm-p2-")
     try:
         # 3500px: tiles at 0, 1000, 2000; the 4th fails. The call still succeeds with the 3 it has, and says what was lost
@@ -345,7 +345,7 @@ def test_shot_tiles():
         for t in tiles:
             os.remove(t)
     finally:
-        capture.send_extension_command = fake_send
+        ipc.send_extension_command = fake_send
         shutil.rmtree(d, ignore_errors=True)
     print("PASS tiled full page: steps by tileHeight, a lost later tile keeps the rest, MAX_TILES cap, bad tile answers, save failure, default-path tiles")
 
@@ -379,7 +379,7 @@ def test_sheets_steps():
         if "gviz" in code:
             return {"result": {"B2": '"hi"' if state.get("landed") else ""}}
         return {"result": None}
-    sheets.send_extension_command = sheets_send
+    ipc.send_extension_command = sheets_send
     sheets.SAVE_WAIT_S = 0
     summary, report = texts(run("browser_sheets_write", {"tab_id": 5, "cells": {"B2": "hi"}}))
     assert summary == "1/1 cells landed" and json.loads(report)["ok"], (summary, report)
@@ -395,6 +395,7 @@ def test_sheets_steps():
     out = run("browser_batch", {"actions": [{"tool": "browser_sheets_write", "args": {"tab_id": 5, "cells": {"B2": "hi"}}},
                                             {"tool": "browser_debug", "args": {"tab_id": 1}}]})
     assert isinstance(out, tools.Failed) and "[0] browser_sheets_write FAILED" in texts(out) and "[1] browser_debug" not in texts(out), texts(out)
+    ipc.send_extension_command = fake_send
     print("PASS sheets: a failed step stops the cell with its error (reported as failed) and the cell is retried once")
 
 
@@ -421,7 +422,7 @@ def test_debug_output():
 def test_run_script_raw():
     answer = [None]
     sent = []
-    script.send_extension_command = lambda action, payload, timeout=10, profile=None: (sent.append((action, payload, timeout)), answer[0])[1]
+    ipc.send_extension_command = lambda action, payload, timeout=10, profile=None: (sent.append((action, payload, timeout)), answer[0])[1]
 
     def raw(value):
         """run_script raw=true's content for the extension answering `value`."""
@@ -461,6 +462,7 @@ def test_run_script_raw():
     assert texts(run("browser_run_script", {"profile": "p"}))[0].startswith("Error: tab_id (integer) and code")
     assert "required" not in tools.REGISTRY["browser_run_script"].tool.input_schema
     assert tools.REGISTRY["browser_script_info"].hidden and not isinstance(run("browser_script_info", {"profile": "p"}), tools.Failed)
+    ipc.send_extension_command = fake_send
     print("PASS run_script raw: string verbatim, object/array compact, literals, undefined empty, NaN text, cut + note; envelope hint; non-dict error; info")
 
 
@@ -483,19 +485,19 @@ def test_action_observe():
 
     # IPC budget: the action's own time plus the load/expect budget and the settle wait
     budgets = []
-    actions.send_extension_command = lambda a, p, timeout=10, profile=None: (budgets.append(timeout), {"ok": True})[1]
+    ipc.send_extension_command = lambda a, p, timeout=10, profile=None: (budgets.append(timeout), {"ok": True})[1]
     run("browser_action", {"tab_id": 1, "action": "click", "x": 1, "y": 1, "profile": "p", "timeout_ms": 60000, "wait": 30000})
     assert budgets == [30 + 60 + 30], budgets
 
     # An expectation that wasn't met: isError, the extension's error first, then changed/expect/url/title as JSON
-    actions.send_extension_command = lambda a, p, timeout=10, profile=None: {
+    ipc.send_extension_command = lambda a, p, timeout=10, profile=None: {
         "error": 'click done, but expect_text "Saved" did not appear within 15000ms. The click was sent; don\'t repeat it blindly.',
         "changed": {"nothing": True}, "expect": {"met": False, "last": {"text": False}}, "url": "https://t/", "title": "T"}
     out = run("browser_action", {"tab_id": 1, "action": "click", "selector": "#go", "profile": "p", "expect_text": "Saved", "screenshot": True})
     assert isinstance(out, tools.Failed) and texts(out)[0].startswith('Error: click done, but expect_text "Saved" did not appear'), texts(out)
     assert json.loads(texts(out)[1]) == {"changed": {"nothing": True}, "expect": {"met": False, "last": {"text": False}}, "url": "https://t/", "title": "T"}
     assert not images(out)
-    actions.send_extension_command = fake_send
+    ipc.send_extension_command = fake_send
     print("PASS browser_action: settle/expect/report args as camelCase payload (defaults filled), budget, screenshot only on request, expect failure isError with changed")
 
 

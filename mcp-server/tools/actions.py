@@ -2,7 +2,7 @@
 
 import json
 
-from ipc import ACTION_TIMEOUT_S, send_extension_command
+from ipc import ACTION_TIMEOUT_S
 from tools.capture import screenshot
 from tools.registry import tool
 from tools.results import Args, Content, Failed, ext_call, text
@@ -49,7 +49,7 @@ async def browser_action(args: Args) -> Content:
     # The extension may settle (wait), then wait up to timeoutMs for the load and the expected change
     wait_s = min(max(args["wait"], 0), 30000) / 1000 if isinstance(args.get("wait"), (int, float)) else 0
     # tabId last: a stray tabId in args must not override the validated tab_id
-    result = ext_call(send_extension_command, "action", {**payload, "tabId": tab_id}, args, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000 + wait_s)
+    result = ext_call("action", {**payload, "tabId": tab_id}, args, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000 + wait_s)
     # A failed expectation keeps its `changed`, `expect` (met: false, last), url and title in the second block
     if isinstance(result, Failed):
         return result

@@ -6,7 +6,7 @@ import json
 import time
 from typing import Any
 
-from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
+from ipc import ACTION_TIMEOUT_S, TRANSFER_S
 from tools.files import out_path_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, Failed, ext_call, fail, text
@@ -54,7 +54,7 @@ def _header(r: dict[str, Any], noun: str) -> str:
 async def browser_debug(args: Args) -> Content:
     tab_id = args.get("tab_id")
     duration_ms = max(0, min(int(args.get("duration_ms") or 0), DURATION_MAX_MS))
-    result = ext_call(send_extension_command, "debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
+    result = ext_call("debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
                                                                "durationMs": duration_ms}, args, timeout=ACTION_TIMEOUT_S + duration_ms / 1000)
     if isinstance(result, Failed):
         return result
@@ -74,7 +74,7 @@ async def browser_read_console(args: Args) -> Content:
     tab_id = args.get("tab_id")
     payload = {"tabId": tab_id, "pattern": args.get("pattern"), "onlyErrors": args.get("only_errors", False),
                "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "pageOnly": args.get("page_only", True)}
-    r = ext_call(send_extension_command, "readConsole", payload, args, timeout=ACTION_TIMEOUT_S)
+    r = ext_call("readConsole", payload, args, timeout=ACTION_TIMEOUT_S)
     if isinstance(r, Failed):
         return r
     lines = [_header(r, "console messages")]
@@ -105,7 +105,7 @@ async def browser_read_network(args: Args) -> Content:
         return fail("Error: out_path needs request_id (it writes one response body; list requests without out_path to find its id)")
     if out_path and (err := out_path_error(out_path, overwrite)):
         return fail(err)
-    r = ext_call(send_extension_command, "readNetwork", {**payload, "full": bool(out_path)}, args, timeout=ACTION_TIMEOUT_S + (TRANSFER_S if out_path else 0))
+    r = ext_call("readNetwork", {**payload, "full": bool(out_path)}, args, timeout=ACTION_TIMEOUT_S + (TRANSFER_S if out_path else 0))
     if isinstance(r, Failed):
         return r
     if out_path:

@@ -10,10 +10,10 @@ import re
 from typing import cast
 from urllib.parse import unquote, urlsplit
 
-from ipc import CDP_S, TRANSFER_S, send_extension_command
+from ipc import CDP_S, TRANSFER_S
 from tools.files import out_path_error, path_policy_error, write_out
 from tools.registry import tool
-from tools.results import Args, Content, ext_error, fail, text
+from tools.results import Args, Content, ext_error, ext_send, fail, text
 from tools.schemas import REF_PROP, TAB_ID, schema
 from tools.shapes import Download, b64_bytes, typed_fields
 
@@ -135,8 +135,8 @@ async def browser_download(args: Args) -> Content:
     lo, hi = DOWNLOAD_TIMEOUT_RANGE_MS
     timeout_ms = min(max(int(args.get("timeout_ms") or DOWNLOAD_TIMEOUT_MS), lo), hi)
     target = targets[0]
-    answer = send_extension_command("download", {"tabId": args["tab_id"], **{target: args[target]}, "timeoutMs": timeout_ms},
-                                    timeout=timeout_ms / 1000 + CDP_S + TRANSFER_S, profile=args.get("profile"))
+    answer = ext_send("download", {"tabId": args["tab_id"], **{target: args[target]}, "timeoutMs": timeout_ms}, args.get("profile"),
+                      timeout=timeout_ms / 1000 + CDP_S + TRANSFER_S)
     if (err := ext_error(answer, dict)):
         if isinstance(answer, dict) and isinstance(answer.get("status"), int) and answer["status"] >= 400:
             return _http_error(cast(Download, typed_fields(answer, Download)), args.get("url"))

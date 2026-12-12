@@ -7,10 +7,10 @@ import os
 import re
 from typing import Any
 
-from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S, send_extension_command
+from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S
 from tools.files import path_policy_error
 from tools.registry import tool
-from tools.results import Args, Content, Failed, ext_call, ext_error, fail, text
+from tools.results import Args, Content, Failed, ext_call, ext_error, ext_send, fail, text
 from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, schema
 from tools.shapes import as_list
 
@@ -46,7 +46,7 @@ def _clamp(value: object, default: int, lo: int, hi: int) -> int:
     "ref": {**REF_PROP["ref"], "description": "Only this subtree"},
 }, ["tab_id"]))
 async def browser_read_page(args: Args) -> Content:
-    r = ext_call(send_extension_command, "readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
+    r = ext_call("readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
                                                       "maxChars": args.get("max_chars", READ_PAGE_MAX_CHARS), "ref": args.get("ref")}, args)
     if isinstance(r, Failed):
         return r
@@ -66,7 +66,7 @@ async def browser_read_page(args: Args) -> Content:
 async def browser_find(args: Args) -> Content:
     if not args.get("query"):
         return fail("Error: query is required")
-    r = ext_call(send_extension_command, "findInPage", {"tabId": args["tab_id"], "query": args["query"]}, args)
+    r = ext_call("findInPage", {"tabId": args["tab_id"], "query": args["query"]}, args)
     if isinstance(r, Failed):
         return r
     lines = [str(line) for line in as_list(r.get("lines"))]
@@ -94,7 +94,7 @@ async def browser_get_page_text(args: Args) -> Content:
     timeout_ms = _clamp(args.get("timeout_ms"), PAGE_TEXT_TIMEOUT_MS, *TIMEOUT_RANGE_MS)
     payload = {"tabId": args["tab_id"], "selector": args.get("selector"), "ref": args.get("ref"), "offset": offset,
                "maxChars": max_chars, "timeoutMs": timeout_ms}
-    r = ext_call(send_extension_command, "getPageText", payload, args, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000)
+    r = ext_call("getPageText", payload, args, timeout=DEFAULT_TIMEOUT_S + timeout_ms / 1000)
     if isinstance(r, Failed):
         return r
     return [text(_page_text(r, offset))]
@@ -148,7 +148,7 @@ async def browser_wait_for(args: Args) -> Content:
     while True:
         slice_ms = min(timeout_ms - waited, WAIT_SLICE_MS)
         # The extension's last probe can start just before its deadline and take CDP_S
-        r = send_extension_command("waitFor", {**payload, "timeoutMs": slice_ms}, timeout=slice_ms / 1000 + CDP_S + 2, profile=args.get("profile"))
+        r = ext_send("waitFor", {**payload, "timeoutMs": slice_ms}, args.get("profile"), timeout=slice_ms / 1000 + CDP_S + 2)
         timed_out = isinstance(r, dict) and "error" in r and ("last" in r or str(r["error"]).startswith("timed out"))
         if not timed_out or waited + slice_ms >= timeout_ms:
             break
@@ -214,7 +214,7 @@ async def browser_upload(args: Args) -> Content:
     payload = {"tabId": args["tab_id"], "paths": resolved, "ref": args.get("ref"), "selector": args.get("selector"), **observe_payload(args, wait_until=False)}
     if files:
         payload["files"] = files
-    r = ext_call(send_extension_command, "uploadFiles", payload, args, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000)
+    r = ext_call("uploadFiles", payload, args, timeout=ACTION_TIMEOUT_S + payload["timeoutMs"] / 1000)
     if isinstance(r, Failed):
         return r
     return [text(json.dumps(r))]

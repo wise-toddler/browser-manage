@@ -15,7 +15,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ipc  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.download as dl  # noqa: E402
-import tools.script as script  # noqa: E402
 from tools import Failed, dispatch, write_out  # noqa: E402
 
 PDF = b"%PDF-1.7 statement"
@@ -29,7 +28,7 @@ def fake_send(action, payload, timeout=10, profile=None):
     return dict(answer)
 
 
-dl.send_extension_command = fake_send
+ipc.send_extension_command = fake_send
 
 
 def ok(data=PDF, mime="application/pdf", url="https://bank.test/doc/abc.pdf", disposition=None, **extra):
@@ -181,9 +180,9 @@ def check_answers():
     answer.update({"status": 200, "mime": "application/pdf"})
     assert run({"url": "https://bank.test/doc/z.pdf", "out_path": d})[0].text.startswith("Error: the extension sent no file data")
     for odd in ([1], "oops"):
-        dl.send_extension_command = lambda a, p, timeout=10, profile=None, odd=odd: odd
+        ipc.send_extension_command = lambda a, p, timeout=10, profile=None, odd=odd: odd
         assert run({"url": "https://bank.test/doc/z.pdf", "out_path": d})[0].text.startswith("Error: unexpected result")
-    dl.send_extension_command = fake_send
+    ipc.send_extension_command = fake_send
     # Past the cap (its base64 wouldn't fit one 64 MiB native message): refused, nothing written
     answer.clear()
     answer.update(ok(data=bytes(dl.DOWNLOAD_MAX_BYTES + 1)))
@@ -217,10 +216,11 @@ def check_quarantine():
         r = json.loads(run({"url": "https://bank.test/doc/abc.pdf", "out_path": os.path.join(d, "q.pdf"), "overwrite": overwrite})[0].text)
         tag = quarantine_of(r["path"])
         assert tag and tag.startswith("0081;") and tag.endswith(";browser-manage;"), (overwrite, tag)
-    script.send_extension_command = lambda a, p, timeout=10, profile=None: {"result": "page data", "type": "string"}
+    ipc.send_extension_command = lambda a, p, timeout=10, profile=None: {"result": "page data", "type": "string"}
     out = os.path.join(d, "s.txt")
     assert json.loads(asyncio.run(dispatch("browser_run_script", {"tab_id": 1, "code": "x", "out_path": out, "profile": "p"}))[0].text)["path"] == out
     assert quarantine_of(out), out
+    ipc.send_extension_command = fake_send
     # The server's own files (screenshots, GIFs) aren't tagged
     own = os.path.join(d, "own.bin")
     assert write_out(own, b"x", own=True) is None and quarantine_of(own) is None

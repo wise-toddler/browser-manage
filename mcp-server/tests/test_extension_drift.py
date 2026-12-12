@@ -102,14 +102,15 @@ SAME_PAGE = [
 
 
 def sent(module, tool: str, args: dict) -> tuple[dict, float]:
-    """(payload, IPC timeout s) of the extension call a tool makes for args; the stub extension answers {"ok": true}."""
+    """(payload, IPC timeout s) of the extension call a tool (defined in `module`) makes for args; the stub extension answers {"ok": true}."""
     got = []
-    saved = module.send_extension_command
-    module.send_extension_command = lambda action, payload, timeout=10, profile=None: got.append((payload, timeout)) or {"ok": True}
+    # Every tool module calls through ipc's transport, looked up at call time (tools.results.ext_send)
+    saved = ipc.send_extension_command
+    ipc.send_extension_command = lambda action, payload, timeout=10, profile=None: got.append((payload, timeout)) or {"ok": True}
     try:
         asyncio.run(tools.dispatch(tool, {"profile": "p", **args}))
     finally:
-        module.send_extension_command = saved
+        ipc.send_extension_command = saved
     assert got, f"{tool} {args} sent nothing"
     return got[0]
 

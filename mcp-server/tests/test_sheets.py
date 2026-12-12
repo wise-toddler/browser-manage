@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import ipc  # noqa: E402
 import server  # noqa: E402,F401  (registers every tool)
 import tools.sheets as sheets  # noqa: E402
 from tools import dispatch  # noqa: E402
@@ -158,7 +159,7 @@ class FakeSheet:
 
 def write(sheet, cells, **args):
     """Run browser_sheets_write on sheet; (summary text, parsed JSON report or None)."""
-    sheets.send_extension_command = sheet.send
+    ipc.send_extension_command = sheet.send
     out = asyncio.run(dispatch("browser_sheets_write", {"tab_id": TAB, "profile": "work", "cells": cells, **args}))
     texts = [c.text for c in out]
     return texts[0], json.loads(texts[1]) if len(texts) > 1 else None
@@ -264,7 +265,7 @@ print("PASS a failing snippet: allowlist refusal stops before typing; name box, 
 
 # Refused up front: no tab id, bad refs or values, a tab that isn't a Sheet, a failing read-back
 s = FakeSheet()
-sheets.send_extension_command = s.send
+ipc.send_extension_command = s.send
 assert asyncio.run(dispatch("browser_sheets_write", {"cells": {"B2": "x"}, "profile": "work"}))[0].text.startswith("Error: tab_id")
 assert write(s, {})[0].startswith("Error: cells must be a non-empty object")
 assert write(s, {"B2:C3": "x"})[0].startswith("Error: bad cells ['B2:C3']")
@@ -273,7 +274,7 @@ assert write(s, {"ZZZZ1": "x"})[0].startswith("Error: bad cells")
 assert write(s, {"A1\n": "x"})[0].startswith("Error: bad cells ['A1\\n']")  # a trailing newline would be typed as Enter
 assert not [c for c in s.calls if c[0] != "getTabs"], "nothing sent to the page for refused input"
 s.calls.clear()
-sheets.send_extension_command = s.send
+ipc.send_extension_command = s.send
 out = asyncio.run(dispatch("browser_sheets_write", {"tab_id": 4, "profile": "work", "cells": {"B2": "x"}}))
 assert out[0].text.startswith("Error: tab 4 isn't a Google Sheet") and [c[0] for c in s.calls] == ["getTabs"], out[0].text
 # The host is compared, not searched for: docs.google.com in another site's query is no Sheet

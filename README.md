@@ -263,8 +263,8 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | tools package layout: import directions, a logic-free facade, dispatch's one tab_id check, ext_call results | `test_tools_layout.py` |
 
 To add a tool: register the handler in `ACTIONS` (`extension/src/main.js`), add the `@tool` in `mcp-server/tools/`, add it to the
-table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `send_extension_command`
-the way `test_page_tools.py` does. A new test file goes in the table above too (test_contract.py checks every one is named).
+table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `ipc.send_extension_command`
+(the one transport every tool calls through) the way `test_page_tools.py` does. A new test file goes in the table above too (test_contract.py checks every one is named).
 A release bumps `extension/manifest.json` and gives that version its CHANGELOG.md section; publishing the GitHub release runs
 every check and attaches the extension zip.
 

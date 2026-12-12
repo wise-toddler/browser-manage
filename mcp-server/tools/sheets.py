@@ -8,9 +8,9 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
+from ipc import ACTION_TIMEOUT_S, CDP_S
 from tools.registry import tool
-from tools.results import Args, Content, Failed, ext_call, ext_error, fail, text
+from tools.results import Args, Content, Failed, ext_call, ext_error, ext_send, fail, text
 from tools.schemas import TAB_ID, schema
 from tools.shapes import tab_list
 
@@ -48,7 +48,7 @@ return ed.innerText;"""
 def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | None]:
     """One type/key step in the tab: (its 'Error: ...' text or None, its warning or None)."""
     # report=false: the read-back checks every cell, so the per-step change report would only cost time
-    r = send_extension_command("action", {"tabId": tab_id, "wait": 200, "report": False, **p}, timeout=2 * ACTION_TIMEOUT_S, profile=profile)
+    r = ext_send("action", {"tabId": tab_id, "wait": 200, "report": False, **p}, profile, timeout=2 * ACTION_TIMEOUT_S)
     if (err := ext_error(r, dict)):
         return err, None
     return None, r.get("warning")
@@ -62,7 +62,7 @@ def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> tuple[dic
 
 def _js(tab_id: int, profile: str | None, code: str) -> tuple[Any, str | None]:
     """Run a small snippet in the tab: (its result, None), or (None, its 'Error: ...' text: allowlist, debugger, a throw)."""
-    r = send_extension_command("runScript", {"tabId": tab_id, "code": code}, timeout=ACTION_TIMEOUT_S, profile=profile)
+    r = ext_send("runScript", {"tabId": tab_id, "code": code}, profile, timeout=ACTION_TIMEOUT_S)
     if (err := ext_error(r, dict)):
         return None, err
     return r.get("result"), None
@@ -144,7 +144,7 @@ def _read(tab_id: int, profile: str | None, sheet_id: str, gid: str | None, refs
     gid_q = f"&gid={gid}" if gid else ""
     code = (f"const out = {{}}; for (const ref of {json.dumps(refs)}) {{ const r = await fetch('/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&headers=0{gid_q}"
             f"&range=' + encodeURIComponent(ref) + '&t=' + Date.now(), {{cache: 'no-store'}}); out[ref] = await r.text(); }} return out;")
-    r = send_extension_command("runScript", {"tabId": tab_id, "code": code, "timeoutMs": READ_SCRIPT_MS}, timeout=READ_TIMEOUT_S, profile=profile)
+    r = ext_send("runScript", {"tabId": tab_id, "code": code, "timeoutMs": READ_SCRIPT_MS}, profile, timeout=READ_TIMEOUT_S)
     if (err := ext_error(r, dict)) or not isinstance(r.get("result"), dict):
         return err or f"Error: read-back failed: {r}"
     return {ref: _first_cell(v if isinstance(v, str) else "") for ref, v in r["result"].items()}
@@ -180,7 +180,7 @@ async def browser_sheets_write(args: Args) -> Content:
     bad = [k for k, v in cells.items() if not CELL_RE.fullmatch(str(k)) or not isinstance(v, str)]
     if bad:
         return fail(f"Error: bad cells {bad}: refs like F25, values strings")
-    tabs = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    tabs = ext_call("getTabs", {}, args, expect=list)
     if isinstance(tabs, Failed):
         return tabs
     url = next((t["url"] for t in tab_list(tabs) if t["id"] == tab_id), "")
