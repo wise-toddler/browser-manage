@@ -25,6 +25,7 @@ import tools.record as record  # noqa: E402
 import tools.script as script  # noqa: E402
 import tools.sheets as sheets  # noqa: E402
 import tools  # noqa: E402
+import tools.files  # noqa: E402
 from tools import dispatch  # noqa: E402
 
 SHOT_W, SHOT_H, DPR = 1600, 1000, 2
@@ -222,10 +223,10 @@ def test_shot_paths():
     os.mkdir(os.path.join(d, ".hidden"))
     out = texts(run("browser_screenshot", {"tab_id": 3, "path": os.path.join(d, ".hidden", "s.jpg")}))[0]
     assert out.startswith("Error: refusing to write") and "hidden" in out, out
-    saved = tools.BASE_DIR, capture.SHOT_DIR
-    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(d, ".hidden", "run")
+    saved = tools.files.BASE_DIR, capture.SHOT_DIR
+    tools.files.BASE_DIR = capture.SHOT_DIR = os.path.join(d, ".hidden", "run")
     out = texts(run("browser_screenshot", {"tab_id": 3}))[0]
-    tools.BASE_DIR, capture.SHOT_DIR = saved
+    tools.files.BASE_DIR, capture.SHOT_DIR = saved
     assert out.startswith(f"Saved {os.path.join(d, '.hidden', 'run')}/tab-manager-shot-3-"), out
     print("PASS default screenshot paths: unguessable, unique per shot, 0600; given paths need overwrite=true and mustn't be hidden; own files exempt")
 
@@ -233,13 +234,13 @@ def test_shot_paths():
 def test_shot_errors():
     t = texts(run("browser_screenshot", {"tab_id": 405}))
     assert t == ["Screenshot error: the extension sent image data that isn't valid base64"], t
-    saved = tools.BASE_DIR, capture.SHOT_DIR
+    saved = tools.files.BASE_DIR, capture.SHOT_DIR
     # A dir that can't be created: its parent is a file
     blocker = os.path.join(tempfile.mkdtemp(prefix="tm-p2-"), "file")
     open(blocker, "w").close()
-    tools.BASE_DIR = capture.SHOT_DIR = os.path.join(blocker, "gone")
+    tools.files.BASE_DIR = capture.SHOT_DIR = os.path.join(blocker, "gone")
     out = run("browser_screenshot", {"tab_id": 3})
-    tools.BASE_DIR, capture.SHOT_DIR = saved
+    tools.files.BASE_DIR, capture.SHOT_DIR = saved
     assert len(images(out)) == 1 and texts(out)[0].startswith("Error: couldn't create a file for the screenshot in"), texts(out)
     print("PASS screenshot errors come back as text: bad base64, no dir for the default file (image still returned)")
 

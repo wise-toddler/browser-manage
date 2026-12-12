@@ -152,7 +152,8 @@ browser-manage/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script,
-│   │                          #   sheets, debug, batch, record (+ __init__.py: the registry, argument checks, shared helpers)
+│   │                          #   sheets, debug, batch, record (+ __init__.py: the registry, argument checks, shared helpers;
+│   │                          #   files.py: the file path policy and safe writes)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # the owner's ad-hoc CLI over the tools (status, domains, predictions, insights);
 │   │                          #   profile aliases are hard-coded at the top, untested

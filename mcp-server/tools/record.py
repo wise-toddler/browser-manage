@@ -16,7 +16,8 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 from ipc import BASE_DIR, private_dir, profile_key, resolve_profile
-from tools import tool, schema, text, fail, tab_id_error, out_path_error, write_out, new_tmp_file, TAB_ID
+from tools import tool, schema, text, fail, tab_id_error, TAB_ID
+from tools.files import new_tmp_file, out_path_error, write_out
 from tools import capture
 
 MAX_FRAMES = 300

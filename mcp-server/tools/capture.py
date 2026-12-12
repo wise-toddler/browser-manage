@@ -14,7 +14,8 @@ from collections.abc import Callable
 from mcp.types import ImageContent
 
 from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, out_path_error, write_out, new_tmp_file, TAB_ID, REF_PROP
+from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, TAB_ID, REF_PROP
+from tools.files import new_tmp_file, out_path_error, write_out
 
 
 # Called after every successful capture as fn(tab_id, profile, result, label, at); recording subscribes here

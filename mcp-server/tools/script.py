@@ -5,7 +5,8 @@ import binascii
 import json
 
 from ipc import CDP_S, TRANSFER_S, send_extension_command
-from tools import tool, schema, text, fail, as_json, ext_error, ext_result, out_path_error, write_out, TAB_ID
+from tools import tool, schema, text, fail, as_json, ext_error, ext_result, TAB_ID
+from tools.files import out_path_error, write_out
 
 # Default and range of a script's run time; the extension clamps the same way (script.js)
 SCRIPT_TIMEOUT_MS = 20000

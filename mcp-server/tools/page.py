@@ -7,7 +7,8 @@ import os
 import re
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, path_policy_error, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
+from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, observe_payload, OBSERVE_PROPS, TAB_ID, REF_PROP
+from tools.files import path_policy_error
 
 # Native messaging caps host→extension messages at 1MB (ipc.MAX_REQUEST_BYTES) and base64 adds a third, so the
 # in-page upload fallback (debugger blocked) only gets file bytes up to this much in total (~930KB once encoded;

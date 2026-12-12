@@ -6,7 +6,8 @@ import json
 import time
 
 from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, out_path_error, write_out, as_list, TAB_ID
+from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, TAB_ID
+from tools.files import out_path_error, write_out
 
 INFOBAR = "Shows the debugging infobar."
 # Console/network reads return this many of the most recent matches by default
