@@ -4,7 +4,10 @@ import json
 from typing import Any
 
 from ipc import get_active_profiles, match_profiles, profile_key, profile_label, send_extension_command, send_to_entry
-from tools import Args, Content, tool, schema, text, fail, as_json, ext_error, tab_list, tab_row
+from tools.registry import tool
+from tools.results import Args, Content, Failed, as_json, ext_call, fail, text
+from tools.schemas import schema
+from tools.shapes import tab_list, tab_row
 
 # An optional filter here, not the target every other tool requires
 PROFILE_FILTER = {"profile": {"type": "string", "description": "Only this profile"}}
@@ -45,7 +48,7 @@ async def search_all_tabs(args: Args) -> Content:
 
 @tool("browser_reload_extension", "Reload the extension from disk in one profile (after extension code changes).", schema())
 async def reload_extension(args: Args) -> Content:
-    result = send_extension_command("reloadExtension", {}, profile=args.get("profile"))
-    if (err := ext_error(result)):
-        return fail(err, result)
+    result = ext_call(send_extension_command, "reloadExtension", {}, args, expect=object)
+    if isinstance(result, Failed):
+        return result
     return [text(json.dumps(result))]

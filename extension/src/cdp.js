@@ -198,6 +198,10 @@ export const evalValue = (cmd, expression, extra = {}) =>
     return r.result?.value;
   });
 
+// A call of an in-page function (page.js) as an expression for Runtime.evaluate: its source applied to the arguments
+// as JSON; undefined stays a positional undefined (JSON has none)
+export const pageCall = (fn, ...args) => `(${fn})(${args.map(a => (a === undefined ? 'undefined' : JSON.stringify(a))).join(', ')})`;
+
 // The smallest screencast that still makes the renderer produce frames for a hidden tab (paint, visible mode)
 export const SCREENCAST_TINY = { format: 'jpeg', quality: 1, maxWidth: 32, maxHeight: 32, everyNthFrame: 1 };
 // Screencast frames must be acknowledged or the browser stops sending them

@@ -6,7 +6,10 @@ from typing import Any
 from analysis import (COLD_START_DECISIONS, DISPOSE_THRESHOLD, HIGH_CONFIDENCE_DECISIONS, categorize_tabs,
                       extract_features_server_side, predict_dispose_probability)
 from ipc import send_extension_command
-from tools import Args, Content, Failed, text_of, tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
+from tools.registry import tool
+from tools.results import Args, Content, Failed, as_json, ext_call, ext_error, ext_result, fail, text_of, unwrap
+from tools.schemas import schema
+from tools.shapes import tab_list
 
 
 def learning_data(profile: str | None) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]] | Failed:
@@ -38,9 +41,9 @@ def predict_tabs(tabs: Sequence[Mapping[str, Any]], decision_log: list[dict[str,
 def cleanup_report(args: Args) -> Content:
     """Report kind=cleanup: tabs by category with the ids safe to close, and predictions for the kept ones."""
     profile = args.get("profile")
-    tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs, list)):
-        return fail(err, tabs)
+    tabs = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    if isinstance(tabs, Failed):
+        return tabs
     tabs = tab_list(tabs)
     learned = learning_data(profile)
     cats = categorize_tabs(tabs, check_prs=args.get("check_prs", True))
@@ -122,9 +125,9 @@ async def record_cleanup(args: Args) -> Content:
 def predictions_report(args: Args) -> Content:
     """Report kind=predictions: every tab's dispose probability, most disposable first."""
     profile = args.get("profile")
-    tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs, list)):
-        return fail(err, tabs)
+    tabs = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    if isinstance(tabs, Failed):
+        return tabs
     tabs = tab_list(tabs)
     learned = learning_data(profile)
     if isinstance(learned, Failed):

@@ -8,7 +8,10 @@ import re
 from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
-from tools import Args, Content, tool, schema, text, fail, Failed, ext_error, tab_id_error, tab_list, TAB_ID
+from tools.registry import tool
+from tools.results import Args, Content, Failed, ext_call, ext_error, fail, text
+from tools.schemas import TAB_ID, schema
+from tools.shapes import tab_list
 
 CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
@@ -169,17 +172,15 @@ def _landed(expected: str, got: str) -> bool:
                                   "description": "OK Sheets' 'edit anyway?' warning (only if the user asked)"},
 }, ["tab_id", "cells"]))
 async def browser_sheets_write(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     tab_id, profile, cells = args["tab_id"], args.get("profile"), args.get("cells") or {}
     if not isinstance(cells, dict) or not cells:
         return fail("Error: cells must be a non-empty object of cell ref -> value")
     bad = [k for k, v in cells.items() if not CELL_RE.match(str(k)) or not isinstance(v, str)]
     if bad:
         return fail(f"Error: bad cells {bad}: refs like F25, values strings")
-    tabs = send_extension_command("getTabs", {}, profile=profile)
-    if (err := ext_error(tabs, list)):
-        return fail(err, tabs)
+    tabs = ext_call(send_extension_command, "getTabs", {}, args, expect=list)
+    if isinstance(tabs, Failed):
+        return tabs
     url = next((t["url"] for t in tab_list(tabs) if t["id"] == tab_id), "")
     m = SHEET_RE.search(url)
     if "docs.google.com" not in url or not m:

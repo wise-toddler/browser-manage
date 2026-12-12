@@ -60,10 +60,15 @@ browser-manage/
 │   ├── src/cdp.js             # the only module touching chrome.debugger: shared sessions (refcounted, idle detach, pin) + adapter
 │   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
 │   ├── src/keys.js            # pure key tables for CDP keyboard input
-│   ├── src/page.js            # self-contained in-page functions (serialized into tabs)
-│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits
+│   ├── src/page.js            # GENERATED from page-src by scripts/gen-page.mjs (checked in, never edited by hand)
+│   ├── page-src/              # in-page functions (serialized into tabs) by caller; lib/: their shared helpers, written once
+│   ├── src/actions.js         # browser_action as one pipeline: validate → normalize → (report around:) target → act → result
+│   ├── src/{input,target,report,navigation,dialog}.js  # its steps: CDP/DOM input drivers, text targets, change report +
+│   │                          #   expect_* + result keys, navigation sub-actions + load waits, JS dialogs
+│   ├── src/limits.js          # browser_action's caller-facing defaults and ranges (test_extension_drift reads them)
+│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits, action=paint
 │   ├── src/handles.js         # named tab handles (browser_tab); src/download.js: fetch with the page's session
-│   ├── src/{actions,capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
+│   ├── src/{capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
 │   ├── *.test.js / *.test.mjs # node tests, no deps (page/capture: headless Chrome)
 │   ├── extension.smoke.mjs    # the real extension loaded into Chrome for Testing (scripts/test.sh smoke)
@@ -73,11 +78,13 @@ browser-manage/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script, sheets, debug, batch, record
+│   │                          #   shared: results, schemas, shapes, registry, args, handles, dispatch (import these; __init__.py only re-exports them)
 │   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all
 ├── scripts/test.sh            # every check, by target; CI runs the same targets
+├── scripts/gen-page.mjs       # dev-only: writes extension/src/page.js from extension/page-src (--check: is it current?)
 ├── scripts/lint/              # pinned ESLint + config (no suppressed findings)
 ├── CHANGELOG.md               # one section per release; "Unreleased" on top
 └── .github/workflows/         # ci.yml (PRs, main, weekly), release.yml (on a published release: checks + extension zip)
@@ -91,10 +98,17 @@ browser-manage/
    reads in `keys` (test_contract compares Python's payload keys with it). A new `browser_action` sub-action goes in
    `SUB_ACTIONS` (`src/actions.js`) with its traits on the entry: `input` (real CDP input), `tabLevel` (true only when it
    acts through `chrome.tabs` and needs no page), `navigation` (waits for the load) and `reported` (gets a change report);
-   registry.test checks every entry has them. Add it to the schema enum in `tools/actions.py` too (registry.test compares the two)
+   registry.test checks every entry has them. Add it to the schema enum in `tools/actions.py` too (registry.test compares the two).
+   Its arguments are checked in `validateAction` before anything runs (a new check goes there, not mid-run); an input
+   sub-action gets a driver in `DRIVERS` (`src/input.js`), any other its `run`; a caller-facing default or range goes in `src/limits.js`.
+   Code that runs inside the page goes in `extension/page-src/` (a helper several functions share in `page-src/lib/`), then
+   `node scripts/gen-page.mjs` regenerates `extension/src/page.js`; call it with `pageCall(fn, ...args)` (cdp.js) or `inPage`
 2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). `schema()` refuses
    unknown arguments, `tools.prepare()` coerces shell-typed values by the schema, and `dispatch()` resolves handle names in `tab_id`/`tab_ids`, so
-   handlers see ints. Keep descriptions short: test_protocol caps all of tools/list at 18k chars. Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
+   handlers see ints; it also refuses a call without an integer `tab_id` when the schema requires one, so handlers don't check it. Import from the
+   `tools.*` submodules (`tools.results`, `tools.schemas`, ...), not `from tools import`. Call the extension with
+   `r = ext_call(send_extension_command, "<action>", payload, args)` then `if isinstance(r, Failed): return r` (the module's own
+   `send_extension_command`, so tests that patch it there reach the call). Keep descriptions short: test_protocol caps all of tools/list at 18k chars. Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
 3. A default, range or timeout that both sides apply (a JS clamp and the Python schema/clamp) gets a check in
    `tests/test_extension_drift.py` (`check_defaults`/`check_clamps`)
 4. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|smoke|py|py39`; lint is ruff, mypy, ESLint and shellcheck). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself; name it in README's test table (test_contract checks). Waits in tests: a virtual clock in browserless JS tests, `time.monotonic()` with generous upper bounds in Python, never a bare sleep as synchronization. Note the change under "Unreleased" in CHANGELOG.md. Releases bump only `extension/manifest.json` (pyproject reads its version from there) and rename "Unreleased" to that version

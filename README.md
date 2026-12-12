@@ -132,11 +132,19 @@ browser-manage/
 │   ├── manifest.json          # the only place the version lives (pyproject reads it from here)
 │   ├── src/main.js            # native port + the single action registry, ACTIONS (native + popup)
 │   ├── src/cdp.js             # the only module touching chrome.debugger: shared sessions (refcounted, idle detach, pin)
-│   ├── src/page.js            # self-contained in-page functions (serialized into tabs)
+│   ├── src/page.js            # GENERATED from page-src by scripts/gen-page.mjs (checked in): the in-page functions
+│   ├── page-src/              # the in-page functions' sources (serialized into tabs), one file per caller module;
+│   │                          #   lib/: the helpers they share (dom.js) and snapshotPage's units (snapshot.js)
 │   ├── src/shared.js          # pure, shared by popup and worker: hog list, new-tab URLs, duplicate rule, classifier maths
 │   ├── src/keys.js            # pure key tables for CDP keyboard input
-│   ├── src/actions.js         # click/type/key/scroll/navigate with real CDP input, the focus gate
-│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits
+│   ├── src/actions.js         # browser_action as one pipeline: SUB_ACTIONS, validate up front, normalize, act, report
+│   ├── src/input.js           # click/type/key/scroll: real CDP input (a driver each), or the DOM fallback
+│   ├── src/target.js          # click text=...: the element found by its text, marked for the selector path
+│   ├── src/report.js          # the change report around an action, expect_*, the result's keys in order
+│   ├── src/navigation.js      # navigate/back/forward/reload/activate and the wait for a load
+│   ├── src/dialog.js          # JS dialogs: action=dialog, and an input that raises one ending at once
+│   ├── src/limits.js          # browser_action's defaults and ranges (the drift test reads them)
+│   ├── src/observe.js         # change reports (page snapshots diffed), settle and paint waits, action=paint
 │   ├── src/read.js            # read_page, find, page text, wait_for, upload
 │   ├── src/capture.js         # screenshots (background tabs too)
 │   ├── src/viewport.js        # viewport / device emulation
@@ -160,14 +168,17 @@ browser-manage/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script,
-│   │                          #   sheets, debug, batch, record (+ __init__.py: the registry, argument checks, shared helpers;
-│   │                          #   shapes.py: extension results as TypedDicts)
+│   │                          #   sheets, debug, batch, record. Shared: results.py (content, fail, ext_call), schemas.py,
+│   │                          #   shapes.py (extension results as TypedDicts), registry.py (@tool), args.py (argument checks),
+│   │                          #   handles.py (handle names), dispatch.py; __init__.py only re-exports them (tool modules
+│   │                          #   import the shared modules themselves)
 │   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # the owner's ad-hoc CLI over the tools (status, domains, predictions, insights);
 │   │                          #   profile aliases are hard-coded at the top, untested
 │   └── tests/                 # plain scripts, one per area (see Development)
 ├── scripts/test.sh            # every check; CI runs the same targets
+├── scripts/gen-page.mjs       # dev-only: writes extension/src/page.js from extension/page-src (--check: is it current?)
 ├── scripts/lint/              # pinned ESLint (package-lock.json) and its config
 ├── CHANGELOG.md               # one section per release
 └── .github/workflows/         # ci.yml (every PR and push to main), release.yml (checks + extension zip on a release)
@@ -214,6 +225,12 @@ subprocesses included) and prints the report; CI does this on Python 3.13, with 
 `COVERAGE=1` with `js` or `chrome` prints a c8 report of `extension/src` and the popup (no floor; page.js runs inside
 Chrome, so node doesn't see it). Every ESLint finding fails the lint target: none is suppressed.
 
+In-page functions (the ones serialized into tabs) are written in `extension/page-src/`, shared helpers once in
+`page-src/lib/`. `node scripts/gen-page.mjs` writes `extension/src/page.js` from them, each function with the helpers it
+uses copied into its body (executeScript and Runtime.evaluate send only a function's own source); the generated file is
+checked in, so the unpacked extension needs no build step, and `--check` (or page_gen.test) says when it is stale. Read and
+measure page-src: page.js repeats the helpers on purpose.
+
 Waits in browserless JS tests run on a virtual clock: call `useVirtualClock()` from `extension/virtual-clock.mjs` before
 importing the modules, and timers and `Date` advance 1ms per event-loop turn, so a 1s wait is measured exactly and takes no
 real time. Python tests measure with `time.monotonic()` and give upper bounds room for a busy runner.
@@ -221,12 +238,13 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | Area | Tests |
 |------|-------|
 | Action registry, focus gate, unloaded tabs, popup messages | `extension/registry.test.mjs` |
+| browser_action's pipeline: up-front validation, input channel and mode, text-click marks, DOM fallback texts, result key order, expect errors, limits | `extension/actions.test.mjs` |
 | Tab listing, close/group, activity, stale tabs, checkpoint | `extension/tabs.test.mjs` |
 | Decision log and domain stats under bulk closes | `extension/tracking.test.mjs` |
 | Popup helpers and rendering (escaping) | `extension/popup.test.mjs` |
 | Named tab handles: open, find, restart, replaced and closed tabs | `extension/handles.test.mjs` |
 | Change reports (snapshot diffs) | `extension/observe.test.mjs` |
-| Shared lists and classifier maths, in-page copies, key tables | `shared.test.mjs`, `page_copies.test.mjs`, `keys.test.mjs` |
+| Shared lists and classifier maths, in-page functions generated from page-src (gen-page.mjs, pageCall), key tables | `shared.test.mjs`, `page_gen.test.mjs`, `keys.test.mjs` |
 | Debugger sessions and pins, console/network capture, script allowlist | `cdp.test.mjs`, `debug.test.mjs`, `host_allowed.test.js` |
 | run_script's allowlist gate at the run and frozen-tab wake; download's one budget for find + fetch; wait_for, expect_* and upload on a page that takes no scripts | `script.test.mjs`, `download.test.mjs`, `read.test.mjs` |
 | Page reading, actions, uploads, dialogs, screenshots in real headless Chrome | `extension/page.test.mjs`, `extension/capture.test.mjs` |
@@ -242,6 +260,7 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | Odd extension results (wrong types, missing fields) sent to every tool | `test_result_shapes.py` |
 | Values mirrored between the extension and the server (timeouts, ranges, defaults, action lists, runtime dir) | `test_extension_drift.py` |
 | Python ↔ extension contract (action names, payload keys), README tool and test lists, CHANGELOG version | `test_contract.py` |
+| tools package layout: import directions, a logic-free facade, dispatch's one tab_id check, ext_call results | `test_tools_layout.py` |
 
 To add a tool: register the handler in `ACTIONS` (`extension/src/main.js`), add the `@tool` in `mcp-server/tools/`, add it to the
 table above the Setup section (test_contract.py checks the names and the count), and test it with a stubbed `send_extension_command`

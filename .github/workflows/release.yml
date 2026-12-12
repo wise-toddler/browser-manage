@@ -1,7 +1,7 @@
 name: Release
 
 # On a published GitHub release: the tag must be the manifest's version with a CHANGELOG.md section, every check
-# runs on the tagged commit, and the extension (without its tests) is attached to the release as a zip
+# runs on the tagged commit, and the extension (without its tests and page.js's sources) is attached to the release as a zip
 on:
   release:
     types: [published]
@@ -45,6 +45,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           zip -r "browser-manage-extension-$TAG.zip" extension -x 'extension/*.test.*' 'extension/*.smoke.mjs' \
-            'extension/virtual-clock.mjs' 'extension/features.fixture.json'
+            'extension/virtual-clock.mjs' 'extension/features.fixture.json' 'extension/page-src/*'
           unzip -l "browser-manage-extension-$TAG.zip"
           gh release upload "$TAG" "browser-manage-extension-$TAG.zip" --clobber

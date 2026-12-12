@@ -25,6 +25,11 @@ export default [
     files: ['extension/src/**/*.js'],
     languageOptions: { globals: { ...globals.serviceworker, ...globals.browser, ...globals.webextensions } },
   },
+  // page.js's sources (scripts/gen-page.mjs generates it from them): code that runs inside tabs
+  {
+    files: ['extension/page-src/**/*.js'],
+    languageOptions: { globals: globals.browser },
+  },
   // The popup
   {
     files: ['extension/preview.js'],
@@ -36,6 +41,6 @@ export default [
     languageOptions: { globals: { ...globals.node, ...globals.webextensions, ...globals.browser } },
   },
   { files: ['extension/*.test.js'], languageOptions: { sourceType: 'commonjs' } },
-  // This config
+  // This config and the page.js generator
   { files: ['scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
 ];
