@@ -10,11 +10,11 @@ import json
 import struct
 from typing import Any
 
-from .contract import CLIENT_LINE_MAX_BYTES, MAX_FROM_EXTENSION_BYTES
+from .contract import CLIENT_LINE_MAX_BYTES, MAX_FROM_EXTENSION_BYTES, WIRE_PROTOCOL
 
-# What identify carries beside version (D2) and the host writes into the registry entry; bumped only by a change both
-# ends must agree on
-PROTOCOL = 1
+# What identify carries beside version (D2) and the host writes into the registry entry: contract rules.wireProtocol,
+# bumped only by a change both ends must agree on
+PROTOCOL = WIRE_PROTOCOL
 # A native message: its length as 4 bytes in native byte order, then that many bytes of UTF-8 JSON
 _HEADER = struct.Struct("=I")
 HEADER_BYTES = _HEADER.size

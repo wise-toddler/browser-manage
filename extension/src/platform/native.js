@@ -2,12 +2,12 @@
 // L1 platform: the native port to the host (native-host/), the only module that calls chrome.runtime.connectNative.
 // The host relays the MCP server's requests as {id, action, payload}; each gets one {id, result} back (wire unchanged,
 // D2). identify also tells the host the extension's version and the wire protocol, which go into the registry entry
-import { NATIVE_REPLY_MAX, RECONNECT_MAX_MS, RECONNECT_MIN_MS } from '../gen/contract.js';
+import { NATIVE_REPLY_MAX, RECONNECT_MAX_MS, RECONNECT_MIN_MS, WIRE_PROTOCOL } from '../gen/contract.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
-// What identify carries as `protocol` (mcp-server/browser_manage/shared/wire.py PROTOCOL): bumped only by a wire change
-// both ends must agree on
-export const PROTOCOL = 1;
+// What identify carries as `protocol`: contract rules.wireProtocol (the host and shared/wire.py read the same value),
+// bumped only by a wire change both ends must agree on
+export const PROTOCOL = WIRE_PROTOCOL;
 // connectNative itself threw (no host manifest, a bad name): try again after this long
 const CONNECT_RETRY_MS = 5000;
 const MIB = 1024 * 1024;
