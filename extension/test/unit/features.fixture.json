@@ -1,5 +1,5 @@
 {
-  "comment": "One tab's tracking entry and the features both sides must compute from it: shared.test.mjs (tabFeatures) and mcp-server/tests/test_classifier.py (extract_features_server_side)",
+  "comment": "One tab's tracking entry and the features both sides must compute from it: extension/test/unit/core-classifier.test.mjs (core/classifier.js tabFeatures) and mcp-server/tests/unit/test_classifier.py (analysis/classifier.py tab_features)",
   "now": 600000,
   "tab": "1",
   "tracking": {
