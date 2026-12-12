@@ -1,0 +1,10 @@
+# Contributing
+
+- Setup and the test targets: README, "Development". `scripts/test.sh` runs every check CI runs (lint, js, chrome, smoke,
+  py, py39); CI calls the same targets, so a new test file runs there by itself.
+- How the code fits together and the steps for a new action or tool: CLAUDE.md, "Extension Development Guidelines".
+- Tests wait on conditions, not time: the virtual clock (`extension/virtual-clock.mjs`) in browserless JS tests,
+  `time.monotonic()` with generous upper bounds in Python.
+- One logical change per commit, one-line commit messages. Note user-visible changes under "Unreleased" in CHANGELOG.md.
+- Releases: bump `extension/manifest.json`, rename "Unreleased" in CHANGELOG.md to that version, publish a GitHub release
+  `v<version>`; the release workflow checks the tag, runs every check and attaches the extension zip.
