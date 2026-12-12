@@ -705,6 +705,41 @@ console.log('PASS expect: failure shape and key order, budget after the action, 
 }
 console.log('PASS dialogs: the race wins over a hung input, typing stops, expect behind a dialog');
 
+// --- A navigation the action started: not waited for behind a dialog; its warning joins the action's own ---
+{
+  // The click starts leaving the page and raises a "Leave site?" prompt: no wait for the load behind it (no settle
+  // probes), and the expectation says why it couldn't be checked
+  let id = newTab({ active: true, loadMs: 500 });
+  tab(id).onCommand = (m, p) => {
+    if (m !== 'Input.dispatchMouseEvent' || p.type !== 'mouseReleased') return undefined;
+    load(tab(id), 'https://example.com/leaving');
+    emit(id, 'Page.javascriptDialogOpening', { type: 'beforeunload', message: 'Leave site?' });
+    return hang();
+  };
+  const [r, took] = await timed(() => act(id, { action: 'click', selector: '#b', expectText: 'Saved', timeoutMs: 5000 }));
+  assert.strictEqual(r.error, 'click done, but it opened a beforeunload dialog ("Leave site?") that blocks the page, so the expectation could not be '
+    + "checked; answer it with action=dialog. The click was sent; don't repeat it blindly.", show(r));
+  assert.deepStrictEqual(r.expect, { met: false, last: null });
+  assert.strictEqual(pageCalls(id, 'domSize').length, 0, 'the load was waited for behind the dialog');
+  assert.ok(took < 300, `waited ${took}ms behind the dialog`);
+  emit(id, 'Page.javascriptDialogClosed');
+  // A DOM-fallback click whose load doesn't finish within timeout_ms: the still-loading warning after the click's own
+  const STILL = 'the page was still loading after 1s; read it again before relying on it';
+  id = newTab({ loadMs: 1e9 });
+  tab(id).page.domAction = () => { load(tab(id), 'https://example.com/slow'); return { ok: true, hit: 'button#b' }; };
+  let s = await act(id, { action: 'click', selector: '#b', timeoutMs: 1000 });
+  assert.deepStrictEqual(keysOf(s), ['ok', 'action', 'tab_id', 'url', 'title', 'ready', 'mode', 'hit', 'warning', 'loading', 'changed'], show(s));
+  assert.deepStrictEqual([s.url, s.ready, s.loading, s.warning], ['https://example.com/slow', 'loading', true, `${SYNTHETIC_WARNING}; ${STILL}`]);
+  // ...and on its own when the action had none
+  id = newTab({ active: true, loadMs: 1e9 });
+  tab(id).onCommand = (m, p) => {
+    if (m === 'Input.dispatchMouseEvent' && p.type === 'mouseReleased') load(tab(id), 'https://example.com/slow');
+  };
+  s = await act(id, { action: 'click', selector: '#b', timeoutMs: 1000 });
+  assert.deepStrictEqual([s.ready, s.loading, s.warning], ['loading', true, STILL], show(s));
+}
+console.log('PASS started navigations: not followed behind a dialog, still-loading warning joined to the action\'s');
+
 // --- Hidden-tab input that hangs: guarded, never retried, says how far typing got ---
 {
   let id = newTab({ onCommand: m => (m === 'Input.dispatchKeyEvent' ? hang() : undefined) });
