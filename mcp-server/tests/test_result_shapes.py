@@ -137,8 +137,12 @@ def check_tab_tools():
     listings[:] = [lost]
     n = len(sent)
     out = asyncio.run(dispatch("browser_open_tabs", {"profile": "p", "urls": ["https://a.test/", "https://b.test/"], "group": "agent"}))
-    assert isinstance(out, Failed) and out[0].text == "Error: Opened 2 tabs, but grouping them failed: getTabs got no answer within 10s", out
-    assert [t["tab_id"] for t in json.loads(out[1].text)] == [21, 22] and json.loads(out[2].text) == {"retryable": True}, out
+    # Not the grouping's retryable flag: calling open_tabs again would open every tab twice
+    assert isinstance(out, Failed) and out[0].text == ("Error: Opened 2 tabs, but grouping them failed: getTabs got no answer within 10s. "
+                                                       "The tabs are open and only the grouping failed: group them with browser_create_group "
+                                                       "tab_ids=[21, 22], don't open them again"), out
+    assert [t["tab_id"] for t in json.loads(out[1].text)] == [21, 22], out
+    assert json.loads(out[2].text) == {"retryable": False, "opened_tab_ids": [21, 22]} and len(out) == 3, out
     assert [a for a, _, _ in sent[n:]] == ["openTabs", "getTabs"], sent[n:]  # no createGroup without the listing
 
     out = asyncio.run(dispatch("browser_close_by_ids", {"profile": "p", "tab_ids": [1, 2, 1234]}))

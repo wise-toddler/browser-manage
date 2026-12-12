@@ -219,8 +219,12 @@ async def open_tabs(args: Args) -> Content:
              "title": t.get("title")} for t in opened]
     rest = [text(json.dumps(tabs))] + ([text(json.dumps({"failed": failed}))] if failed else [])
     if isinstance(grouped, Failed):
-        # The tabs are open but not grouped as asked: a failed call, the opened tabs still listed (then the grouping's flags)
-        return Failed([text(f"Error: {msg}, but grouping them failed: {text_of(grouped).removeprefix('Error: ')}"), *rest, *grouped[1:]])
+        # The tabs are open but not grouped as asked: a failed call, the opened tabs still listed. Not the grouping's flags
+        # (its retryable is about a getTabs read): running open_tabs again would open every tab twice
+        why = text_of(grouped).removeprefix('Error: ').rstrip('.')
+        return Failed([text(f"Error: {msg}, but grouping them failed: {why}. The tabs are open and only the grouping failed: group them "
+                            f"with browser_create_group tab_ids={tab_ids}, don't open them again"), *rest,
+                       text(json.dumps({"retryable": False, "opened_tab_ids": tab_ids}))])
     return [text(msg), *rest]
 
 
