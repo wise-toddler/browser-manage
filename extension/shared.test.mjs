@@ -1,9 +1,10 @@
 // Run: node extension/shared.test.mjs
 // The pieces the popup and the worker share (src/shared.js): lists, duplicate rule, dispose-classifier maths.
 import assert from 'node:assert';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import {
   HOG_URL_PATTERNS, HOG_REASONS, hogReason, NEW_TAB_URLS, duplicateKey, FEATURE_KEYS, activationGaps, tabFeatures, centroid, distance,
+  SCRIPT_ALLOWLIST_DEFAULT,
 } from './src/shared.js';
 
 // Lists: every hog pattern has a reason (and only those), and the arrays stay one-line JSON literals, which the
@@ -15,6 +16,12 @@ for (const [name, value] of [['HOG_URL_PATTERNS', HOG_URL_PATTERNS], ['NEW_TAB_U
   const m = src.match(new RegExp(`^export const ${name} = (\\[.*\\]);$`, 'm'));
   assert(m, `${name} must be a one-line array literal`);
   assert.deepStrictEqual(JSON.parse(m[1]), value, `${name} must parse as JSON`);
+}
+// The script allowlist default: every site, defined once (frozen, so no reader can change it for the others), and no
+// module writes its own default instead
+assert.deepStrictEqual([SCRIPT_ALLOWLIST_DEFAULT, Object.isFrozen(SCRIPT_ALLOWLIST_DEFAULT)], [['*'], true]);
+for (const f of readdirSync(new URL('./src/', import.meta.url)).map(m => `./src/${m}`).concat('./preview.js')) {
+  assert(!/scriptAllowlist = \[/.test(readFileSync(new URL(f, import.meta.url), 'utf8')), `${f} writes its own allowlist default`);
 }
 assert.strictEqual(hogReason('https://console.cloud.google.com/logs/query?project=x'), 'GCP Logs Explorer');
 assert.strictEqual(hogReason('https://console.cloud.google.com/home'), null, 'only the heavy GCP pages');

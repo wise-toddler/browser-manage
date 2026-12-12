@@ -1,9 +1,10 @@
 // --- Script execution (console-like), gated by a human-managed domain allowlist ---
-// Default allowlist is ['*'] (all sites). To lock down, remove '*' in the popup and add domains;
-// the list is only editable from the popup, so the MCP side cannot widen it again.
+// Default allowlist is ['*'] (all sites: SCRIPT_ALLOWLIST_DEFAULT in shared.js). To lock down, remove '*' in the popup
+// and add domains; the list is only editable from the popup, so the MCP side cannot widen it again.
 import { withDebugger, inPage, evalValue, sendDebuggerCommand, isDebuggerUnavailable, getDialog } from './cdp.js';
 import { pageEval } from './page.js';
 import { withTimeout, isTimeout, TimeoutError, sleep } from './util.js';
+import { SCRIPT_ALLOWLIST_DEFAULT } from './shared.js';
 
 const SCRIPT_TIMEOUT_MS = 20000;
 const SCRIPT_TIMEOUT_MAX_MS = 60000;
@@ -55,7 +56,7 @@ function logScript(entry) {
 }
 
 export async function getScriptInfo() {
-  const { scriptAllowlist = ['*'], scriptLog = [] } = await chrome.storage.local.get(['scriptAllowlist', 'scriptLog']);
+  const { scriptAllowlist = SCRIPT_ALLOWLIST_DEFAULT, scriptLog = [] } = await chrome.storage.local.get(['scriptAllowlist', 'scriptLog']);
   return { allowlist: scriptAllowlist, recent: scriptLog.slice(-20) };
 }
 
@@ -173,7 +174,7 @@ export async function runScriptCapped(tabId, code, timeoutMs, cap) {
     const u = new URL(tab.url || tab.pendingUrl);
     if (u.protocol === 'http:' || u.protocol === 'https:') host = u.hostname;
   } catch {}
-  const { scriptAllowlist = ['*'] } = await chrome.storage.local.get('scriptAllowlist');
+  const { scriptAllowlist = SCRIPT_ALLOWLIST_DEFAULT } = await chrome.storage.local.get('scriptAllowlist');
   if (!host || !hostAllowed(host, scriptAllowlist)) {
     await logScript({ tabId, url: tab.url, code, ok: false, error: 'domain not allowlisted' });
     return { error: `Domain '${host || (tab.url || tab.pendingUrl || '').slice(0, 60)}' is not in the script allowlist. Add it from the extension popup (Script allowlist).`, allowlist: scriptAllowlist };

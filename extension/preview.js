@@ -1,7 +1,7 @@
 // Popup (preview.html): loads tabs + derived views from the worker's ACTIONS registry (src/main.js) and storage.
 // A module: the hog list, new-tab URLs, duplicate rule and classifier maths come from src/shared.js (the worker uses its hog list and feature maths too).
 // Import only side-effect-free modules here (shared.js): cdp.js, tracking.js, visible.js etc. register browser listeners at import
-import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance } from './src/shared.js';
+import { hogReason, NEW_TAB_URLS, duplicateKey, tabFeatures, centroid, distance, SCRIPT_ALLOWLIST_DEFAULT } from './src/shared.js';
 // The pure helpers marked `export` are exported only for popup.test.mjs; the page itself never imports them
 
 let allTabs = [];
@@ -402,9 +402,9 @@ $('btn-refresh').addEventListener('click', guard(async () => {
 // --- Script allowlist: the only place it can be edited (deliberately not exposed over MCP) ---
 const DOMAIN_RE = /^(\*|([a-z0-9-]+\.)+[a-z]{2,}|localhost|\d{1,3}(\.\d{1,3}){3})$/;
 
-// Unset means allowed everywhere, same default as src/script.js
+// Unset means the default (allowed everywhere), the one the worker uses too
 async function getScriptAllowlist() {
-  const { scriptAllowlist = ['*'] } = await chrome.storage.local.get('scriptAllowlist');
+  const { scriptAllowlist = SCRIPT_ALLOWLIST_DEFAULT } = await chrome.storage.local.get('scriptAllowlist');
   return scriptAllowlist;
 }
 

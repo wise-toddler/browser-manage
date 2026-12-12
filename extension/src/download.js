@@ -9,6 +9,7 @@ import { inPage } from './cdp.js';
 import { markByText, unmarkText, linkTarget, pageDownload } from './page.js';
 import { runScriptCapped, hostAllowed } from './script.js';
 import { clampNumber, CDP_TIMEOUT_MS } from './util.js';
+import { SCRIPT_ALLOWLIST_DEFAULT } from './shared.js';
 import { targetSelector, notFound } from './read.js';
 
 const DOWNLOAD_TIMEOUT_MS = 30000;
@@ -80,7 +81,7 @@ async function extensionMode(url, ms, budgetMs) {
   const u = new URL(url);
   if (u.protocol === 'blob:') return { fallbackError: 'a blob: URL exists only inside the page that made it' };
   if (u.protocol !== 'data:') {
-    const { scriptAllowlist = ['*'] } = await chrome.storage.local.get('scriptAllowlist');
+    const { scriptAllowlist = SCRIPT_ALLOWLIST_DEFAULT } = await chrome.storage.local.get('scriptAllowlist');
     if (!hostAllowed(u.hostname, scriptAllowlist)) {
       return { error: `Domain '${u.hostname}' is not in the script allowlist, so the extension does not fetch from it either. Add it from the extension popup (Script allowlist).`, allowlist: scriptAllowlist };
     }

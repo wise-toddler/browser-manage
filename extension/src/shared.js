@@ -19,6 +19,10 @@ export const NEW_TAB_URLS = ["edge://newtab/", "chrome://newtab/", "about:newtab
 // Tabs are duplicates when this matches: the exact full URL (query and hash included), and those are always closed
 export const duplicateKey = url => url;
 
+// The script allowlist (run_script, and download's fetches) when the user never set one in the popup: every site. The
+// one definition, read by the worker and the popup alike, so tightening the default is one edit, not four
+export const SCRIPT_ALLOWLIST_DEFAULT = Object.freeze(['*']);
+
 // The dispose classifier's numeric features (the popup's nearest-centroid model reads these from the decision log)
 export const FEATURE_KEYS = ["ageMinutes", "idleMinutes", "activationCount", "avgGapMinutes", "maxGapMinutes", "totalFocusMs", "avgFocusPerVisit", "sessionCount", "domainTabCount", "redirectCount"];
 
