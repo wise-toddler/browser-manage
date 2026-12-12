@@ -6,7 +6,7 @@
 // refusal with unsupported: true).
 import { CDP_MS, IDLE_DETACH_MS } from '../gen/contract.js';
 import { withTimeout } from '../core/async.js';
-import { DebuggerUnavailableError, PageScriptError, isTimeout } from '../core/errors.js';
+import { DebuggerUnavailableError, PageScriptError, isTimeout, messageOf } from '../core/errors.js';
 
 /** @typedef {(method: string, params?: object, ms?: number, label?: string) => Promise<any>} Cmd */
 /** @typedef {{ type: string, message?: string, url?: string }} Dialog */
@@ -30,8 +30,6 @@ const LEFTOVER_CMD_MS = 2000;
 // How much of a dialog's message the "showing a dialog" error quotes
 const DIALOG_ERROR_QUOTE = 120;
 
-/** @param {unknown} e */
-const messageOf = e => String(/** @type {any} */ (e)?.message || '');
 
 /**
  * Debugger events for every tab: fn gets ({ tabId }, method, params). Returns the unsubscribe.
@@ -123,7 +121,7 @@ async function cleanLeftover(tabId) {
   await d.detach({ tabId }).catch(() => {}); // swallow: not ours (refused) or already gone
 }
 // swallow: logged; the first acquire must not fail on a cleanup that couldn't run
-const reconciled = reconcile().catch(e => console.warn('debugger reconcile failed:', e?.message));
+const reconciled = reconcile().catch(e => console.warn('debugger reconcile failed:', messageOf(e)));
 
 /** @param {number} tabId */
 async function acquire(tabId) {

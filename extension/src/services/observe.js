@@ -5,7 +5,7 @@
 // infobar. A snapshot that fails (a frozen tab, a page mid-navigation) never fails the action: the report says unknown.
 import { SNAPSHOT_MS } from '../gen/contract.js';
 import { diffState } from '../core/diff.js';
-import { isNotScriptable, isTimeout } from '../core/errors.js';
+import { isNotScriptable, isTimeout, messageOf } from '../core/errors.js';
 import { currentUrl, isBrowserPage, targetUrl } from '../core/urls.js';
 import { getDialog, onDebuggerEvent } from '../platform/cdp.js';
 import { runInPage } from '../platform/scripting.js';
@@ -80,7 +80,7 @@ function asSnapshot(s, base) {
 function snapshotFailure(e) {
   if (isNotScriptable(e)) return 'the page could not be scripted';
   if (isTimeout(e)) return `the page did not answer within ${SNAPSHOT_MS}ms (a frozen or busy tab)`;
-  return String(/** @type {any} */ (e)?.message);
+  return messageOf(e);
 }
 
 /**

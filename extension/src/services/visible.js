@@ -10,7 +10,7 @@
 // but the tab stays exempt from discarding (autoDiscardable is not restored).
 import { LIMITS } from '../gen/contract.js';
 import { serialByKey, sleep } from '../core/async.js';
-import { fail, noDebugger } from '../core/errors.js';
+import { fail, messageOf, noDebugger } from '../core/errors.js';
 import { clampTo } from '../core/numbers.js';
 import {
   HAS_DEBUGGER, SCREENCAST_TINY, ackFrame, evalValue, getDialog, onDebuggerEvent, onDetach, onLeftoverCleanup, pageCall,
@@ -157,7 +157,7 @@ async function start(tabId, p) {
       await teardown(tabId, v);
       unpin(tabId, 'visible');
     }
-    return fail(`visible mode failed: ${/** @type {any} */ (e)?.message}`);
+    return fail(`visible mode failed: ${messageOf(e)}`);
   }
 }
 
@@ -170,7 +170,7 @@ async function start(tabId, p) {
  */
 async function keepLoaded(tabId, v, warnings) {
   // swallow: reported as a warning
-  await setAutoDiscardable(tabId, false).catch(e => warnings.push(`the tab can still be discarded (${e.message})`));
+  await setAutoDiscardable(tabId, false).catch(e => warnings.push(`the tab can still be discarded (${messageOf(e)})`));
   if (on.get(tabId) === v) return;
   await setAutoDiscardable(tabId, v.autoDiscardable).catch(() => {}); // swallow: the tab may be gone too
   throw new Error('the debugger session ended while it was starting (tab closed, or the debugging infobar was '
@@ -191,13 +191,13 @@ async function enterMode(cmd, v, warnings) {
   // Not fatal, but the caller hears about it: the page then may not believe it is focused, or stays frozen
   // swallow (both): reported as warnings
   await cmd('Emulation.setFocusEmulationEnabled', { enabled: true })
-    .catch(e => warnings.push(`focus emulation failed (${e.message})`));
+    .catch(e => warnings.push(`focus emulation failed (${messageOf(e)})`));
   await cmd('Page.setWebLifecycleState', { state: 'active' })
-    .catch(e => warnings.push(`waking the page failed (${e.message})`));
+    .catch(e => warnings.push(`waking the page failed (${messageOf(e)})`));
   await startScreencast(cmd);
   // swallow: the live page is not fatal (new documents get the script anyway), but the caller hears about it
   return evalValue(cmd, SPOOF).catch(e => {
-    warnings.push(`the live page was not told it is visible (${e.message})`);
+    warnings.push(`the live page was not told it is visible (${messageOf(e)})`);
     return 'failed';
   });
 }
@@ -260,7 +260,7 @@ async function stop(tabId, why) {
   const reason = getDialog(tabId) ? 'a dialog blocks the page, so it could not be told' : 'undoing the spoof failed';
   // Fails quietly for a closed tab; logged since an open one stays exempt from discarding
   await setAutoDiscardable(tabId, v.autoDiscardable)
-    .catch(e => console.warn('visible mode: autoDiscardable not restored', e?.message)); // swallow: logged
+    .catch(e => console.warn('visible mode: autoDiscardable not restored', messageOf(e))); // swallow: logged
   unpin(tabId, 'visible');
   const warning = clean ? {} : { warning: `the page may still think it is visible (${reason}); reload it to be sure` };
   return { ok: true, visible: false, [why]: true, frames: v.frames, ...warning };

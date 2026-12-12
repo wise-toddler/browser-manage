@@ -194,11 +194,11 @@ export function classify(err, action) {
 
 /**
  * A thrown value's message: its message when it has one (not always an Error: a thrown string, undefined), else
- * the value as text.
+ * the value as text (never "undefined" for a value that has one). Throws only from a hostile getter (classify guards).
  * @param {unknown} err
  * @returns {string}
  */
-function messageOf(err) {
+export function messageOf(err) {
   const m = err != null && typeof err === 'object' ? /** @type {any} */ (err).message : undefined;
   return asText(m ?? err);
 }

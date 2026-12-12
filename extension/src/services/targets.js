@@ -1,7 +1,7 @@
 // @ts-check
 // What an action targets: a ref or selector (the selector it stands for, and what the agent hears when it isn't on the
 // page), and click text=... found by its visible text and marked for the selector path.
-import { fail, isFailure } from '../core/errors.js';
+import { fail, isFailure, messageOf } from '../core/errors.js';
 import { runInPageMaybe } from '../platform/scripting.js';
 import { markByText, unmarkText } from '../page.js';
 
@@ -58,7 +58,7 @@ export async function resolveTextTarget(tabId, q) {
   try {
     m = await runInPageMaybe(tabId, markByText, [q.text, mark]);
   } catch (e) {
-    return fail(String(/** @type {any} */ (e)?.message));
+    return fail(messageOf(e));
   }
   if (!m || m.error) return fail(m?.error || `no element with text "${q.text}"`);
   return {

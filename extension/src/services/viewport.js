@@ -6,7 +6,7 @@ import {
   MAX_SIDE_PX, VIEWPORT_DPR, VIEWPORT_DPR_MAX, VIEWPORT_DPR_MIN, VIEWPORT_MAX_PX, VIEWPORT_MIN_PX,
 } from '../gen/contract.js';
 import { serialByKey } from '../core/async.js';
-import { debuggerRefusal, fail, isDebuggerUnavailable } from '../core/errors.js';
+import { debuggerRefusal, fail, isDebuggerUnavailable, messageOf } from '../core/errors.js';
 import { evalValue, onDetach, pin, unpin, withDebugger } from '../platform/cdp.js';
 
 /** @typedef {import('../platform/cdp.js').Cmd} Cmd */
@@ -65,7 +65,7 @@ function badViewport(width, height, dpr) {
 export async function setViewport(tabId, p = {}) {
   if (typeof tabId !== 'number') return fail('tabId (number) required');
   return serial(tabId, () => applyViewport(tabId, p).catch(e => (isDebuggerUnavailable(e)
-    ? debuggerRefusal('Viewport emulation', e) : fail(String(e?.message)))));
+    ? debuggerRefusal('Viewport emulation', e) : fail(messageOf(e)))));
 }
 
 /**

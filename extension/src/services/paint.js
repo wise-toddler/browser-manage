@@ -4,6 +4,7 @@
 // made with tiny captures (a pump) or a tiny screencast; visible mode's own stream is used while it is on.
 import { LIMITS, SETTLE_MAX_MS, SETTLE_QUIET_MS, SNAPSHOT_MS } from '../gen/contract.js';
 import { sleep } from '../core/async.js';
+import { messageOf } from '../core/errors.js';
 import { clampTo } from '../core/numbers.js';
 import { isBrowserPage } from '../core/urls.js';
 import { HAS_DEBUGGER, SCREENCAST_TINY, ackFrame, onDebuggerEvent, withDebugger } from '../platform/cdp.js';
@@ -97,7 +98,7 @@ export async function paintWhile(tabId, fn, { strict = false } = {}) {
   } catch (e) {
     // swallow: a stream that couldn't start leaves fn unpainted (said in unpainted), unless strict
     if (entered || strict) throw e;
-    return { value: await fn(), frames: 0, method: 'none', unpainted: /** @type {any} */ (e)?.message };
+    return { value: await fn(), frames: 0, method: 'none', unpainted: messageOf(e) };
   } finally {
     off();
   }

@@ -4,7 +4,7 @@
 // one matcher (the same as click text=), through waitProbe.
 import { CDP_MS, LIMITS } from '../gen/contract.js';
 import { sleep } from '../core/async.js';
-import { fail } from '../core/errors.js';
+import { fail, messageOf } from '../core/errors.js';
 import { clampTo } from '../core/numbers.js';
 import { runInPageMaybe } from '../platform/scripting.js';
 import { requireTab } from '../platform/tabs.js';
@@ -98,7 +98,7 @@ async function look(w, t0, st) {
     return { ok: true, matched: w.want, elapsedMs: Date.now() - t0, url, painted: st.painted };
   } catch (e) {
     // swallow: a gone tab ends the wait (failure); any other probe error is kept as lastError and polled again
-    const message = String(/** @type {any} */ (e)?.message);
+    const message = messageOf(e);
     if (/No tab with id/.test(message)) return fail(message);
     // Page mid-navigation (frame gone / not yet scriptable): keep polling, but keep the reason: a page that never
     // takes scripts (an error page) fails every poll, and the timeout must say so rather than "not found"
