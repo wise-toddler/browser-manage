@@ -2,8 +2,9 @@
 // The in-page functions as the generator writes them (extension/src/gen/page.js, and the server's sources in
 // mcp-server/browser_manage/gen/page_fns.py), called by name in a real page served from 127.0.0.1 (spec §2.1 page-src,
 // §4.4's PS fixtures): PS1 which element click text= marks, PS2 DOM type with clear, PS3 pageEval running code once,
-// W1 click text= and wait_for text agreeing (one matcher, lib/text.js), every server function parsing in a page, and
-// PV3 (no page function writes to the page's console). Never the user's browser: a throwaway headless Chrome.
+// W1 one matcher (lib/text.js): click text= and wait_for agree on lower-case needles and keep v3.5.0's case split on
+// capitals, every server function parsing in a page, and PV3 (no page function writes to the page's console).
+// Never the user's browser: a throwaway headless Chrome.
 import assert from 'node:assert';
 import console from 'node:console';
 import { spawnSync } from 'node:child_process';
@@ -167,27 +168,36 @@ try {
     assert.strictEqual(await page.eval('typeof window.__ps3d'), 'undefined');
   });
 
-  // Whether wait_for's probe and click text= agree on each [page text, needle] pair: the disagreements
-  const disagreements = async pairs => {
+  // What wait_for's probe and click text= each say for every [page text, needle] pair: 'needle on text: wait_for W,
+  // click text= C' lines
+  const outcomes = async pairs => {
     await page.goto(`${base}/w1`);
-    const disagree = [];
+    const out = [];
     for (const [text, needle] of pairs) {
       await page.eval(`document.getElementById('w1').textContent = ${JSON.stringify(text)}, 1`);
       const probe = await call('waitProbe', { text: needle });
       const mark = await call('markByText', needle, 'data-w1');
       await call('unmarkText', 'data-w1');
-      const waits = !!probe?.text, clicks = !!mark && !mark.error;
-      if (waits !== clicks) disagree.push(`${JSON.stringify(needle)} on ${JSON.stringify(text)}: wait_for ${waits}, click text= ${clicks}`);
+      out.push({ text, needle, waits: !!probe?.text, clicks: !!mark && !mark.error });
     }
-    return disagree;
+    return out;
   };
+  const line = o => `${JSON.stringify(o.needle)} on ${JSON.stringify(o.text)}: wait_for ${o.waits}, click text= ${o.clicks}`;
+  const disagreements = async pairs => (await outcomes(pairs)).filter(o => o.waits !== o.clicks).map(line);
   await check('[W1] wait_for text and click text= match the same way (one matcher): lower-case needles, whitespace, accents', async () => {
     assert.deepStrictEqual(await disagreements([['Unsaved changes', 'saved'], ['Save   draft', 'save draft'], ['SAVE', 'save'],
       ['Résumé ready', 'résumé'], ['line one\n  line two', 'one line'], ['Open', 'opened'], ['Download Invoice', 'invoice']]), []);
   });
-  await check('[W1] wait_for text and click text= match the same way (one matcher): needles with capitals', async () => {
-    assert.deepStrictEqual(await disagreements([['Unsaved changes', 'Saved'], ['save', 'SAVE'], ['0 errors found', 'Error'],
-      ['Save draft', 'Save Draft']]), []);
+  // The one matcher keeps v3.5.0's deliberate case rule (a 3.5.0 cross-review fix, kept by the owner's decision):
+  // wait_for / expect_text use smart case (a capital in the needle makes case count, so "Saved" is not met by
+  // "Unsaved changes" and "Error" is gone from "0 errors found"); click text= (and find) always ignore case
+  await check('[W1] needles with capitals: wait_for is case-sensitive (smart case), click text= ignores case', async () => {
+    const want = [
+      ['Unsaved changes', 'Saved', false, true], ['save', 'SAVE', false, true], ['0 errors found', 'Error', false, true],
+      ['Save draft', 'Save Draft', false, true], ['Save Draft', 'Save Draft', true, true], ['Error: disk full', 'Error', true, true],
+    ];
+    const got = await outcomes(want.map(([text, needle]) => [text, needle]));
+    assert.deepStrictEqual(got.map(line), want.map(([text, needle, waits, clicks]) => line({ text, needle, waits, clicks })));
   });
 
   await check('page_fns.py: every server/ function source parses in a real page as a function of its own name', async () => {
