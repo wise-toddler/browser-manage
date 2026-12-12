@@ -10,23 +10,25 @@ from ipc import BASE_DIR, private_dir
 
 
 def guarded_dirs() -> list[tuple[str, str]]:
-    """(folder, label) pairs no caller-given path may be in: ~/Library on macOS, the XDG config/data/state dirs on Linux."""
+    """(folder, label) pairs no caller-given path may be in: ~/Library, the XDG config/data/state/runtime dirs, the run dir."""
     # $HOME's Library and the account's real one: overriding HOME must not move the guard
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
     dirs = [(os.path.join(h, "Library"), "~/Library") for h in homes]
-    # Linux keeps app config, autostart entries and systemd user units there. The defaults (~/.config, ~/.local/...) are
-    # hidden folders, refused anyway, but these variables can point anywhere (one set to the home itself is ignored)
-    for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
-        v = os.environ.get(var, "")
+    # Linux keeps app config, autostart entries and systemd user units there (runtime units in $XDG_RUNTIME_DIR/systemd).
+    # The defaults (~/.config, ~/.local/...) are hidden folders, refused anyway, but these variables can point anywhere
+    # (one set to the home itself is ignored). The server's run dir holds the registry clients trust and the sockets: only
+    # the server's own files go there (on macOS it is inside ~/Library already)
+    xdg = [(f"${var}", os.environ.get(var, "")) for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")]
+    for label, v in [*xdg, ("the server's run dir", BASE_DIR)]:
         if os.path.isabs(v) and os.path.normpath(v) not in {*homes, os.sep}:
-            dirs.append((os.path.normpath(v), f"${var}"))
+            dirs.append((os.path.normpath(v), label))
     return dirs
 
 
 # Reads (browser_upload) follow the same denylist and nothing more, on purpose: any other file this user can read can go
 # into a page, and from there anywhere, as if picked in the page's file dialog. Choosing what to upload is the caller's call
 def path_policy_error(path: str) -> str | None:
-    """Why a caller-given path is off limits to read or write (hidden, ~/Library, XDG config/data/state), else None."""
+    """Why a caller-given path is off limits to read or write (hidden, or in a guarded_dirs() folder), else None."""
     dirs = guarded_dirs()
     # The path as given (.. resolved) and where its symlinks lead: neither may be a dotfile/dotdir or in a guarded dir
     for p in {os.path.abspath(path), os.path.realpath(path)}:
@@ -67,7 +69,7 @@ def out_path_error(path: str, overwrite: bool = False) -> str | None:
 
 def write_out(path: str, data: bytes, overwrite: bool = False, own: bool = False) -> str | None:
     """Write data to path (left 0600); 'Error: ...' text or None. own: a file the server made in its run dir."""
-    # Caller-given paths: never hidden, ~/Library or an XDG config/data/state path, never over an existing file unless
+    # Caller-given paths: never hidden or in a guarded dir (~/Library, XDG, the run dir), never over an existing file unless
     # overwrite, never over an executable one (below). The policy is a denylist: anywhere else this user may write is allowed
     if not own and (why := path_policy_error(path)):
         return f"Error: refusing to write {path}: {why}"

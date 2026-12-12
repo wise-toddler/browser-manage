@@ -45,7 +45,8 @@ ARGS = {
     "browser_wait_for": {"tab_id": 1, "selector": "a"}, "browser_upload": {"tab_id": 1, "selector": "input", "paths": [__file__]},
     "browser_set_viewport": {"tab_id": 1, "width": 390, "height": 844}, "browser_sheets_write": {"tab_id": 1, "cells": {"B2": "hi"}},
     "browser_tab": {"name": "ex", "url": "https://example.com/"},
-    "browser_download": {"tab_id": 1, "url": "https://example.com/a.txt", "out_path": TMP},
+    # Not the run dir (TMP): caller paths there are refused before the extension is asked
+    "browser_download": {"tab_id": 1, "url": "https://example.com/a.txt", "out_path": tempfile.mkdtemp(prefix="tm-shapes-out-")},
     "browser_tab_report": {"kind": "cleanup", "check_prs": False},
 }
 current = [None]

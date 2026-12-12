@@ -357,13 +357,24 @@ with tempfile.TemporaryDirectory() as d:
     cfg = os.path.join(d, "cfg")
     os.makedirs(os.path.join(cfg, "autostart"))
     os.symlink(cfg, os.path.join(d, "cfg-link"))
-    saved_xdg = {k: os.environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME")}
+    saved_xdg = {k: os.environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR")}
     try:
         os.environ["XDG_CONFIG_HOME"], os.environ["XDG_DATA_HOME"] = cfg, saved_home
         for p in (os.path.join(cfg, "autostart", "evil.desktop"), os.path.join(d, "cfg-link", "autostart", "evil.desktop")):
             assert "inside $XDG_CONFIG_HOME" in (path_policy_error(p) or ""), p
             assert "inside $XDG_CONFIG_HOME" in run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": p, "overwrite": True}), p
         assert path_policy_error(os.path.join(d, "fine.txt")) is None
+        # $XDG_RUNTIME_DIR (systemd runtime units) and the server's run dir (the registry clients trust, sockets): a
+        # caller's out_path could replace the registry with page bytes there
+        run_root = os.path.join(d, "run")
+        os.makedirs(os.path.join(run_root, "systemd", "user"))
+        os.environ["XDG_RUNTIME_DIR"] = run_root
+        unit = os.path.join(run_root, "systemd", "user", "evil.service")
+        assert "inside $XDG_RUNTIME_DIR" in run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": unit}) and not os.path.exists(unit)
+        registry = ipc.REGISTRY_FILE
+        assert "inside the server's run dir" in (path_policy_error(registry) or "") and os.path.dirname(registry) == ipc.BASE_DIR, registry
+        assert "inside the server's run dir" in run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": registry, "overwrite": True})
+        assert not os.path.exists(registry)
     finally:
         for k, v in saved_xdg.items():
             if v is None:
