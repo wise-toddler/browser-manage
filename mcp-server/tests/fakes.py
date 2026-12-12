@@ -144,6 +144,7 @@ Scripted = Any
 class _Script:
     reply: Scripted
     delay_s: float = 0
+    served: bool = False
 
 
 @dataclass
@@ -159,6 +160,8 @@ class FakeExtension:
     def __post_init__(self) -> None:
         """Queue the replies given: {"action", "reply", "delay_s"?} dicts or (action, reply) pairs."""
         self._queues: dict[str, list[_Script]] = {}
+        # Every scripted reply in order, served or not (the queues drop served ones but keep each action's last)
+        self._scripts: list[tuple[str, _Script]] = []
         given, self.replies = self.replies, []
         for r in given:
             if isinstance(r, dict):
@@ -171,7 +174,9 @@ class FakeExtension:
         if action not in ACTIONS:
             raise PayloadError(f"{action} is not an action in contract/actions.json")
         for reply in replies:
-            self._queues.setdefault(action, []).append(_Script(reply, delay_s))
+            item = _Script(reply, delay_s)
+            self._queues.setdefault(action, []).append(item)
+            self._scripts.append((action, item))
             self.replies.append({"action": action, "reply": reply})
         return self
 
@@ -183,6 +188,7 @@ class FakeExtension:
         if not queue:
             raise LookupError(f"FakeExtension: no reply scripted for {action} (payload {payload!r:.200})")
         item = queue.pop(0) if len(queue) > 1 else queue[0]
+        item.served = True
         if self.clock and item.delay_s:
             self.clock.advance(item.delay_s)
         reply = item.reply(payload) if callable(item.reply) else copy.deepcopy(item.reply)
@@ -198,14 +204,12 @@ class FakeExtension:
         return [c.as_tuple() for c in self.calls]
 
     def unused(self) -> dict[str, int]:
-        """Replies scripted but never served, per action (the last one of each counts as used once it was served)."""
-        served = {}
-        for action, queue in self._queues.items():
-            count = sum(1 for c in self.calls if c.action == action)
-            left = len(queue) - (1 if count and len(queue) == 1 else 0)
-            if left > 0:
-                served[action] = left
-        return served
+        """Replies scripted but never served, per action."""
+        left: dict[str, int] = {}
+        for action, item in self._scripts:
+            if not item.served:
+                left[action] = left.get(action, 0) + 1
+        return left
 
 
 @contextlib.contextmanager
