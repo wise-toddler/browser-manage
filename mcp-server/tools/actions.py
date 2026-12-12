@@ -16,13 +16,14 @@ PAINT_RANGE_MS = (100, 15000)
 VISIBLE_MAX_MS = 600000
 
 
-@tool("browser_action", "Act in a tab (background tabs too, no focus change). click by ref, selector, text (visible text) or x,y "
+@tool("browser_action", "Act in a tab (background tabs too, no focus change). click by ref, selector, text (any case) or x,y "
       "(several: the visible topmost, `hit`); type text (\\n = Enter; clear=true replaces); key (Enter, Shift+Tab...); scroll; "
       "navigate url; back; forward; reload (hard=true: no cache); dialog (answer alert/confirm/prompt: accept, text); "
       "paint (keep a hidden tab rendering ms); visible (hidden tab acts visible and focused for ms, 0 = off: real input, infobar); "
       "activate (steals focus: needs allow_focus=true). On hidden tabs type/key are real input, click/scroll synthetic (real=true: "
       "real mouse). Navigations, also ones a click/key starts, wait for load and settle (wait_until=none: don't). "
-      "expect_text/selector/url then wait for that result (expect_gone: for it to vanish); not met in timeout_ms is an error, "
+      "expect_text (case-sensitive if it has a capital)/selector/url then wait for that result (expect_gone: to vanish); not met in "
+      "timeout_ms is an error, "
       "but the action was sent: don't repeat it blindly. Result: url, title, ready, `changed` (url/title, dialogs, alerts, "
       "headings, new tabs; nothing=true). screenshot=true adds one.", schema({
     **TAB_ID,

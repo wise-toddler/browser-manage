@@ -13,7 +13,7 @@ PROFILE_PROP = {
 # List-of-tab-IDs schema shared by tab tools (ids or handle names)
 TAB_IDS = {"type": "array", "items": {"type": ["integer", "string"]}}
 # Schema entries shared by in-tab tools: spread with **TAB_ID / **REF_PROP. A name is resolved in dispatch(), so handlers see an int
-TAB_ID = {"tab_id": {"type": ["integer", "string"], "description": "Tab id or handle name"}}
+TAB_ID = {"tab_id": {"type": ["integer", "string"], "description": "Tab id or handle"}}
 REF_PROP = {"ref": {"type": ["string", "integer"]}}
 
 # After an action (browser_action, browser_upload): settle, wait for an expected change, report what changed

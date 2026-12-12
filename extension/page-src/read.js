@@ -62,9 +62,10 @@ export function pageText(opts) {
   };
 }
 
-// wait_for probe: is the selector present (open shadow roots included) / is the text on the page? Text is matched the way
-// click text= matches it (normText: case and whitespace runs ignored), in the rendered text, or the text nodes of a tab
-// that never painted
+// wait_for probe: is the selector present (open shadow roots included) / is the text on the page? Text is a substring of
+// the rendered text (or the text nodes of a tab that never painted), whitespace runs collapsed, in "smart case": with a
+// capital in it, case counts ("Saved" isn't met by "Unsaved changes", "Error" is gone from "0 errors found"); all lower
+// case, case is ignored as click text= ignores it (normText)
 export function waitProbe(p) {
   const out = {};
   try {
@@ -72,7 +73,10 @@ export function waitProbe(p) {
   } catch (e) {
     return { error: `bad selector: ${e.message}` };
   }
-  if (p.text) out.text = !!document.body && normText(renderedText(document.body)[0]).includes(normText(p.text));
+  if (p.text) {
+    const fold = p.text === p.text.toLowerCase() ? normText : clean;
+    out.text = !!document.body && fold(renderedText(document.body)[0]).includes(fold(p.text));
+  }
   return out;
 }
 

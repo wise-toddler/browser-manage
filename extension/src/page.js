@@ -200,7 +200,7 @@ export function markByText(text, mark) {
     '[role=switch],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"])';
   // Whitespace runs collapsed to one space, trimmed
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
-  // Text as the text targets compare it (click text=, wait_for text, expect_text): whitespace runs collapsed, case ignored
+  // Text as click text= compares it: whitespace runs collapsed, case ignored (wait_for text and expect_text: waitProbe)
   const normText = s => clean(s).toLowerCase();
   // end of shared helpers
   const want = normText(text);
@@ -780,9 +780,10 @@ export function pageText(opts) {
   };
 }
 
-// wait_for probe: is the selector present (open shadow roots included) / is the text on the page? Text is matched the way
-// click text= matches it (normText: case and whitespace runs ignored), in the rendered text, or the text nodes of a tab
-// that never painted
+// wait_for probe: is the selector present (open shadow roots included) / is the text on the page? Text is a substring of
+// the rendered text (or the text nodes of a tab that never painted), whitespace runs collapsed, in "smart case": with a
+// capital in it, case counts ("Saved" isn't met by "Unsaved changes", "Error" is gone from "0 errors found"); all lower
+// case, case is ignored as click text= ignores it (normText)
 export function waitProbe(p) {
   // shared helpers (generated from page-src/lib)
   // The first match, open shadow roots included (depth-first), or null
@@ -794,7 +795,7 @@ export function waitProbe(p) {
   };
   // Whitespace runs collapsed to one space, trimmed
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
-  // Text as the text targets compare it (click text=, wait_for text, expect_text): whitespace runs collapsed, case ignored
+  // Text as click text= compares it: whitespace runs collapsed, case ignored (wait_for text and expect_text: waitProbe)
   const normText = s => clean(s).toLowerCase();
   // An element's rendered text (innerText), or, when that is empty (a tab that never painted can report it so while its
   // text is there), its text nodes outside scripts and styles: [text, fromTextContent]
@@ -813,7 +814,10 @@ export function waitProbe(p) {
   } catch (e) {
     return { error: `bad selector: ${e.message}` };
   }
-  if (p.text) out.text = !!document.body && normText(renderedText(document.body)[0]).includes(normText(p.text));
+  if (p.text) {
+    const fold = p.text === p.text.toLowerCase() ? normText : clean;
+    out.text = !!document.body && fold(renderedText(document.body)[0]).includes(fold(p.text));
+  }
   return out;
 }
 

@@ -56,7 +56,7 @@ export const shadowRoots = () => {
 // Whitespace runs collapsed to one space, trimmed
 export const clean = s => (s || '').replace(/\s+/g, ' ').trim();
 
-// Text as the text targets compare it (click text=, wait_for text, expect_text): whitespace runs collapsed, case ignored
+// Text as click text= compares it: whitespace runs collapsed, case ignored (wait_for text and expect_text: waitProbe)
 export const normText = s => clean(s).toLowerCase();
 
 // An element's rendered text (innerText), or, when that is empty (a tab that never painted can report it so while its

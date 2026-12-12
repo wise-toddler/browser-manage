@@ -32,12 +32,12 @@ Control browser tabs across Chrome and Edge profiles from terminal/CLI via MCP.
 | `browser_tab_report` | Read-only reports by `kind`: cleanup (merged/closed PRs, exact-URL duplicates, sign-in/search/new-tab pages; ids safe to close), stale, activity, memory (JS heap, hogs), predictions, decisions, domains | Extension |
 | `browser_reload_extension` | Reload extension code from disk | Extension |
 | **Page** (background tabs, no focus) | | |
-| `browser_action` | click/type/key/scroll/navigate/back/forward/reload/dialog by ref, selector, text or x,y; paint/visible keep a hidden tab rendering, activate brings it forward (`allow_focus=true`); navigations wait for load and settle; `expect_text`/`expect_selector`/`expect_url` wait for the result; `changed` says what changed; `screenshot=true` is opt-in | Extension |
+| `browser_action` | click/type/key/scroll/navigate/back/forward/reload/dialog by ref, selector, text or x,y; paint/visible keep a hidden tab rendering, activate brings it forward (`allow_focus=true`); navigations wait for load and settle; `expect_text`/`expect_selector`/`expect_url` wait for the result (text as in `browser_wait_for`); `changed` says what changed; `screenshot=true` is opt-in | Extension |
 | `browser_run_script` | JS in page context, logged: last expression, top-level `await`/`return`, `timeout_ms` (20s default, 60s max), wakes sleeping tabs; `raw=true` prints only the value, `out_path` writes all of it, `info=true` shows the allowlist and last 20 runs | Extension |
 | `browser_get_page_text` | Readable text (article/main/body, or a `selector`/`ref`), 8000 chars per call; the last line gives the `offset` of the rest | Extension |
 | `browser_read_page` | Role/name tree with stable `[ref=N]` | Extension |
 | `browser_find` | Elements matching words, with refs | Extension |
-| `browser_wait_for` | Wait for selector/ref/text/URL (or gone), up to 600s: use instead of `sleep` | Extension |
+| `browser_wait_for` | Wait for selector/ref/text/URL (or gone), up to 600s: use instead of `sleep`. Text is a substring, whitespace runs ignored, in smart case: case-sensitive when it has a capital (`Saved` isn't met by "Unsaved changes"), else case ignored (as `click text=` always ignores it) | Extension |
 | `browser_screenshot` | Viewport, element crop (`selector`/`ref`), `clip` box, or full page in 8000px tiles; hidden tabs too | Extension |
 | `browser_upload` | Set files on `<input type=file>`; `expect_*` and `changed` as in `browser_action` | Extension |
 | `browser_download` | Fetch a URL or a link's file with the tab's session (cookies) and write it to a file or folder (name from Content-Disposition, else the URL) | Extension |

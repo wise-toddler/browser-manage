@@ -121,9 +121,9 @@ def _page_text(r: dict[str, Any], offset: int) -> str:
     return f"{head}\n\n{body}{tail}"
 
 
-@tool("browser_wait_for", "Use instead of sleep. Wait until an element (selector, ref) or text appears (gone=true: "
-      f"disappears) and/or the URL contains url_contains. Up to {WAIT_TOTAL_MAX_MS // 1000}s (over 100s needs a longer shell "
-      "timeout). Hidden tabs get frames unless paint=false.", schema({
+@tool("browser_wait_for", "Use instead of sleep. Wait until an element (selector, ref) or text (case-sensitive if it has a "
+      f"capital) appears (gone=true: disappears) and/or the URL contains url_contains. Up to {WAIT_TOTAL_MAX_MS // 1000}s (over "
+      "100s: raise the shell timeout). Hidden tabs get frames unless paint=false.", schema({
     **TAB_ID,
     "selector": {"type": "string"},
     **REF_PROP,

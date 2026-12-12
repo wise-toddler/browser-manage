@@ -37,21 +37,27 @@ r = await uploadFiles(1, { selector: '#f', paths: ['/x/a.txt'], files: [{ name: 
 assert.deepStrictEqual(r, { error: 'page returned nothing (not scriptable: browser/extension page?)' });
 console.log('PASS upload with no answer from the page is an error');
 
-// waitProbe (wait_for text, expect_text) matches text the way click text= does: case and whitespace runs ignored. A tab
-// that never painted (empty innerText) is read from its text nodes
+// waitProbe (wait_for text, expect_text): a substring, whitespace runs ignored, in smart case (case ignored for all lower
+// case text, as click text= ignores it; case-sensitive once the text has a capital). A tab that never painted (empty
+// innerText) is read from its text nodes
 const { waitProbe } = await import('./src/page.js');
 let nodes = [];
 const walker = () => ({ i: 0, nextNode() { return this.i < nodes.length ? { data: nodes[this.i++], parentElement: { closest: () => null } } : null; } });
 globalThis.NodeFilter = { SHOW_TEXT: 4 };
 globalThis.document = { body: { innerText: 'Welcome back.\n  Please SIGN\n in to continue' }, createTreeWalker: walker };
-assert.deepStrictEqual([waitProbe({ text: 'sign in' }), waitProbe({ text: 'Sign  In' }), waitProbe({ text: 'sign out' })],
-  [{ text: true }, { text: true }, { text: false }]);
+assert.deepStrictEqual([waitProbe({ text: 'sign in' }), waitProbe({ text: 'Sign  In' }), waitProbe({ text: 'SIGN in' }), waitProbe({ text: 'sign out' })],
+  [{ text: true }, { text: false }, { text: true }, { text: false }]);
 document.body.innerText = '';
 nodes = ['Please ', 'Sign', '\n In'];
-assert.deepStrictEqual(waitProbe({ text: 'sign in' }), { text: true });
+assert.deepStrictEqual([waitProbe({ text: 'sign in' }), waitProbe({ text: 'Sign In' })], [{ text: true }, { text: true }]);
+// A capital makes case count: "Saved" isn't met by "Unsaved changes", and "Error" (gone=true) is gone from "0 errors found"
+document.body.innerText = 'Draft - Unsaved changes';
+assert.deepStrictEqual([waitProbe({ text: 'Saved' }), waitProbe({ text: 'saved' }), waitProbe({ text: 'Unsaved' })], [{ text: false }, { text: true }, { text: true }]);
+document.body.innerText = 'Checked: 0 errors found';
+assert.deepStrictEqual([waitProbe({ text: 'Error' }), waitProbe({ text: 'error' })], [{ text: false }, { text: true }]);
 delete globalThis.document;
 delete globalThis.NodeFilter;
-console.log('PASS wait_for text matches like click text=: case and whitespace ignored, text nodes of an unpainted tab');
+console.log('PASS wait_for text: whitespace ignored, smart case (a capital makes case count), text nodes of an unpainted tab');
 
 // The upload's input description counts matches in open shadow roots too, where the input itself was found
 const { describeUploadTarget } = await import('./src/page.js');
