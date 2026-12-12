@@ -212,6 +212,8 @@ scripts/test.sh js         # browserless node tests: every extension/*.test.* th
 scripts/test.sh chrome     # node tests that read process.env.CHROME; a missing Chrome fails unless ALLOW_SKIP_CHROME=1
 scripts/test.sh smoke      # extension/*.smoke.mjs: the real extension in headless Chrome for Testing (CFT=/path, else
                            #   downloaded once by @puppeteer/browsers into ~/.cache/browser-manage; CFT_CACHE moves it)
+                           #   with the real native host and ipc.py (BM_PYTHON: a Python 3.10+, default python3;
+                           #   EXT_DIR loads another unpacked copy, e.g. the unzipped release)
 scripts/test.sh py         # every mcp-server/tests/test_*.py (TAB_MANAGER_DIR keeps them off the live sockets)
 scripts/test.sh py39       # host.py imported and run as the native host under Python 3.9 (PY39=/path, else python3.9 or /usr/bin/python3)
 ```
@@ -248,7 +250,7 @@ real time. Python tests measure with `time.monotonic()` and give upper bounds ro
 | Debugger sessions and pins, console/network capture, script allowlist | `cdp.test.mjs`, `debug.test.mjs`, `host_allowed.test.js` |
 | run_script's allowlist gate at the run and frozen-tab wake; download's one budget for find + fetch; wait_for, expect_* and upload on a page that takes no scripts | `script.test.mjs`, `download.test.mjs`, `read.test.mjs` |
 | Page reading, actions, uploads, dialogs, screenshots in real headless Chrome | `extension/page.test.mjs`, `extension/capture.test.mjs` |
-| The real extension in Chrome for Testing: manifest, module worker, chrome.runtime messaging, popup | `extension/extension.smoke.mjs` |
+| The real extension in Chrome for Testing: manifest, module worker, chrome.runtime messaging, popup; the real native host and ipc.py through it (ping, getTabs) | `extension/extension.smoke.mjs` |
 | Native host and socket IPC, every tool through the registry | `mcp-server/tests/test_host_ipc.py`, `test_host_frames.py` |
 | server.py over stdio (raw JSON-RPC, as mcp-call speaks it) | `test_protocol.py` |
 | Page tools, page text paging, wait_for slices, tab handles, run_script out_path, safe file writes, profile resolution, timeouts | `test_page_tools.py` |

@@ -6,7 +6,9 @@
 # process.env.CHROME is a Chrome test. Works with the stock macOS bash 3.2 and without GNU coreutils.
 # Env: CHROME=/path (else found), ALLOW_SKIP_CHROME=1 (no Chrome or Chrome for Testing: skip those suites instead of failing),
 #      CFT=/path (a Chrome for Testing binary for smoke; else downloaded, see below), CFT_VERSION (default stable),
-#      CFT_CACHE (download dir, default ~/.cache/browser-manage/chrome-for-testing),
+#      CFT_CACHE (download dir, default ~/.cache/browser-manage/chrome-for-testing), EXT_DIR=/path (smoke: load that
+#      unpacked extension instead of extension/, e.g. the unzipped release), BM_PYTHON=/path (smoke: a Python 3.10+ for
+#      host.py and the ipc.py client; default python3),
 #      SKIP_TESTS="a.test.mjs ..." (basenames to skip, printed), PY39=/path (a Python 3.9 for py39),
 #      COVERAGE=1 (py under coverage.py, report + floor from mcp-server/.coveragerc; js/chrome: a c8 report of
 #      extension/src + preview.js from the node tests' V8 coverage, no floor)
@@ -118,7 +120,8 @@ if want chrome; then
   fi
 fi
 # The real extension, loaded unpacked into Chrome for Testing (branded Chrome ignores --load-extension) with a
-# throwaway profile: CFT=/path, else @puppeteer/browsers (pinned) downloads chrome@${CFT_VERSION:-stable} into CFT_CACHE
+# throwaway profile, talking to the real native host (host.py, through the profile's own NativeMessagingHosts dir) and
+# ipc.py: CFT=/path, else @puppeteer/browsers (pinned) downloads chrome@${CFT_VERSION:-stable} into CFT_CACHE
 # (once per Chrome version; resolving "stable" needs the network)
 if want smoke; then
   if [[ -z ${CFT:-} ]]; then

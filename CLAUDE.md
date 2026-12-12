@@ -71,7 +71,7 @@ browser-manage/
 │   ├── src/{capture,script,read,debug,viewport,tabs,tracking,util,visible}.js
 │   ├── preview.html/js        # popup
 │   ├── *.test.js / *.test.mjs # node tests, no deps (page/capture: headless Chrome)
-│   ├── extension.smoke.mjs    # the real extension loaded into Chrome for Testing (scripts/test.sh smoke)
+│   ├── extension.smoke.mjs    # the real extension in Chrome for Testing + the real native host and ipc.py (scripts/test.sh smoke)
 │   └── virtual-clock.mjs      # test helper: timers and Date on a virtual clock (use it for any wait in a browserless test)
 ├── native-host/host.py        # native messaging <-> Unix socket (~/Library/Application Support/tab-manager/tab-manager-<browser>-<profile>.sock); must stay Python 3.9-safe
 ├── mcp-server/
