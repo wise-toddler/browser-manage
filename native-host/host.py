@@ -52,7 +52,7 @@ REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 PENDING_TTL_S = 180
 # Ping the extension this often; registry last_seen moves only on its pong
 HEARTBEAT_S = 30
-# A log past this size is moved to <log>.1 when a host starts (it gets a line per extension message)
+# A log past this size is moved to <log>.1, replacing the older one (it gets a line per extension message, and a host can run for weeks)
 LOG_MAX_BYTES = 5 << 20
 # The browser closes the port on a host-to-extension message over 1MB, cutting off every client of the profile
 MAX_TO_EXTENSION_BYTES = 1 << 20
@@ -66,17 +66,18 @@ SOCK_FALLBACK_ROOT = "/tmp"
 
 
 def log(msg: str) -> None:
-    """Append one line to the log; a log that can't be written never takes the host down."""
-    with contextlib.suppress(OSError), open(LOG_FILE, 'a') as f:
-        f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+    """Append one line to the log (moved to <log>.1 past LOG_MAX_BYTES); a log that can't be written never takes the host down."""
+    with contextlib.suppress(OSError), open(LOG_FILE, 'ab') as f:
+        f.write(f"{time.strftime('%H:%M:%S')} {msg}\n".encode('utf-8', 'replace'))
+        # Every profile's host appends here: only the file this line went to is moved (another host may just have moved it)
+        if f.tell() > LOG_MAX_BYTES and os.stat(LOG_FILE).st_ino == os.fstat(f.fileno()).st_ino:
+            os.replace(LOG_FILE, LOG_FILE + '.1')
 
 
 def tighten_log() -> None:
-    """Keep the log private (0600) and bounded (moved to <log>.1 once past LOG_MAX_BYTES)."""
+    """Keep the log private (0600): one written before the host's umask was set may not be."""
     with contextlib.suppress(OSError):
         os.chmod(LOG_FILE, 0o600)
-        if os.path.getsize(LOG_FILE) > LOG_MAX_BYTES:
-            os.replace(LOG_FILE, LOG_FILE + '.1')
 
 
 def set_nonblocking(fd: int) -> None:
@@ -181,16 +182,16 @@ class Host:
             return None
         raw = bytes(self._inbuf[4:4 + length])
         del self._inbuf[:4 + length]
-        # The head of the raw frame: no re-serializing a multi-MB screenshot reply just to log it
-        log(f"Received message: {raw[:100].decode('utf-8', 'replace')}")
         try:
             message = json.loads(raw.decode('utf-8'))
         except ValueError:
             message = None
         if not isinstance(message, dict):
-            log("Dropped undecodable message")
+            log(f"Dropped undecodable message ({length} bytes)")
             # Not None: the drain loop stops on None and would strand any frames queued behind this one
             return {}
+        # What arrived, not what it holds: replies carry page text, scripts' results and screenshots
+        log(f"Received {message.get('action') or 'reply'} id={message.get('id')!r} ({length} bytes)")
         return message
 
     def set_ipc_paths(self, browser: object, profile: object) -> None:
