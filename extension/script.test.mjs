@@ -3,6 +3,10 @@
 // doesn't name is refused before any script runs, subdomains and the default are allowed, and a tab that navigated
 // to another host between the check and the run is refused on the debugger path and on the page-eval fallback.
 import assert from 'node:assert';
+import { useVirtualClock } from './virtual-clock.mjs';
+
+// Timers and Date on a virtual clock: the frozen tab's unanswered probes time out in virtual time, not ~2s of real time
+useVirtualClock();
 
 const listener = () => ({ addListener() {}, removeListener() {} });
 const store = {};
