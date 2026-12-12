@@ -45,8 +45,8 @@ export async function activateTab(tabId, p, ctx) {
   return { ok: true };
 }
 
+// p.url was checked by validateAction (actions.js) before anything was sent
 export async function navigateTab(tabId, p) {
-  if (!/^https?:\/\//.test(p.url || '')) return { error: 'navigate needs an http(s) url' };
   await chrome.tabs.update(tabId, { url: p.url });
   return afterNavigation(tabId, p);
 }

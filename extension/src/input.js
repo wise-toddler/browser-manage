@@ -189,6 +189,7 @@ async function aimKey({ q, cmd }) {
 }
 
 async function clickAt({ tabId, q, cmd, hidden, input }, { x, y }) {
+  // An empty selector: validateAction only refuses a click with no selector at all
   if (x == null || y == null) return { error: 'click needs x,y, selector or ref' };
   const button = q.button || 'left', clickCount = q.double ? 2 : 1;
   const steps = [['mouseMoved', {}], ['mousePressed', { button, clickCount }], ['mouseReleased', { button, clickCount }]];
@@ -214,8 +215,8 @@ async function wheel({ tabId, q, cmd }, { x, y }) {
   return settled(tabId, q);
 }
 
+// q.text was checked by validateAction (actions.js) before anything was sent
 async function typeText({ tabId, q, cmd, hidden, input }) {
-  if (typeof q.text !== 'string') return { error: 'type needs text' };
   if (!(await evalValue(cmd, ACTIVE_EDITABLE))) return { error: `type: no editable field has focus; ${SHORTCUT_RISK}. Nothing was typed` };
   // The editor typing starts in (outermost contenteditable around the focus, else the field): rich editors
   // (X's Draft.js) re-render on Enter, so focus inside it again counts as still in the field
