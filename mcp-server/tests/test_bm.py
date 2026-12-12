@@ -13,8 +13,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import bm  # noqa: E402
 import ipc  # noqa: E402
-import tools.learning  # noqa: E402
-import tools.tabs  # noqa: E402
 from analysis import COLD_START_DECISIONS, NUMERIC_FEATURES  # noqa: E402
 
 NOW_MS = time.time() * 1000
@@ -40,10 +38,8 @@ def fake_send(action, payload, timeout=10, profile=None):
 
 
 def use(send):
-    """Answer every extension call with `send`: ipc's own (looked up at call time) and the names the tool modules imported."""
+    """Answer every extension call with `send`: tools look ipc's transport up at call time (tools.results.ext_send)."""
     ipc.send_extension_command = send
-    tools.learning.send_extension_command = send  # type: ignore[attr-defined]
-    tools.tabs.send_extension_command = send  # type: ignore[attr-defined]
 
 
 use(fake_send)
