@@ -11,7 +11,8 @@
     "debugger",
     "storage",
     "alarms",
-    "scripting"
+    "scripting",
+    "favicon"
   ],
   "background": {
     "service_worker": "src/main.js",

@@ -36,15 +36,12 @@ globalThis.chrome = {
   runtime: { sendMessage: async msg => {
     sent.push(msg);
     return { getTabs: tabsReply, closeTabs: { closed: msg.tabIds?.length } }[msg.action];
-  } },
+  }, getURL: path => `chrome-extension://bm-test${path}` },
   storage: { local: {
     get: async () => ({ profileId: 'abcd1234', profileName: 'work', tabTracking: tracking, decisionLog: [], scriptAllowlist: ['github.com'] }),
     set: async () => {},
   } },
-  // The browser's own copy of each tab's favicon: what the popup shows (a page's icon, never a favicon service's)
-  tabs: { remove: async () => {}, update: async () => {}, query: async () => [
-    { id: 1, favIconUrl: 'https://evil.example/"><b>i.ico' }, { id: 2, favIconUrl: 'data:image/png;base64,AAAA' },
-    { id: 4, favIconUrl: 'chrome://theme/IDR_NEW_TAB' }] },
+  tabs: { remove: async () => {}, update: async () => {} },
   windows: { update: async () => {} },
 };
 
@@ -68,11 +65,13 @@ const list = els['tab-list'].innerHTML;
 assert.ok(list.includes('&quot;&gt;&lt;img src=x onerror=alert(1)&gt;'), list);
 assert.ok(!/<img src=x|<script>|<b>grp/.test(list), 'untrusted strings reached the HTML unescaped');
 assert.ok(list.includes('&lt;b&gt;grp&lt;/b&gt;'), 'group name escaped');
-// Favicons: each tab's own (escaped), none for a browser page or a tab without one; no tab's host goes to a third party
+// Favicons: the browser's cached icon of each http(s) page through the extension's own _favicon URL (page URL encoded,
+// then escaped), none for a browser page; no request goes to a site or a favicon service
 assert.ok(!/google\.com|s2\/favicons/.test(list), 'tab hosts sent to a favicon service');
+const icon = u => `chrome-extension://bm-test/_favicon/?pageUrl=${encodeURIComponent(u)}&amp;size=16`;
 assert.deepStrictEqual([...list.matchAll(/<img class="favicon" src="([^"]*)">/g)].map(m => m[1]),
-  ['https://evil.example/&quot;&gt;&lt;b&gt;i.ico', 'data:image/png;base64,AAAA']);
-assert.strictEqual((list.match(/<span class="favicon"><\/span>/g) || []).length, 2);
+  [icon('https://evil.example/"><script>'), icon('https://docs.example/a'), icon('https://docs.example/a')]);
+assert.strictEqual((list.match(/<span class="favicon"><\/span>/g) || []).length, 1);
 assert.strictEqual((list.match(/class="tab-item"/g) || []).length, 4);
 assert.strictEqual(els['stat-total'].textContent, 4);
 assert.strictEqual(els['stat-groups'].textContent, 1);

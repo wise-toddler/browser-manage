@@ -28,20 +28,19 @@ function send(action, payload = {}) {
 // A reply that should be a list: anything else shows as empty
 const asList = r => (Array.isArray(r) ? r : []);
 
-// The open tabs from the worker. A failed listing throws, so the popup shows the error instead of an empty list. Each
-// row gets the tab's own favicon URL from the browser: a favicon service would be sent every open tab's host
+// The open tabs from the worker. A failed listing throws, so the popup shows the error instead of an empty list
 async function fetchTabs() {
   const r = await send('getTabs');
   if (r?.error) throw new Error(r.error);
-  const icons = new Map((await chrome.tabs.query({}).catch(() => [])).map(t => [t.id, t.favIconUrl]));
-  return asList(r).map(t => ({ ...t, favIconUrl: icons.get(t.id) }));
+  return asList(r);
 }
 
-// A favicon the popup may show: the page's own (measured hog rows carry none: the listing's), over http(s) or inline;
-// none for anything else (browser pages)
+// A favicon the popup may show: the browser's own cached icon for the tab's page, through the favicon permission's
+// _favicon URL, so opening the popup requests nothing from any site (a tab's favIconUrl would be fetched from the site,
+// with its cookies) or favicon service; none for anything but http(s) pages (browser pages)
 function faviconOf(t) {
-  const url = t.favIconUrl ?? allTabs.find(a => a.id === t.id)?.favIconUrl;
-  return /^(https?:|data:image\/)/.test(url || '') ? url : null;
+  const url = t.url ?? allTabs.find(a => a.id === t.id)?.url;
+  return /^https?:/.test(url || '') ? chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(url)}&size=16`) : null;
 }
 
 // A user action that can fail (the worker gone, a tab closed meanwhile, a refused storage write): the failure shows
