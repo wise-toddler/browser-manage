@@ -1,10 +1,12 @@
 """Host + IPC tests against a fake extension; never touches live hosts. Run: cd mcp-server && uv run python3 tests/test_host_ipc.py"""
 
 import asyncio
+import atexit
 import base64
 import json
 import os
 import random
+import shutil
 import socket
 import statistics
 import struct
@@ -14,7 +16,10 @@ import tempfile
 import threading
 import time
 
-TMP = tempfile.mkdtemp(prefix="tm-ipc-")
+# Short, under /tmp: the host's socket goes in here, and under a long TMPDIR its path would pass AF_UNIX's 104 bytes
+# (the host would then use the shared /tmp/tab-manager-<uid> fallback, where parallel runs collide)
+TMP = tempfile.mkdtemp(prefix="tm-ipc-", dir="/tmp")
+atexit.register(shutil.rmtree, TMP, True)
 # Must be set before ipc/tools import: they read it once
 os.environ["TAB_MANAGER_DIR"] = TMP
 HERE = os.path.dirname(os.path.abspath(__file__))

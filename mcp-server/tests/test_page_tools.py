@@ -349,7 +349,8 @@ def key_of(p):
     return p and ipc.profile_key(p)
 
 
-with tempfile.TemporaryDirectory() as d:
+# Socket dirs under /tmp: a long TMPDIR passes AF_UNIX's 104-byte path limit
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
     now = time.time()
     with open(ipc.REGISTRY_FILE, "w") as f:
@@ -385,7 +386,7 @@ with tempfile.TemporaryDirectory() as d:
 print("PASS profile resolution (ambiguous refused, stale ignored) and transport errors")
 
 # Deadline: the reply must start within the timeout; bytes still flowing extend it (big replies finish), a dribble is cut at the cap
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     srv_path = os.path.join(d, "h.sock")
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(srv_path)
@@ -423,7 +424,8 @@ with tempfile.TemporaryDirectory() as d:
 print("PASS socket deadline: no reply times out on time, a flowing big reply completes, a dribble is cut at the cap")
 
 # A corrupt registry entry (last_seen not a number) is skipped, not a TypeError
-with tempfile.TemporaryDirectory() as d:
+# Socket dirs under /tmp: a long TMPDIR passes AF_UNIX's 104-byte path limit
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
     registry_file, ipc.REGISTRY_FILE = ipc.REGISTRY_FILE, os.path.join(d, "registry.json")
     with open(ipc.REGISTRY_FILE, "w") as f:
         json.dump({"edge-a": {"browser": "edge", "profile": "a", "last_seen": "yesterday"},
