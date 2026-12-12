@@ -202,5 +202,18 @@ r = await get({ name: 'work', url: 'https://b.example/inbox?folder=2' });
 assert.deepStrictEqual([r.how, r.tab_id], ['bound', workB], JSON.stringify(r));
 console.log('PASS a new url re-points the handle; another query string keeps its tab');
 
+// A match of the handle's own (not its url's default) that already covers the new url is kept, with its tab; a
+// default match follows the new url, also from a site's root to one of its pages
+r = await get({ name: 'repo', url: 'https://github.com/org/repo/pulls', match: 'github.com/org/repo*' });
+const repoTab = r.tab_id;
+tabs.find(t => t.id === repoTab).url = 'https://github.com/org/repo/issues';
+r = await get({ name: 'repo', url: 'https://github.com/org/repo/issues?q=bug' });
+assert.deepStrictEqual([r.how, r.tab_id, local.tabHandles.repo.match], ['bound', repoTab, 'github.com/org/repo*'], JSON.stringify(r));
+r = await get({ name: 'site', url: 'https://site.example/' });
+const home = r.tab_id;
+r = await get({ name: 'site', url: 'https://site.example/settings' });
+assert.deepStrictEqual([r.how, r.tab_id !== home, local.tabHandles.site.match], ['opened', true, 'site.example/settings'], JSON.stringify(r));
+console.log('PASS a custom match that covers the new url is kept; a default one is re-pointed');
+
 console.log('handles OK');
 process.exit(0); // tracking.js (imported through tabs.js) keeps a persist timer

@@ -16,7 +16,7 @@ checks the manifest's version has a section here, and the release workflow check
 - Fixes: new files on FAT/exFAT/SMB volumes (where every file reads as executable) are written again, and a refused
   write leaves no empty file behind. `browser_open_tabs` whose grouping failed says the tabs are open (`retryable: false`,
   `opened_tab_ids`), so a retry doesn't open them twice. Capture status/stop and `wait_for` on `url_contains` alone no
-  longer reload a discarded tab.
+  longer reload a discarded tab. `browser_tab` with a new url keeps a handle's own `match` when that already covers it.
 
 ## 3.2.1 (2026-12-11)
 

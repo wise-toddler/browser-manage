@@ -140,8 +140,10 @@ async function getHandle(name, p) {
   const [boot, all] = await Promise.all([bootId(), readAll()]);
   const h = all[name];
   const url = p.url ?? h?.url ?? null;
-  // A new url re-points the handle: the match comes from it (the old match would keep finding the old tab)
-  const repointed = !!h && p.url != null && p.url !== h.url;
+  // A new url re-points the handle: the match comes from it (the old match would keep finding the old tab). Not when the
+  // handle has a match of its own (not its url's default) that already covers the new url: that one is kept
+  const custom = !!h?.match && h.match !== defaultMatch(h.url);
+  const repointed = !!h && p.url != null && p.url !== h.url && !(custom && globMatcher(h.match)(p.url));
   const match = p.match || (repointed ? defaultMatch(p.url) : h?.match) || defaultMatch(url);
   const fields = { url, match, group: p.group ?? h?.group ?? null, color: p.color ?? h?.color ?? 'blue' };
   if (p.tabId != null) {
