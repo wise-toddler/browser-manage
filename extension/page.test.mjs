@@ -49,8 +49,12 @@ writeFileSync(page, `<!doctype html><html><head><title>BM Test</title></head><bo
       r.innerHTML = '<button id="s">Shadow Save</button><input placeholder="Shadow input">';
       r.getElementById('s').addEventListener('click', () => window.shadowClicks++); }
   });
-  setTimeout(() => { const d = document.createElement('div'); d.id = 'late'; d.textContent = 'Loaded later'; document.body.append(d); }, 1200);
-  setTimeout(() => document.getElementById('spinner').remove(), 1500);
+  // Started by the wait_for checks, not at load: these change the page height, and on a slow runner a change landing
+  // between an action's hit test and its click moved the target away from the click (CI flake, macos-15)
+  window.startLate = () => {
+    setTimeout(() => { const d = document.createElement('div'); d.id = 'late'; d.textContent = 'Loaded later'; document.body.append(d); }, 300);
+    setTimeout(() => document.getElementById('spinner').remove(), 500);
+  };
 </script></body></html>`);
 
 // Local http pages (127.0.0.1 only) for navigation: navigate takes http(s) URLs, and the test page is a file
@@ -138,8 +142,14 @@ try {
   };
   const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.value;
-  // A page handler can run a beat after the input command returns on a slow CI runner: poll briefly for the count
-  const settles = async (expr, want) => { let v; for (let i = 0; i < 20 && (v = await evaluate(expr)) !== want; i++) await new Promise(r => setTimeout(r, 100)); return v; };
+  // A page handler can run a beat after the input command returns on a slow CI runner: poll for the count, up to 5s
+  // (it returns as soon as the value is there)
+  const settles = async (expr, want) => {
+    const end = performance.now() + 5000;
+    let v;
+    while ((v = await evaluate(expr)) !== want && performance.now() < end) await new Promise(r => setTimeout(r, 50));
+    return v;
+  };
   // Up to 30s for the test page itself to finish parsing: the target starts on about:blank (already 'complete'),
   // and a slow CI runner read the page half-built at 5s
   for (let i = 0; i < 300 && (await evaluate("location.protocol + document.readyState").catch(() => '')) !== 'file:complete'; i++) await new Promise(r => setTimeout(r, 100));
@@ -340,7 +350,9 @@ try {
   assert.strictEqual(await evaluate("document.getElementById('dfile').files.length"), 1);
   assert.match((await uploadFiles(TAB, { selector: '#nope', paths: [f1] })).error, /no element matches #nope/);
 
-  // wait_for (page adds #late at 1.2s, removes #spinner at 1.5s; timings are from page load)
+  // wait_for (from here the page adds #late at 0.3s and removes #spinner at 0.5s)
+  assert.deepStrictEqual(await evaluate("[!!document.getElementById('late'), !!document.getElementById('spinner')]"), [false, true]);
+  await evaluate('window.startLate(), 1');
   r = await waitFor(TAB, { selector: '#late', timeoutMs: 5000 }); assert(r.ok, JSON.stringify(r));
   r = await waitFor(TAB, { selector: '#spinner', gone: true, timeoutMs: 5000 }); assert(r.ok, JSON.stringify(r));
   r = await waitFor(TAB, { text: 'Loaded later', urlContains: 'page.html' }); assert(r.ok && r.matched.includes('url'), JSON.stringify(r));
