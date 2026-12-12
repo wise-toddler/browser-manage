@@ -208,8 +208,18 @@ def check_action_contract() -> None:
     # Anchors: what a wrong load of the file (or a flipped trait) would break first
     assert {"getTabs", "readPage", "screenshot"} <= ipc.READ_ONLY_ACTIONS and not {"action", "runScript", "closeTabs"} & ipc.READ_ONLY_ACTIONS
     assert {"action", "runScript", "screenshot", "waitFor"} <= ipc.IN_PAGE_ACTIONS and not {"getTabs", "openTabs"} & ipc.IN_PAGE_ACTIONS
+    # Found beside ipc.py first (an installed wheel ships it there, pyproject.toml force-includes it), else in the checkout
+    assert ipc.CONTRACT_FILE == os.path.join(ROOT, "extension", "contract.json"), ipc.CONTRACT_FILE
+    with tempfile.TemporaryDirectory() as d:
+        here = os.path.join(d, "site-packages")
+        os.mkdir(here)
+        assert ipc.contract_path(here) == os.path.join(d, "extension", "contract.json")
+        open(os.path.join(here, "contract.json"), "w").close()
+        assert ipc.contract_path(here) == os.path.join(here, "contract.json")
+    with open(os.path.join(ROOT, "mcp-server", "pyproject.toml")) as f:
+        assert '\n[tool.hatch.build.targets.wheel.force-include]\n"../extension/contract.json" = "contract.json"\n' in f.read()
     print(f"PASS action contract: {len(actions)} actions in extension/contract.json with inPage/readOnly/keys; "
-          f"{len(ipc.READ_ONLY_ACTIONS)} read-only, {len(ipc.IN_PAGE_ACTIONS)} in-page")
+          f"{len(ipc.READ_ONLY_ACTIONS)} read-only, {len(ipc.IN_PAGE_ACTIONS)} in-page; looked up beside ipc.py, then in the checkout")
 
 
 def check_runtime_dir() -> None:

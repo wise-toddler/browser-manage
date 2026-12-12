@@ -38,9 +38,18 @@ REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 TIMEOUT_ERROR = "timeout waiting for extension"
 # A registry entry as host.py writes it: {browser, profile, name, sock, pid, last_seen}
 ProfileEntry = dict[str, Any]
+
+
+def contract_path(here: str) -> str:
+    """contract.json in `here` (ipc.py's dir; a built wheel ships it there), else the checkout's ../extension/contract.json."""
+    beside = os.path.join(here, "contract.json")
+    return beside if os.path.isfile(beside) else os.path.join(os.path.dirname(here), "extension", "contract.json")
+
+
 # Every extension action with its traits (inPage, readOnly, keys): extension/contract.json, the one place they are written
-# (the extension reads them through its generated src/contract.js). The server runs from the repo checkout, next to it
-CONTRACT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "extension", "contract.json")
+# (the extension reads them through its generated src/contract.js). Run from the checkout, the server reads it there; an
+# installed wheel (pyproject.toml force-includes it) has its copy beside ipc.py
+CONTRACT_FILE = contract_path(os.path.dirname(os.path.abspath(__file__)))
 with open(CONTRACT_FILE, encoding="utf-8") as _contract:
     ACTION_CONTRACT: dict[str, dict[str, Any]] = json.load(_contract)["actions"]
 # Actions that only read (readOnly), so sending one again after a lost answer can't act twice (readConsole may start
