@@ -466,8 +466,12 @@ def check_recorder_verify() -> None:
     r = subprocess.run([sys.executable, os.path.join(HERE, "golden", "record_base.py"), "--verify"], cwd=SERVER, capture_output=True, text=True)
     out = r.stdout + r.stderr
     assert r.returncode == 0, f"record_base.py --verify: exit {r.returncode}\n{out[-3000:]}"
-    assert f"{len(TOOLS)} of {len(TOOLS)} goldens replay identically" in out, out[-3000:]
-    print(f"PASS recorder self-test: record_base.py --verify replays all {len(TOOLS)} tool goldens identically on BASE")
+    # Where the work dir isn't under HOME (CI's TMPDIR), the ~/ case is skipped by name and the rest must all replay
+    skipped = sum(1 for c in TOOLS if "<~TMP>" in json.dumps(c)) if "skipped (work dir not under HOME)" in out else 0
+    n = len(TOOLS) - skipped
+    assert f"{n} of {n} goldens replay identically" in out, out[-3000:]
+    print(f"PASS recorder self-test: record_base.py --verify replays all {n} tool goldens identically on BASE"
+          + (f" ({skipped} ~/ case skipped: work dir not under HOME)" if skipped else ""))
 
 
 def main() -> None:
