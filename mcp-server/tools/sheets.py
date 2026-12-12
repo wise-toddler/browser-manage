@@ -194,21 +194,24 @@ async def browser_sheets_write(args: Args) -> Content:
         return fail(f"{err} (checking the sheet before writing; nothing written)")
     filter_on = filter_on is True
     pending, got, stops = list(cells), {}, {}
+    # The cells this pass writes: all of them, then only the misses worth a retry
+    todo = pending
     accept = bool(args.get("accept_protection_warning"))
     for _ in range(2):
-        for ref in pending:
+        for ref in todo:
             if (stop := _write_cell(tab_id, profile, ref, cells[ref], accept)):
                 stops[ref] = stop
             else:
                 stops.pop(ref, None)
         await asyncio.sleep(SAVE_WAIT_S)
-        read = _read(tab_id, profile, m[1], gid, pending)
+        read = _read(tab_id, profile, m[1], gid, todo)
         if isinstance(read, str):
             return fail(read)
         got.update(read)
         pending = [ref for ref in pending if not _landed(cells[ref], got.get(ref, ""))]
         # Aborted cells and refusals would only repeat (and an abort must never turn into a guess): retry the rest
-        if not [ref for ref in pending if "aborted" not in stops.get(ref, {}) and "dialog" not in stops.get(ref, {})]:
+        todo = [ref for ref in pending if not {"aborted", "dialog"} & stops.get(ref, {}).keys()]
+        if not todo:
             break
     report = {ref: {"value": cells[ref], "read_back": got.get(ref, ""), "landed": ref not in pending,
                     **(stops[ref] if ref in stops and ref in pending else {})} for ref in cells}

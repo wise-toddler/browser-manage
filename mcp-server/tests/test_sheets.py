@@ -233,7 +233,13 @@ s = FakeSheet(lose_always={"C3"})
 summary, r = write(s, {"C3": "y"})
 assert not r["ok"] and r["cells"]["C3"] == {"value": "y", "read_back": "", "landed": False} and len(s.steps("commit")) == 2, (r, s.log)
 assert summary == "Error: 0/1 cells landed; NOT landed: ['C3']", summary
-print("PASS retry: a lost write is retried once (and only once); landed cells aren't rewritten")
+# A retry pass for one cell leaves the aborted and dialog-refused cells alone (typed into once, never again)
+s = FakeSheet(steal_keys={"B2"}, protected={"C3": "error"}, lose_once={"D4"})
+summary, r = write(s, {"B2": "x", "C3": "y", "D4": "z"})
+assert [n for n in s.steps("name_box") if n[0] == "B2"] == [("B2",)], s.log
+assert [c for c in s.steps("commit") if c[0] == "C3"] == [("C3", "y")] and s.cells["D4"] == "z", s.log
+assert "aborted" in r["cells"]["B2"] and "dialog" in r["cells"]["C3"] and r["cells"]["D4"]["landed"], r
+print("PASS retry: a lost write is retried once (and only once); landed, aborted and refused cells aren't rewritten")
 
 # Formula read-back: an error result doesn't count as landed
 s = FakeSheet()
