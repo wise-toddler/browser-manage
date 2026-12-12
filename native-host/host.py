@@ -18,7 +18,7 @@ import traceback
 import atexit
 import contextlib
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
 # Duplicated in native-host/host.py and mcp-server/ipc.py (the host can't import the server); test_extension_drift checks they match
 def runtime_dir() -> str:
@@ -86,7 +86,7 @@ def set_nonblocking(fd: int) -> None:
     fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
 
 
-def send_message(message: dict) -> bool:
+def send_message(message: dict[str, Any]) -> bool:
     """Send a message to stdout (native messaging protocol); False if it's over the browser's 1MB cap; exit if the port is dead."""
     encoded = json.dumps(message).encode('utf-8')
     if len(encoded) > MAX_TO_EXTENSION_BYTES:
@@ -107,7 +107,7 @@ def profile_name(name: object) -> str | None:
     return clean or None
 
 
-def _edit_registry(fn: Callable[[dict], None]) -> None:
+def _edit_registry(fn: Callable[[dict[str, Any]], None]) -> None:
     """Read-modify-write the registry under an exclusive lock (one host per profile runs concurrently)."""
     with open(REGISTRY_FILE + '.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -139,7 +139,7 @@ class Host:
         # Per-profile socket path (set after identify message), and its inode so exit removes only our own socket
         self.sock_path: str | None = None
         self.sock_ino: int | None = None
-        self.identity: dict | None = None
+        self.identity: dict[str, Any] | None = None
 
         self.sel = selectors.DefaultSelector()
         self.listener: socket.socket | None = None
@@ -169,7 +169,7 @@ class Host:
         except BlockingIOError:
             pass
 
-    def next_message(self) -> dict | None:
+    def next_message(self) -> dict[str, Any] | None:
         """Pop the next complete message from the frame buffer, or None if one hasn't fully arrived yet."""
         if len(self._inbuf) < 4:
             return None
@@ -250,7 +250,7 @@ class Host:
 
     def update_registry(self, browser: str, profile: str) -> None:
         """Register this profile in the shared registry; a failed write is logged, never fatal."""
-        def put(r: dict) -> None:
+        def put(r: dict[str, Any]) -> None:
             r[f"{browser}-{profile}"] = {"browser": browser, "profile": profile, "name": self.name, "sock": self.sock_path,
                                          "pid": os.getpid(), "last_seen": time.time()}
         try:
@@ -266,7 +266,7 @@ class Host:
         # Only remove our own entry: a newer host for the same profile may already have replaced it
         key = f"{self.identity['browser']}-{self.identity['profile']}"
 
-        def drop(r: dict) -> None:
+        def drop(r: dict[str, Any]) -> None:
             if r.get(key, {}).get('pid') == os.getpid():
                 r.pop(key, None)
         with contextlib.suppress(OSError):
@@ -378,7 +378,7 @@ class Host:
         if self.sel.get_key(conn).events != events:
             self.sel.modify(conn, events, 'client')
 
-    def handle_extension_message(self, message: dict) -> None:
+    def handle_extension_message(self, message: dict[str, Any]) -> None:
         """Route one message from the extension: identify, rename, pong, or a reply to a socket client."""
         mid = message.get('id')
         payload = message.get('payload')

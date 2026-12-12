@@ -5,12 +5,12 @@ import traceback
 
 import jsonschema
 
-from tools import REGISTRY, Failed, tool, schema, text, fail, dispatch, prepare, unknown_tool_error
+from tools import Args, Content, REGISTRY, Failed, tool, schema, text, fail, dispatch, prepare, unknown_tool_error
 
 MAX_STEPS = 50
 
 
-async def run_step(name: str, args: dict) -> list:
+async def run_step(name: str, args: Args) -> Content:
     """One step, checked and coerced like a direct call; a bad arg or an exception becomes an 'Error: ...' result, not a lost batch."""
     try:
         args, err = prepare(name, args)
@@ -33,19 +33,19 @@ async def run_step(name: str, args: dict) -> list:
                 "items": {"type": "object", "properties": {"tool": {"type": "string"}, "args": {"type": "object"}}, "required": ["tool"]}},
     "stop_on_error": {"type": "boolean", "default": True},
 }, ["actions"]), hidden=True)
-async def browser_batch(args: dict) -> list:
+async def browser_batch(args: Args) -> Content:
     steps = args.get("actions")
     if not isinstance(steps, list) or not steps:
         return fail("Error: actions must be a non-empty list of {tool, args}")
     if len(steps) > MAX_STEPS:
         return fail(f"Error: at most {MAX_STEPS} steps per batch, got {len(steps)}")
     profile, stop = args.get("profile"), args.get("stop_on_error", True)
-    out: list = []
+    out: Content = []
     failed: list[str] = []
     for i, step in enumerate(steps):
         name = (step or {}).get("tool") if isinstance(step, dict) else None
         step_args = dict((step or {}).get("args") or {}) if isinstance(step, dict) else {}
-        result: list
+        result: Content
         if name == "browser_batch":
             result = fail("Error: browser_batch cannot be nested")
         elif name not in REGISTRY:

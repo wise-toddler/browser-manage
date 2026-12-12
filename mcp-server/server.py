@@ -27,7 +27,7 @@ import tools.debug  # noqa: F401
 import tools.batch  # noqa: F401
 import tools.record  # noqa: F401
 import tools.sheets  # noqa: F401
-from tools import REGISTRY, Failed, dispatch, fail, prepare, text, unknown_tool_error
+from tools import REGISTRY, Args, Content, Failed, dispatch, fail, prepare, text, unknown_tool_error
 # Re-exported for ad-hoc scripts that `import server` (bm.py and the tests only need call_tool / list_tools)
 from ipc import send_extension_command, get_active_profiles  # noqa: F401
 from analysis import categorize_tabs, check_pr_status, predict_dispose_probability, extract_features_server_side  # noqa: F401
@@ -47,7 +47,7 @@ async def list_tools() -> list[Tool]:
     return [entry.tool for entry in REGISTRY.values() if not entry.hidden]
 
 
-async def call_tool(name: str, arguments: dict) -> list:
+async def call_tool(name: str, arguments: Args) -> Content:
     """Run a tool by name on a worker thread; content list (bm.py, tests and ad-hoc scripts call this directly)."""
     # Handlers block on extension IPC (minutes on a hung extension): each call gets its own thread (from _POOL) and event loop,
     # so other calls and tools/list are still served meanwhile. A cancelled call only stops waiting: its thread runs to the end

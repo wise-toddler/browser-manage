@@ -4,13 +4,13 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from tools import Failed, tool, schema, fail, as_json
+from tools import Args, Content, Failed, text_of, tool, schema, fail, as_json
 from tools.learning import cleanup_report, decisions_report, domains_report, predictions_report
 from tools.tabs import STALE_HOURS, activity_report, memory_report, stale_report
 
 # kind -> the function that makes that report (its result is returned with tab rows keyed tab_id). The old hidden tools
 # (browser_smart_cleanup, browser_get_stale_tabs...) call the same functions, so they can go without touching this one
-KINDS: dict[str, Callable[[dict], list]] = {
+KINDS: dict[str, Callable[[Args], Content]] = {
     "cleanup": cleanup_report,
     "stale": stale_report,
     "activity": activity_report,
@@ -42,7 +42,7 @@ def tab_ids(value: Any) -> Any:
     "check_prs": {"type": "boolean", "default": True, "description": "cleanup only: PR status via gh"},
     "threshold_hours": {"type": "number", "default": STALE_HOURS, "description": "stale only"},
 }, ["kind"]))
-async def tab_report(args: dict) -> list:
+async def tab_report(args: Args) -> Content:
     kind = args.get("kind")
     if kind not in KINDS:
         return fail(f"Error: kind must be one of {', '.join(KINDS)}")
@@ -53,6 +53,6 @@ async def tab_report(args: dict) -> list:
     if isinstance(out, Failed):
         return out
     try:
-        return as_json(tab_ids(json.loads(out[0].text)))
-    except (ValueError, AttributeError, IndexError):
+        return as_json(tab_ids(json.loads(text_of(out))))
+    except ValueError:
         return out

@@ -11,7 +11,7 @@ from typing import cast
 from urllib.parse import unquote, urlsplit
 
 from ipc import CDP_S, TRANSFER_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, TAB_ID, REF_PROP
+from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, TAB_ID, REF_PROP
 from tools.files import out_path_error, path_policy_error, write_out
 from tools.shapes import Download
 
@@ -83,7 +83,7 @@ def pick_name(disposition: str | None, url: str | None, mime: str) -> tuple[str,
     return name, source
 
 
-def _http_error(r: Download, url: str | None) -> list:
+def _http_error(r: Download, url: str | None) -> Content:
     """An HTTP error answer (status >= 400) as 'Error: GET <url> returned <status>; nothing written' plus the start of a text body."""
     body = r.get("bodyStart")
     if not isinstance(body, str) and isinstance(r.get("b64"), str) and str(r.get("mime") or "").startswith(("text/", "application/json")):
@@ -110,7 +110,7 @@ def _http_error(r: Download, url: str | None) -> list:
     "overwrite": {"type": "boolean", "default": False},
     "timeout_ms": {"type": "integer", "default": DOWNLOAD_TIMEOUT_MS, "description": "%d-%d" % DOWNLOAD_TIMEOUT_RANGE_MS},
 }, ["tab_id", "out_path"]))
-async def browser_download(args: dict) -> list:
+async def browser_download(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     targets = [k for k in ("url", "selector", "ref", "text") if args.get(k) not in (None, "")]

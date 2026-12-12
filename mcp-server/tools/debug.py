@@ -4,9 +4,10 @@ import base64
 import binascii
 import json
 import time
+from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
-from tools import tool, schema, text, fail, ext_error, tab_id_error, as_list, TAB_ID
+from tools import Args, Content, tool, schema, text, fail, ext_error, tab_id_error, as_list, TAB_ID
 from tools.files import out_path_error, write_out
 
 INFOBAR = "Shows the debugging infobar."
@@ -30,7 +31,7 @@ def _size(n: int | None) -> str:
     return f"{n}B" if n < 1024 else f"{n / 1024:.1f}KB" if n < 1 << 20 else f"{n / (1 << 20):.1f}MB"
 
 
-def _header(r: dict, noun: str) -> str:
+def _header(r: dict[str, Any], noun: str) -> str:
     """Counts line shared by both readers."""
     h = f"{r.get('matched', 0)} of {r.get('total', 0)} {noun}"
     if r.get("dropped"):
@@ -47,7 +48,7 @@ def _header(r: dict, noun: str) -> str:
     "reload": {"type": "boolean", "default": False},
     "duration_ms": {"type": "integer", "description": f"max {DURATION_MAX_MS}"},
 }, ["tab_id"]))
-async def browser_debug(args: dict) -> list:
+async def browser_debug(args: Args) -> Content:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return fail(err)
@@ -68,7 +69,7 @@ async def browser_debug(args: dict) -> list:
     "limit": {"type": "integer", "default": READ_LIMIT},
     "clear": {"type": "boolean", "default": False},
 }, ["tab_id"]))
-async def browser_read_console(args: dict) -> list:
+async def browser_read_console(args: Args) -> Content:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return fail(err)
@@ -96,7 +97,7 @@ async def browser_read_console(args: dict) -> list:
     "out_path": {"type": "string", "description": "Absolute; not hidden or under ~/Library"},
     "overwrite": {"type": "boolean", "default": False},
 }, ["tab_id"]))
-async def browser_read_network(args: dict) -> list:
+async def browser_read_network(args: Args) -> Content:
     tab_id = args.get("tab_id")
     if (err := tab_id_error(args)):
         return fail(err)

@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
-from tools import tool, schema, text, fail, Failed, ext_error, tab_id_error, tab_list, TAB_ID
+from tools import Args, Content, tool, schema, text, fail, Failed, ext_error, tab_id_error, tab_list, TAB_ID
 
 CELL_RE = re.compile(r"^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$")
 SHEET_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
@@ -49,7 +49,7 @@ def _act(tab_id: int, profile: str | None, **p: Any) -> tuple[str | None, str | 
     return None, r.get("warning")
 
 
-def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> tuple[dict | None, str | None]:
+def _dialog(tab_id: int, profile: str | None, accept_warning: bool) -> tuple[dict[str, Any] | None, str | None]:
     """(A Sheets dialog that came up, closed or accepted here, as {text, warning, accepted}, else None; the check's 'Error: ...' or None)."""
     d, err = _js(tab_id, profile, DIALOG_JS % ("true" if accept_warning else "false"))
     return (d if isinstance(d, dict) else None), err
@@ -68,7 +68,7 @@ def _norm(ref: object) -> str:
     return str(ref or "").replace("$", "").upper()
 
 
-def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: bool) -> dict | None:
+def _write_cell(tab_id: int, profile: str | None, ref: str, value: str, accept: bool) -> dict[str, Any] | None:
     """Select ref via the name box, verified before and after Enter, then type value; why it stopped (dict), else None."""
     def name_box() -> tuple[str, str | None]:
         value, err = _js(tab_id, profile, "return document.querySelector('#t-name-box').value")
@@ -134,7 +134,7 @@ def _first_cell(csv_text: str) -> str:
     return rows[0][0] if rows and rows[0] else ""
 
 
-def _read(tab_id: int, profile: str | None, sheet_id: str, gid: str | None, refs: list) -> dict | str:
+def _read(tab_id: int, profile: str | None, sheet_id: str, gid: str | None, refs: list[str]) -> dict[str, str] | str:
     """Current values of refs via the gviz CSV endpoint, fetched inside the tab so it uses the user's session."""
     gid_q = f"&gid={gid}" if gid else ""
     code = (f"const out = {{}}; for (const ref of {json.dumps(refs)}) {{ const r = await fetch('/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&headers=0{gid_q}"
@@ -168,7 +168,7 @@ def _landed(expected: str, got: str) -> bool:
     "accept_protection_warning": {"type": "boolean", "default": False,
                                   "description": "OK Sheets' 'edit anyway?' warning (only if the user asked)"},
 }, ["tab_id", "cells"]))
-async def browser_sheets_write(args: dict) -> list:
+async def browser_sheets_write(args: Args) -> Content:
     if (err := tab_id_error(args)):
         return fail(err)
     tab_id, profile, cells = args["tab_id"], args.get("profile"), args.get("cells") or {}
@@ -220,6 +220,6 @@ async def browser_sheets_write(args: dict) -> list:
         summary += f"; Sheets refused {blocked} with a dialog: {stops[blocked[0]]['dialog']['text'][:160]}"
     if filter_on:
         summary += "; a filter is on in this sheet tab: rows it hides can't be selected (filtered rows are also missing from the read-back)"
-    content = [text(summary), text(json.dumps({"ok": not pending, "filter_on": filter_on, "cells": report}))]
+    content: Content = [text(summary), text(json.dumps({"ok": not pending, "filter_on": filter_on, "cells": report}))]
     # A cell that didn't land fails the call (batch stops on it, MCP isError); the report stays the same
     return Failed([text(f"Error: {summary}"), content[1]]) if pending else content

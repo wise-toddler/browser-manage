@@ -5,7 +5,7 @@ import binascii
 import json
 
 from ipc import CDP_S, TRANSFER_S, send_extension_command
-from tools import tool, schema, text, fail, as_json, ext_error, ext_result, TAB_ID
+from tools import Args, Content, tool, schema, text, fail, as_json, ext_error, ext_result, TAB_ID
 from tools.files import out_path_error, write_out
 from tools.shapes import ScriptRun
 
@@ -29,7 +29,7 @@ SCRIPT_TIMEOUT_MAX_MS = 60000
     "overwrite": {"type": "boolean", "default": False},
     "out_encoding": {"type": "string", "enum": ["text", "base64"], "default": "text"},
 }))
-async def run_script(args: dict) -> list:
+async def run_script(args: Args) -> Content:
     if args.get("info"):
         return ext_result(send_extension_command("getScriptInfo", {}, profile=args.get("profile")))
     tab_id, code = args.get("tab_id"), args.get("code")
@@ -67,7 +67,7 @@ def _cut_string(cut: str) -> str:
     return cut
 
 
-def _raw(result: ScriptRun) -> list:
+def _raw(result: ScriptRun) -> Content:
     """raw=true: only the value (a string verbatim, others as compact JSON, undefined as empty); a cut one says so in a 2nd block."""
     value = result.get("result")
     if result.get("truncated"):
@@ -82,7 +82,7 @@ def _raw(result: ScriptRun) -> list:
     return [text(json.dumps(value, ensure_ascii=False, separators=(",", ":")))]
 
 
-def _write_result(result: ScriptRun, path: str, encoding: str, overwrite: bool) -> list:
+def _write_result(result: ScriptRun, path: str, encoding: str, overwrite: bool) -> Content:
     """Write a run_script result to `path`; a one-line JSON summary back (or the error)."""
     value = result.get("result")
     if encoding == "base64":
@@ -101,5 +101,5 @@ def _write_result(result: ScriptRun, path: str, encoding: str, overwrite: bool) 
 
 
 @tool("browser_script_info", "Read-only: the script allowlist and the last 20 script runs (url, code, ok/error).", schema(), hidden=True)
-async def script_info(args: dict) -> list:
+async def script_info(args: Args) -> Content:
     return ext_result(send_extension_command("getScriptInfo", {}, profile=args.get("profile")))

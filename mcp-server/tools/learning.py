@@ -1,16 +1,15 @@
 """Cleanup categorization and the learning loop: decision log, domain stats, dispose predictions."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from analysis import (COLD_START_DECISIONS, DISPOSE_THRESHOLD, HIGH_CONFIDENCE_DECISIONS, categorize_tabs,
                       extract_features_server_side, predict_dispose_probability)
 from ipc import send_extension_command
-from tools import Failed, tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
-from tools.shapes import Tab
+from tools import Args, Content, Failed, text_of, tool, schema, fail, as_json, ext_result, ext_error, tab_list, unwrap
 
 
-def learning_data(profile: str | None) -> tuple[list[dict], dict, dict] | Failed:
+def learning_data(profile: str | None) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]] | Failed:
     """Decision log, domain stats and tab tracking for a profile, unwrapped from the extension's {data: ...}; Failed if a read failed."""
     # A failed read is an error, never empty data: that would pass for a cold start. Each stops the next (a hung extension
     # would cost every one its whole timeout)
@@ -26,7 +25,8 @@ def learning_data(profile: str | None) -> tuple[list[dict], dict, dict] | Failed
     return [d for d in unwrap(decisions, list) if isinstance(d, dict)], unwrap(domain_stats, dict), unwrap(tab_tracking, dict)
 
 
-def predict_tabs(tabs: list[Tab], decision_log: list[dict], domain_stats: dict, tab_tracking: dict) -> Iterator[tuple[Tab, dict, dict]]:
+def predict_tabs(tabs: Sequence[Mapping[str, Any]], decision_log: list[dict[str, Any]], domain_stats: dict[str, Any],
+                 tab_tracking: dict[str, Any]) -> Iterator[tuple[Mapping[str, Any], dict[str, Any], dict[str, Any]]]:
     """Yield (tab, features, prediction) for each tab."""
     for t in tabs:
         tracking = tab_tracking.get(str(t.get('id')))
@@ -35,7 +35,7 @@ def predict_tabs(tabs: list[Tab], decision_log: list[dict], domain_stats: dict, 
         yield t, features, predict_dispose_probability(features, decision_log, domain_stats)
 
 
-def cleanup_report(args: dict) -> list:
+def cleanup_report(args: Args) -> Content:
     """Report kind=cleanup: tabs by category with the ids safe to close, and predictions for the kept ones."""
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
@@ -49,7 +49,7 @@ def cleanup_report(args: dict) -> list:
     report: dict[str, Any] = {"total": len(tabs)}
     # The categories don't need the learning data; without it the report only lacks predictions, and says so
     if isinstance(learned, Failed):
-        report["warnings"] = [f"no predictions: {learned[0].text}"]
+        report["warnings"] = [f"no predictions: {text_of(learned)}"]
     decision_log, domain_stats, tab_tracking = ([], {}, {}) if isinstance(learned, Failed) else learned
     for cat in ['merged_prs', 'closed_prs', 'signin_pages', 'new_tabs', 'search_results', 'one_time', 'duplicates']:
         items = cats[cat]
@@ -85,27 +85,27 @@ def cleanup_report(args: dict) -> list:
       "sign-in pages, search results, one-time tabs. Returns categorized report with tab IDs ready for closing.", schema({
     "check_prs": {"type": "boolean", "description": "Check GitHub PR statuses via gh CLI (slower but accurate)", "default": True},
 }), hidden=True)
-async def smart_cleanup(args: dict) -> list:
+async def smart_cleanup(args: Args) -> Content:
     return cleanup_report(args)
 
 
-def decisions_report(args: dict) -> list:
+def decisions_report(args: Args) -> Content:
     """Report kind=decisions: the extension's decision log as is."""
     return ext_result(send_extension_command("getDecisionLog", {}, profile=args.get("profile")))
 
 
 @tool("browser_get_decision_log", "Get raw decision log (last 500 tab close/keep decisions with features).", schema(), hidden=True)
-async def get_decision_log(args: dict) -> list:
+async def get_decision_log(args: Args) -> Content:
     return decisions_report(args)
 
 
-def domains_report(args: dict) -> list:
+def domains_report(args: Args) -> Content:
     """Report kind=domains: the extension's per-domain stats as is."""
     return ext_result(send_extension_command("getDomainStats", {}, profile=args.get("profile")))
 
 
 @tool("browser_get_domain_stats", "Get per-domain aggregates: close rate, avg lifespan, avg activations.", schema(), hidden=True)
-async def get_domain_stats(args: dict) -> list:
+async def get_domain_stats(args: Args) -> Content:
     return domains_report(args)
 
 
@@ -114,12 +114,12 @@ async def get_domain_stats(args: dict) -> list:
     "kept": {"type": "array", "description": "Tabs that survived: [{tabId, domain}]", "items": {"type": "object"}},
     "closed": {"type": "array", "description": "Tabs that were closed: [{tabId, domain}] (counted only)", "items": {"type": "object"}},
 }), hidden=True)
-async def record_cleanup(args: dict) -> list:
+async def record_cleanup(args: Args) -> Content:
     payload = {"kept": args.get("kept", []), "closed": args.get("closed", [])}
     return ext_result(send_extension_command("recordCleanupResult", payload, profile=args.get("profile")))
 
 
-def predictions_report(args: dict) -> list:
+def predictions_report(args: Args) -> Content:
     """Report kind=predictions: every tab's dispose probability, most disposable first."""
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
@@ -140,5 +140,5 @@ def predictions_report(args: dict) -> list:
 
 
 @tool("browser_get_predictions", "Get dispose probability for all current tabs. Shows which tabs the model predicts you'll close.", schema(), hidden=True)
-async def get_predictions(args: dict) -> list:
+async def get_predictions(args: Args) -> Content:
     return predictions_report(args)

@@ -36,6 +36,8 @@ def private_dir(path: str) -> str:
 BASE_DIR = runtime_dir()
 REGISTRY_FILE = os.path.join(BASE_DIR, "tab-manager-registry.json")
 TIMEOUT_ERROR = "timeout waiting for extension"
+# A registry entry as host.py writes it: {browser, profile, name, sock, pid, last_seen}
+ProfileEntry = dict[str, Any]
 # Actions that only read, so sending one again after a lost answer can't act twice (readConsole may start capture,
 # which is idempotent; readConsole with clear=true is not retried, see _after_timeout). test_extension_drift checks
 # every name is an action in extension/src/main.js, and that each new action gets classified here or there
@@ -82,7 +84,7 @@ REPLY_IDLE_S = 5
 REPLY_TRANSFER_S = 30
 
 
-def get_active_profiles() -> list[dict]:
+def get_active_profiles() -> list[ProfileEntry]:
     """Registry entries of the browser profiles whose host answered recently."""
     try:
         with open(REGISTRY_FILE) as f:
@@ -100,12 +102,12 @@ def get_active_profiles() -> list[dict]:
             and now - v['last_seen'] < STALE_ENTRY_S]
 
 
-def profile_key(p: dict) -> str:
+def profile_key(p: ProfileEntry) -> str:
     """Registry key of an entry, e.g. 'edge-54f24d93'."""
     return f"{p.get('browser')}-{p.get('profile')}"
 
 
-def match_profiles(profile: str, active: list[dict] | None = None) -> list[dict]:
+def match_profiles(profile: str, active: list[ProfileEntry] | None = None) -> list[ProfileEntry]:
     """Active entries (or those of `active`) `profile` names: popup name (e.g. 'work'), else the exact key, else every key containing it."""
     needle = profile.strip().lower()
     if not needle:
@@ -118,18 +120,18 @@ def match_profiles(profile: str, active: list[dict] | None = None) -> list[dict]
     return exact or [p for p in active if needle in profile_key(p).lower()]
 
 
-def resolve_profile(profile: str) -> dict | None:
+def resolve_profile(profile: str) -> ProfileEntry | None:
     """The one active entry `profile` names (see match_profiles), or None when none or several match."""
     matches = match_profiles(profile)
     return matches[0] if len(matches) == 1 else None
 
 
-def profile_label(p: dict) -> str:
+def profile_label(p: ProfileEntry) -> str:
     """'work (edge-54f24d93)' for a named profile, else 'edge-54f24d93'."""
     return f"{p['name']} ({profile_key(p)})" if p.get('name') else profile_key(p)
 
 
-def host_down_error(entry: dict) -> dict:
+def host_down_error(entry: ProfileEntry) -> dict[str, Any]:
     """Error for a profile whose native host isn't listening: nothing can answer, so fail at once."""
     return {"error": f"native host for profile {profile_label(entry)} isn't running (browser closed or extension reloading); "
                      "retry in a few seconds", "retryable": True}
@@ -140,14 +142,14 @@ def _safe_to_resend(action: str, payload: Any) -> bool:
     return action in READ_ONLY_ACTIONS and not (isinstance(payload, dict) and payload.get('clear'))
 
 
-def _host_gone(what: str, action: str, payload: Any) -> dict:
+def _host_gone(what: str, action: str, payload: Any) -> dict[str, Any]:
     """Error for a host that went away mid-call (it restarts on an extension reload): a read may be retried, an action may have run."""
     safe = _safe_to_resend(action, payload)
     advice = "retry in a few seconds" if safe else "check the page before retrying: the action may have run"
     return {"error": f"{what} (it restarts on an extension reload); {advice}", "retryable": safe}
 
 
-def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S, transfer: float | None = None) -> Any:
+def send_to_entry(entry: ProfileEntry, action: str, payload: dict[str, Any], timeout: float = DEFAULT_TIMEOUT_S, transfer: float | None = None) -> Any:
     """Send to one registry entry over its native host's Unix socket (transfer: see _send_to_socket); transport failures come back as {error}."""
     sock = entry.get('sock')
     # No sock: an entry left by a host from before sockets (it still has the old cmd_file/result_file fields)
@@ -171,7 +173,7 @@ def send_to_entry(entry: dict, action: str, payload: dict, timeout: float = DEFA
         return {"error": f"native host socket error: {e}", "retryable": False}
 
 
-def send_extension_command(action: str, payload: dict, timeout: float = DEFAULT_TIMEOUT_S, profile: str | None = None) -> Any:
+def send_extension_command(action: str, payload: dict[str, Any], timeout: float = DEFAULT_TIMEOUT_S, profile: str | None = None) -> Any:
     """Send a command to the extension of `profile` and return its result (timeout: the action's own budget)."""
     active = [profile_label(p) for p in get_active_profiles()]
     # No default: with several profiles a guess acts on the wrong browser
@@ -191,13 +193,13 @@ def send_extension_command(action: str, payload: dict, timeout: float = DEFAULT_
     return result
 
 
-def _alive(entry: dict) -> bool:
+def _alive(entry: ProfileEntry) -> bool:
     """Whether the extension answers a ping right now."""
     reply: object = send_to_entry(entry, 'ping', {}, PING_TIMEOUT_S)
     return reply == 'pong'
 
 
-def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> Any:
+def _after_timeout(entry: ProfileEntry, action: str, payload: dict[str, Any], timeout: float) -> Any:
     """A command got no answer: say whether the extension itself is alive, and retry a quick read once it is back (within AFTER_TIMEOUT_S)."""
     end = time.monotonic() + AFTER_TIMEOUT_S
     safe = _safe_to_resend(action, payload)
@@ -228,7 +230,7 @@ def _after_timeout(entry: dict, action: str, payload: dict, timeout: float) -> A
             "extension_alive": back, "retryable": safe}
 
 
-def _send_to_socket(path: str, action: str, payload: dict, timeout: float, transfer: float | None = None) -> Any:
+def _send_to_socket(path: str, action: str, payload: dict[str, Any], timeout: float, transfer: float | None = None) -> Any:
     """One request/response over the host's Unix socket (newline-delimited JSON); socket errors raise. transfer: see below."""
     # One request per connection, so the reply needs no matching against this id
     rid = uuid.uuid4().hex

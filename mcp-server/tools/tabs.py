@@ -4,7 +4,7 @@ import json
 
 from analysis import find_duplicates
 from ipc import DEFAULT_TIMEOUT_S, send_extension_command
-from tools import Failed, tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, tab_row, HANDLE_RE, TAB_IDS
+from tools import Args, Content, Failed, text_of, tool, schema, dispatch, text, fail, as_json, ext_result, ext_error, as_list, tab_list, tab_row, HANDLE_RE, TAB_IDS
 
 
 # Tabs not visited for this long are stale (the extension's getStaleTabs falls back to the same, main.js)
@@ -30,7 +30,7 @@ def _close_timeout(n: int) -> float:
     "color": {"type": "string", "description": "e.g. blue, red, green", "default": GROUP_COLOR},
     "tab_ids": TAB_IDS,
 }, ["name", "tab_ids"]))
-async def create_group(args: dict) -> list:
+async def create_group(args: Args) -> Content:
     profile, group_name, tab_ids = args.get("profile"), args.get("name"), args.get("tab_ids", [])
     if not group_name or not tab_ids:
         return fail("Error: name and tab_ids are required")
@@ -58,7 +58,7 @@ async def create_group(args: dict) -> list:
     "title_contains": {"type": "string"},
     "fields": {"type": ["string", "array"], "items": {"type": "string"}, "description": "Keys to keep, e.g. tab_id,url,title"},
 }))
-async def get_tabs_ext(args: dict) -> list:
+async def get_tabs_ext(args: Args) -> Content:
     fields = args.get("fields")
     fields = [f.strip() for f in (fields.split(",") if isinstance(fields, str) else as_list(fields)) if isinstance(f, str) and f.strip()]
     if bad := [f for f in fields if f not in TAB_FIELDS]:
@@ -84,7 +84,7 @@ async def get_tabs_ext(args: dict) -> list:
       "refuses a name no group has.", schema({
     "name": {"type": "string"},
 }, ["name"]))
-async def close_group(args: dict) -> list:
+async def close_group(args: Args) -> Content:
     profile, name = args.get("profile"), args.get("name")
     if not isinstance(name, str) or not name:
         return fail("Error: name (group title) is required")
@@ -103,7 +103,7 @@ async def close_group(args: dict) -> list:
 
 
 @tool("browser_close_duplicates", "Find and close all duplicate tabs (same URL). Keeps one per URL.", schema(), hidden=True)
-async def close_duplicates(args: dict) -> list:
+async def close_duplicates(args: Args) -> Content:
     profile = args.get("profile")
     tabs = send_extension_command("getTabs", {}, profile=profile)
     if (err := ext_error(tabs, list)):
@@ -117,7 +117,7 @@ async def close_duplicates(args: dict) -> list:
     return [text(f"Closed {len(to_close)} duplicate tabs")]
 
 
-def memory_report(args: dict) -> list:
+def memory_report(args: Args) -> Content:
     """Report kind=memory: per-tab JS heap with hogs, sorted by memory."""
     result = send_extension_command("getTabsWithMemory", {}, profile=args.get("profile"))
     # A partial answer (some tabs measured, then an error) is still worth returning
@@ -127,21 +127,21 @@ def memory_report(args: dict) -> list:
 
 
 @tool("browser_get_memory", "Get memory usage per tab with memory hog detection. Returns tabs sorted by memory.", schema(), hidden=True)
-async def get_memory(args: dict) -> list:
+async def get_memory(args: Args) -> Content:
     return memory_report(args)
 
 
-def activity_report(args: dict) -> list:
+def activity_report(args: Args) -> Content:
     """Report kind=activity: open time, last visit and idle time per tab."""
     return ext_result(send_extension_command("getTabActivity", {}, profile=args.get("profile")))
 
 
 @tool("browser_get_tab_activity", "Get tab activity data: open duration, last visited, idle time for each tab.", schema(), hidden=True)
-async def get_tab_activity(args: dict) -> list:
+async def get_tab_activity(args: Args) -> Content:
     return activity_report(args)
 
 
-def stale_report(args: dict) -> list:
+def stale_report(args: Args) -> Content:
     """Report kind=stale: tabs not visited for threshold_hours."""
     return ext_result(send_extension_command("getStaleTabs", {"thresholdHours": args.get("threshold_hours", STALE_HOURS)}, profile=args.get("profile")))
 
@@ -149,14 +149,14 @@ def stale_report(args: dict) -> list:
 @tool("browser_get_stale_tabs", "Find tabs not visited in X hours. Default threshold is 2 hours.", schema({
     "threshold_hours": {"type": "number", "description": "Hours of inactivity to consider stale", "default": STALE_HOURS},
 }), hidden=True)
-async def get_stale_tabs(args: dict) -> list:
+async def get_stale_tabs(args: Args) -> Content:
     return stale_report(args)
 
 
 @tool("browser_close_by_ids", "Close tabs by id or handle name. Ids already gone are reported, not an error.", schema({
     "tab_ids": TAB_IDS,
 }, ["tab_ids"]))
-async def close_by_ids(args: dict) -> list:
+async def close_by_ids(args: Args) -> Content:
     tab_ids = args.get("tab_ids", [])
     if not tab_ids:
         return fail("Error: tab_ids is required (a non-empty list)")
@@ -181,7 +181,7 @@ async def close_by_ids(args: dict) -> list:
     "active": {"type": "boolean", "description": "Focus the first tab (needs allow_focus)", "default": False},
     "allow_focus": {"type": "boolean", "default": False},
 }, ["urls"]))
-async def open_tabs(args: dict) -> list:
+async def open_tabs(args: Args) -> Content:
     profile, urls = args.get("profile"), args.get("urls", [])
     # Any scheme: an agent with a shell can open edge:// anyway (stealing focus, wrong profile); the browser rejects what it can't open
     if not urls or not all(isinstance(u, str) and u for u in urls):
@@ -203,13 +203,13 @@ async def open_tabs(args: dict) -> list:
     # group_id: -1 for a tab in no group, null when it couldn't be read
     group_ids: dict[int, int | None] = {}
     known = True
-    grouped: list = []
+    grouped: Content = []
     group = args.get("group")
     if group and tab_ids:
         grouped = await dispatch("browser_create_group", {"name": group, "color": args.get("color", GROUP_COLOR), "tab_ids": tab_ids, "profile": profile})
         known = False
         if not isinstance(grouped, Failed):
-            msg += f"; {grouped[0].text}"
+            msg += f"; {text_of(grouped)}"
             listing = send_extension_command("getTabs", {}, profile=profile)
             if (err := ext_error(listing, list)):
                 msg += f"; group ids unknown ({err})"
@@ -220,7 +220,7 @@ async def open_tabs(args: dict) -> list:
     rest = [text(json.dumps(tabs))] + ([text(json.dumps({"failed": failed}))] if failed else [])
     if isinstance(grouped, Failed):
         # The tabs are open but not grouped as asked: a failed call, the opened tabs still listed (then the grouping's flags)
-        return Failed([text(f"Error: {msg}, but grouping them failed: {grouped[0].text.removeprefix('Error: ')}"), *rest, *grouped[1:]])
+        return Failed([text(f"Error: {msg}, but grouping them failed: {text_of(grouped).removeprefix('Error: ')}"), *rest, *grouped[1:]])
     return [text(msg), *rest]
 
 
@@ -239,7 +239,7 @@ async def open_tabs(args: dict) -> list:
     "forget": {"type": "boolean", "default": False},
     "list": {"type": "boolean", "default": False},
 }))
-async def browser_tab(args: dict) -> list:
+async def browser_tab(args: Args) -> Content:
     given = args.get("name")
     name = given.strip().casefold() if isinstance(given, str) else ""
     op = "list" if args.get("list") else "forget" if args.get("forget") else "get"

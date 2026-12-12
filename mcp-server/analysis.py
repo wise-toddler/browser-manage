@@ -105,13 +105,13 @@ def _num(value: object, default: float = 0) -> float:
     return value if isinstance(value, (int, float)) and math.isfinite(value) else default
 
 
-def _features(decision: dict) -> dict:
+def _features(decision: dict[str, Any]) -> dict[str, Any]:
     """A logged decision's features, {} when they aren't a dict."""
     feats = decision.get('features')
     return feats if isinstance(feats, dict) else {}
 
 
-def compute_centroid(decisions: list, feature_keys: list) -> dict:
+def compute_centroid(decisions: list[dict[str, Any]], feature_keys: list[str]) -> dict[str, float]:
     """Compute average feature vector from decisions."""
     if not decisions:
         return {k: 0.0 for k in feature_keys}
@@ -124,7 +124,7 @@ def compute_centroid(decisions: list, feature_keys: list) -> dict:
     return {k: centroid[k] / n for k in feature_keys}
 
 
-def compute_std(decisions: list, feature_keys: list, centroid: dict) -> dict:
+def compute_std(decisions: list[dict[str, Any]], feature_keys: list[str], centroid: dict[str, float]) -> dict[str, float]:
     """Compute per-feature standard deviation."""
     if len(decisions) < 2:
         return {k: 1.0 for k in feature_keys}
@@ -138,7 +138,7 @@ def compute_std(decisions: list, feature_keys: list, centroid: dict) -> dict:
     return {k: math.sqrt(variance[k] / n) or 1.0 for k in feature_keys}
 
 
-def euclidean_distance(vec: dict, centroid: dict, feature_keys: list) -> float:
+def euclidean_distance(vec: dict[str, Any], centroid: dict[str, float], feature_keys: list[str]) -> float:
     """Euclidean distance between feature vector and centroid."""
     total = 0.0
     for k in feature_keys:
@@ -147,7 +147,7 @@ def euclidean_distance(vec: dict, centroid: dict, feature_keys: list) -> float:
     return math.sqrt(total)
 
 
-def predict_dispose_probability(features: dict, decision_log: list, domain_stats: dict) -> dict:
+def predict_dispose_probability(features: dict[str, Any], decision_log: list[dict[str, Any]], domain_stats: dict[str, Any]) -> dict[str, Any]:
     """Nearest-centroid classifier for tab dispose probability."""
     # Enrich with domain historical data
     domain = features.get('domain', '')
@@ -192,7 +192,7 @@ def predict_dispose_probability(features: dict, decision_log: list, domain_stats
     }
 
 
-def extract_features_server_side(tab: Mapping[str, Any], tracking: dict, all_tracking: dict) -> dict:
+def extract_features_server_side(tab: Mapping[str, Any], tracking: dict[str, Any], all_tracking: dict[str, Any]) -> dict[str, Any]:
     """Extract features from tab + tracking data on server side."""
     now = time.time() * 1000
     created = _num(tracking.get('createdAt'), now)
@@ -233,9 +233,9 @@ def extract_features_server_side(tab: Mapping[str, Any], tracking: dict, all_tra
     }
 
 
-def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
+def categorize_tabs(tabs: Sequence[Mapping[str, Any]], check_prs: bool = True) -> dict[str, list[Mapping[str, Any]]]:
     """Categorize tabs into actionable groups."""
-    categories: dict[str, list[dict]] = {
+    categories: dict[str, list[Mapping[str, Any]]] = {
         'merged_prs': [],      # safe to close
         'closed_prs': [],      # safe to close
         'open_prs': [],        # keep
@@ -266,7 +266,8 @@ def categorize_tabs(tabs: list, check_prs: bool = True) -> dict:
         if 'github.com' in url and '/pull/' in url:
             if check_prs:
                 status = check_pr_status(url)
-                t['pr_status'] = status
+                # A copy: the caller's tab list stays as it was
+                t = {**t, 'pr_status': status}
                 if status == 'merged':
                     categories['merged_prs'].append(t)
                 elif status == 'closed':
