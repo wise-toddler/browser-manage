@@ -9,6 +9,12 @@ checks the manifest's version has a section here, and the release workflow check
 - In-page functions are written once: sources in `extension/page-src/` (entries by caller, shared helpers and
   snapshotPage's units in `lib/`), and `scripts/gen-page.mjs` generates the checked-in `extension/src/page.js` with each
   function's helpers copied in. `pageCall` (cdp.js) builds an in-page call expression. No behaviour change.
+- `browser_action` is one pipeline (`actions.js`: validate, normalize, then the change report around target, act,
+  navigation, expect and the result), its steps in `input.js` (a driver per input sub-action), `target.js`, `report.js`,
+  `navigation.js`, `dialog.js`, and its defaults and ranges in `limits.js`. Every argument is checked before the snapshot or
+  the debugger attach: an unknown sub-action always says `unknown action: X`, and `navigate` without an http(s) url, a
+  `click` with x but no y and `type` without text are refused up front (a no-debugger browser typed "undefined" before).
+  Error texts and result keys (and their order) are unchanged.
 
 ## 3.3.0 (2026-12-12)
 
