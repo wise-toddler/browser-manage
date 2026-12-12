@@ -4,6 +4,12 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (`tests/test_contract.py`
 checks the manifest's version has a section here, and the release workflow checks the tag matches the manifest).
 
+## Unreleased
+
+- Server internals, no behaviour change: `tools/__init__.py` split into `results`, `schemas`, `registry`, `args`, `handles`
+  and `dispatch` (the package only re-exports them; tool modules import the submodules); `ext_call` replaces the
+  send → `ext_error` → `fail` pair at 25 call sites; `dispatch()` checks a required `tab_id` once instead of 14 handlers.
+
 ## 3.3.0 (2026-12-12)
 
 - Round 4, every finding of the v3.2.1 re-score fixed. Extension: a handle given a new url re-points, `Control+A` no

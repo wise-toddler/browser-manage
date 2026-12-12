@@ -73,6 +73,7 @@ browser-manage/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script, sheets, debug, batch, record
+│   │                          #   shared: results, schemas, shapes, registry, args, handles, dispatch (import these; __init__.py only re-exports them)
 │   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
@@ -94,7 +95,10 @@ browser-manage/
    registry.test checks every entry has them. Add it to the schema enum in `tools/actions.py` too (registry.test compares the two)
 2. Add a `@tool` in the matching `mcp-server/tools/*.py` (schema + handler in one place; a new module is imported in `server.py`). `schema()` refuses
    unknown arguments, `tools.prepare()` coerces shell-typed values by the schema, and `dispatch()` resolves handle names in `tab_id`/`tab_ids`, so
-   handlers see ints. Keep descriptions short: test_protocol caps all of tools/list at 18k chars. Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
+   handlers see ints; it also refuses a call without an integer `tab_id` when the schema requires one, so handlers don't check it. Import from the
+   `tools.*` submodules (`tools.results`, `tools.schemas`, ...), not `from tools import`. Call the extension with
+   `r = ext_call(send_extension_command, "<action>", payload, args)` then `if isinstance(r, Failed): return r` (the module's own
+   `send_extension_command`, so tests that patch it there reach the call). Keep descriptions short: test_protocol caps all of tools/list at 18k chars. Classify the action in `ipc.READ_ONLY_ACTIONS` (safe to resend: only those are retried after a lost answer) or the drift test's `NOT_RETRIED`; `tests/test_extension_drift.py` fails until you do. Return `fail("Error: ...", result)` for a failed call (MCP isError, extension flags kept). List the tool in README's tool table (`tests/test_contract.py` checks names, count and that every action Python sends is in `ACTIONS`)
 3. A default, range or timeout that both sides apply (a JS clamp and the Python schema/clamp) gets a check in
    `tests/test_extension_drift.py` (`check_defaults`/`check_clamps`)
 4. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|smoke|py|py39`; lint is ruff, mypy, ESLint and shellcheck). CI calls these same targets on every PR and push to main, and test files are found by glob, so a new test file runs in CI by itself; name it in README's test table (test_contract checks). Waits in tests: a virtual clock in browserless JS tests, `time.monotonic()` with generous upper bounds in Python, never a bare sleep as synchronization. Note the change under "Unreleased" in CHANGELOG.md. Releases bump only `extension/manifest.json` (pyproject reads its version from there) and rename "Unreleased" to that version

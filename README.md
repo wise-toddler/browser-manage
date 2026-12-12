@@ -160,8 +160,10 @@ browser-manage/
 │   ├── server.py              # thin: lists/dispatches from the tool registry
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script,
-│   │                          #   sheets, debug, batch, record (+ __init__.py: the registry, argument checks, shared helpers;
-│   │                          #   shapes.py: extension results as TypedDicts)
+│   │                          #   sheets, debug, batch, record. Shared: results.py (content, fail, ext_call), schemas.py,
+│   │                          #   shapes.py (extension results as TypedDicts), registry.py (@tool), args.py (argument checks),
+│   │                          #   handles.py (handle names), dispatch.py; __init__.py only re-exports them (tool modules
+│   │                          #   import the shared modules themselves)
 │   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # the owner's ad-hoc CLI over the tools (status, domains, predictions, insights);
