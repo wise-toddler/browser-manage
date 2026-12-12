@@ -200,6 +200,12 @@ for (const [a, p] of [['throwsGone', {}], ['waitFor', { urlContains: 'x', timeou
   assert.match(u.error, /^tab 404 no longer exists \(closed, or the browser restarted and renumbered its tabs\)\. Find it: browser_get_tabs_ext url_contains=.*browser_tab name=<name> url=<URL>$/, u.error);
 }
 delete ACTIONS.throwsGone;
+// A handler that throws something other than an Error still gets an answer (the native reply must always be sent)
+for (const [thrown, error] of [['plain string', 'plain string'], [undefined, 'undefined'], [null, 'null']]) {
+  ACTIONS.throwsOdd = { inPage: false, run: () => { throw thrown; } };
+  assert.deepStrictEqual(await dispatch('throwsOdd', {}), { error }, String(thrown));
+}
+delete ACTIONS.throwsOdd;
 
 // One native port at a time: the keepalive alarm reconnecting inside the reconnect delay doesn't add a second one
 assert.strictEqual(ports.length, 1);

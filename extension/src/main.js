@@ -137,7 +137,10 @@ export async function dispatch(action, payload = {}, ctx = { source: 'native' })
     // No debugger in this browser, or another extension's frame blocks it: one answer (with unsupported: true where
     // there is none) for every action that needs it, also those without a debugger-free fallback of their own
     if (isDebuggerUnavailable(err)) return debuggerRefusal(action, err);
-    return goneTab(err.message) || { error: err.message };
+    // Not always an Error (a thrown string, undefined): reading .message off it must not make dispatch reject, or
+    // the native caller never gets its reply
+    const message = err?.message ?? String(err);
+    return goneTab(message) || { error: message };
   }
 }
 
