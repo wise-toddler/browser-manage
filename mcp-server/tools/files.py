@@ -23,6 +23,8 @@ def guarded_dirs() -> list[tuple[str, str]]:
     return dirs
 
 
+# Reads (browser_upload) follow the same denylist and nothing more, on purpose: any other file this user can read can go
+# into a page, and from there anywhere, as if picked in the page's file dialog. Choosing what to upload is the caller's call
 def path_policy_error(path: str) -> str | None:
     """Why a caller-given path is off limits to read or write (hidden, ~/Library, XDG config/data/state), else None."""
     dirs = guarded_dirs()
