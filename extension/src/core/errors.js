@@ -57,28 +57,60 @@ export const unavailableReason = e => (isMissing(e) ? 'no debugger in this brows
 
 const isMissing = (/** @type {unknown} */ e) => e instanceof DebuggerUnavailableError && e.reason === 'missing';
 
+const UNDESCRIBED = 'the action failed with an error that cannot be described';
+
+// E4's checks catch contract slips (a field fail() may not have). Tests throw on one, so the slip fails a test: strict
+// is on under node (every test and golden replay runs there), and setStrictFailures switches it for a test of the
+// other path. The extension in a browser drops the field with a warning instead: the agent still gets the real error
+let strict = typeof (/** @type {any} */ (globalThis).process?.versions?.node) === 'string';
+
 /**
- * A Failure: error first, then fields in their order. Throws when fields name `error`, or a field that
- * rules.failureFields lacks (a new failure field is a contract edit).
+ * Throw on contract slips (tests), or drop the offending field with a warning (the extension). Returns the previous
+ * setting.
+ * @param {boolean} on
+ */
+export function setStrictFailures(on) {
+  const was = strict;
+  strict = !!on;
+  return was;
+}
+
+/**
+ * A contract slip: thrown when strict, else logged (names only, never values).
+ * @param {string} what
+ */
+function slip(what) {
+  if (strict) throw new TypeError(what);
+  console.warn(`${what}: dropped`);
+}
+
+/**
+ * A Failure: error first, then fields in their order. A field named `error`, or one that rules.failureFields lacks
+ * (a new failure field is a contract edit), throws in tests and is dropped (with a warning) in the extension.
  * @param {string} message
  * @param {Record<string, unknown>} [fields]
  * @returns {Failure}
  */
 export function fail(message, fields = {}) {
-  if (Object.hasOwn(fields, 'error')) throw new TypeError('fail(): fields may not contain error');
-  return toFailure({ error: message, ...fields });
+  const { error, ...rest } = fields;
+  if (Object.hasOwn(fields, 'error')) slip('fail(): fields may not contain error');
+  return toFailure({ error: message, ...rest });
 }
 
 /**
- * A wire failure (its error key anywhere in its key order, as some BASE answers have it) as a Failure.
+ * A wire failure (its error key anywhere in its key order, as some BASE answers have it) as a Failure. A non-string
+ * error, or a field outside rules.failureFields, throws in tests; the extension keeps the error (as text) and drops
+ * the field.
  * @param {Record<string, unknown>} wire
  * @returns {Failure}
  */
 export function toFailure(wire) {
-  if (typeof wire.error !== 'string') throw new TypeError('a failure needs a string error');
+  if (typeof wire.error !== 'string') slip('a failure needs a string error');
   const bad = Object.keys(wire).filter(k => k !== 'error' && !FIELDS.has(k));
-  if (bad.length) throw new TypeError(`failure fields not in rules.failureFields: ${bad.join(', ')}`);
-  const f = { ...wire };
+  if (bad.length) slip(`failure fields not in rules.failureFields: ${bad.join(', ')}`);
+  const f = Object.fromEntries(Object.entries(wire).filter(([k]) => !bad.includes(k))
+    .map(([k, v]) => [k, k === 'error' ? messageOf(v) : v]));
+  if (!Object.hasOwn(f, 'error')) f.error = UNDESCRIBED;
   Object.defineProperty(f, BRAND, { value: true });
   return /** @type {Failure} */ (Object.freeze(f));
 }
@@ -156,7 +188,7 @@ export function classify(err, action) {
     return toFailure(goneFields(message) ?? { error: message });
   } catch {
     // swallow: classify is the last boundary before the reply; a value that can't even be described still gets one
-    return toFailure({ error: 'the action failed with an error that cannot be described' });
+    return toFailure({ error: UNDESCRIBED });
   }
 }
 
