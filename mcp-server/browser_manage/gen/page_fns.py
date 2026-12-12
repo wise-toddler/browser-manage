@@ -80,7 +80,19 @@ SOURCES: Final[dict[str, str]] = {
 }
 
 
+def _has_proto_key(value: object) -> bool:
+    """Whether value holds a dict with a "__proto__" key, at any depth."""
+    if isinstance(value, dict):
+        return "__proto__" in value or any(_has_proto_key(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_has_proto_key(v) for v in value)
+    return False
+
+
 def js_call(name: PageFnName, *args: object) -> str:
     """runScript code calling function `name` with args, each JSON-encoded, like the extension's pageCall."""
+    # A "__proto__" key in a JS object literal sets the object's prototype instead of making a key: refused
+    if any(_has_proto_key(a) for a in args):
+        raise ValueError(f"js_call({name}): an argument holds a '__proto__' key, which JS takes as a prototype")
     encoded = ", ".join(json.dumps(a, separators=(",", ":"), allow_nan=False) for a in args)
     return "(" + SOURCES[name] + ")(" + encoded + ")"

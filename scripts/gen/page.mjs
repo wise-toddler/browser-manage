@@ -239,6 +239,25 @@ function pyStringLines(text, indent) {
   return out;
 }
 
+// page_fns.py's functions: js_call, and the check that keeps a "__proto__" key out of its arguments
+const PY_FUNCTIONS = [
+  'def _has_proto_key(value: object) -> bool:',
+  '    """Whether value holds a dict with a "__proto__" key, at any depth."""',
+  '    if isinstance(value, dict):',
+  '        return "__proto__" in value or any(_has_proto_key(v) for v in value.values())',
+  '    if isinstance(value, (list, tuple)):',
+  '        return any(_has_proto_key(v) for v in value)',
+  '    return False',
+  '', '',
+  'def js_call(name: PageFnName, *args: object) -> str:',
+  '    """runScript code calling function `name` with args, each JSON-encoded, like the extension\'s pageCall."""',
+  '    # A "__proto__" key in a JS object literal sets the object\'s prototype instead of making a key: refused',
+  '    if any(_has_proto_key(a) for a in args):',
+  '        raise ValueError(f"js_call({name}): an argument holds a \'__proto__\' key, which JS takes as a prototype")',
+  '    encoded = ", ".join(json.dumps(a, separators=(",", ":"), allow_nan=False) for a in args)',
+  '    return "(" + SOURCES[name] + ")(" + encoded + ")"',
+];
+
 // page_fns.py's text: each server function's source (its comments as Python comments) and js_call
 function renderPy(fns) {
   const names = fns.map(f => JSON.stringify(f.name)).join(', ');
@@ -261,10 +280,7 @@ function renderPy(fns) {
     '# Each function\'s source, as String(fn) gives it in the page',
     'SOURCES: Final[dict[str, str]] = {', ...entries, '}',
     '', '',
-    'def js_call(name: PageFnName, *args: object) -> str:',
-    '    """runScript code calling function `name` with args, each JSON-encoded, like the extension\'s pageCall."""',
-    '    encoded = ", ".join(json.dumps(a, separators=(",", ":"), allow_nan=False) for a in args)',
-    '    return "(" + SOURCES[name] + ")(" + encoded + ")"',
+    ...PY_FUNCTIONS,
   ].join('\n') + '\n';
 }
 
