@@ -20,7 +20,7 @@ from mcp.types import ImageContent
 from ipc import ACTION_TIMEOUT_S, BASE_DIR, SHOT_TIMEOUT_S, send_extension_command
 from tools.files import new_tmp_file, out_path_error, write_out
 from tools.registry import tool
-from tools.results import Args, Content, Failed, ext_error, fail, tab_id_error, text
+from tools.results import Args, Content, Failed, ext_error, fail, text
 from tools.schemas import REF_PROP, TAB_ID, schema
 from tools.shapes import Shot
 
@@ -207,8 +207,6 @@ def screenshot(tab_id: int, profile: str | None, full_page: bool = False, fmt: s
     "overwrite": {"type": "boolean", "default": False},
 }, ["tab_id"]))
 async def browser_screenshot(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     clip = args.get("clip")
     if clip is not None and not (isinstance(clip, dict) and clip.get("width") and clip.get("height")):
         return fail("Error: clip needs width and height (CSS px, viewport-relative)")
@@ -231,8 +229,6 @@ async def browser_screenshot(args: Args) -> Content:
 }, ["tab_id"]))
 async def browser_set_viewport(args: Args) -> Content:
     tab_id = args.get("tab_id")
-    if (err := tab_id_error(args)):
-        return fail(err)
     if not args.get("reset") and (args.get("width") is None) != (args.get("height") is None):
         return fail("Error: give both width and height")
     payload: dict[str, Any] = {"tabId": tab_id, **{k: args[k] for k in ("width", "height", "dpr", "mobile", "reset") if k in args}}

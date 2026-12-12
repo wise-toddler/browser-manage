@@ -9,7 +9,7 @@ from typing import Any
 
 from ipc import ACTION_TIMEOUT_S, CDP_S, send_extension_command
 from tools.registry import tool
-from tools.results import Args, Content, Failed, ext_error, fail, tab_id_error, text
+from tools.results import Args, Content, Failed, ext_error, fail, text
 from tools.schemas import TAB_ID, schema
 from tools.shapes import tab_list
 
@@ -172,8 +172,6 @@ def _landed(expected: str, got: str) -> bool:
                                   "description": "OK Sheets' 'edit anyway?' warning (only if the user asked)"},
 }, ["tab_id", "cells"]))
 async def browser_sheets_write(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     tab_id, profile, cells = args["tab_id"], args.get("profile"), args.get("cells") or {}
     if not isinstance(cells, dict) or not cells:
         return fail("Error: cells must be a non-empty object of cell ref -> value")

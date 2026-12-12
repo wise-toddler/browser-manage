@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 from ipc import CDP_S, TRANSFER_S, send_extension_command
 from tools.files import out_path_error, path_policy_error, write_out
 from tools.registry import tool
-from tools.results import Args, Content, ext_error, fail, tab_id_error, text
+from tools.results import Args, Content, ext_error, fail, text
 from tools.schemas import REF_PROP, TAB_ID, schema
 from tools.shapes import Download
 
@@ -113,8 +113,6 @@ def _http_error(r: Download, url: str | None) -> Content:
     "timeout_ms": {"type": "integer", "default": DOWNLOAD_TIMEOUT_MS, "description": "%d-%d" % DOWNLOAD_TIMEOUT_RANGE_MS},
 }, ["tab_id", "out_path"]))
 async def browser_download(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     targets = [k for k in ("url", "selector", "ref", "text") if args.get(k) not in (None, "")]
     if len(targets) != 1:
         return fail("Error: give exactly one of url, selector, ref, text" + (f" (got {', '.join(targets)})" if targets else ""))

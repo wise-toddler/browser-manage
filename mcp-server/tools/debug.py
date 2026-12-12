@@ -9,7 +9,7 @@ from typing import Any
 from ipc import ACTION_TIMEOUT_S, TRANSFER_S, send_extension_command
 from tools.files import out_path_error, write_out
 from tools.registry import tool
-from tools.results import Args, Content, ext_error, fail, tab_id_error, text
+from tools.results import Args, Content, ext_error, fail, text
 from tools.schemas import TAB_ID, schema
 from tools.shapes import as_list
 
@@ -53,8 +53,6 @@ def _header(r: dict[str, Any], noun: str) -> str:
 }, ["tab_id"]))
 async def browser_debug(args: Args) -> Content:
     tab_id = args.get("tab_id")
-    if (err := tab_id_error(args)):
-        return fail(err)
     duration_ms = max(0, min(int(args.get("duration_ms") or 0), DURATION_MAX_MS))
     result = send_extension_command("debugCapture", {"tabId": tab_id, "mode": args.get("action", "status"), "reload": args.get("reload", False),
                                                      "durationMs": duration_ms}, timeout=ACTION_TIMEOUT_S + duration_ms / 1000, profile=args.get("profile"))
@@ -74,8 +72,6 @@ async def browser_debug(args: Args) -> Content:
 }, ["tab_id"]))
 async def browser_read_console(args: Args) -> Content:
     tab_id = args.get("tab_id")
-    if (err := tab_id_error(args)):
-        return fail(err)
     payload = {"tabId": tab_id, "pattern": args.get("pattern"), "onlyErrors": args.get("only_errors", False),
                "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "pageOnly": args.get("page_only", True)}
     r = send_extension_command("readConsole", payload, timeout=ACTION_TIMEOUT_S, profile=args.get("profile"))
@@ -102,8 +98,6 @@ async def browser_read_console(args: Args) -> Content:
 }, ["tab_id"]))
 async def browser_read_network(args: Args) -> Content:
     tab_id = args.get("tab_id")
-    if (err := tab_id_error(args)):
-        return fail(err)
     payload = {"tabId": tab_id, "urlPattern": args.get("url_pattern"), "onlyFailed": args.get("only_failed", False),
                "limit": args.get("limit", READ_LIMIT), "clear": args.get("clear", False), "requestId": args.get("request_id")}
     out_path, overwrite = args.get("out_path"), bool(args.get("overwrite"))

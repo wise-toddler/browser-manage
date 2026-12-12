@@ -10,7 +10,7 @@ from typing import Any
 from ipc import ACTION_TIMEOUT_S, CDP_S, DEFAULT_TIMEOUT_S, send_extension_command
 from tools.files import path_policy_error
 from tools.registry import tool
-from tools.results import Args, Content, ext_error, fail, tab_id_error, text
+from tools.results import Args, Content, ext_error, fail, text
 from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, schema
 from tools.shapes import as_list
 
@@ -46,8 +46,6 @@ def _clamp(value: object, default: int, lo: int, hi: int) -> int:
     "ref": {**REF_PROP["ref"], "description": "Only this subtree"},
 }, ["tab_id"]))
 async def browser_read_page(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     r = send_extension_command("readPage", {"tabId": args["tab_id"], "filter": args.get("filter", "interactive"),
                                             "maxChars": args.get("max_chars", READ_PAGE_MAX_CHARS), "ref": args.get("ref")}, profile=args.get("profile"))
     if (err := ext_error(r, dict)):
@@ -66,8 +64,6 @@ async def browser_read_page(args: Args) -> Content:
     "query": {"type": "string"},
 }, ["tab_id", "query"]))
 async def browser_find(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     if not args.get("query"):
         return fail("Error: query is required")
     r = send_extension_command("findInPage", {"tabId": args["tab_id"], "query": args["query"]}, profile=args.get("profile"))
@@ -91,8 +87,6 @@ async def browser_find(args: Args) -> Content:
     "timeout_ms": {"type": "integer", "default": PAGE_TEXT_TIMEOUT_MS},
 }, ["tab_id"]))
 async def browser_get_page_text(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     if args.get("selector") and args.get("ref") is not None:
         return fail("Error: give selector or ref, not both")
     offset = _clamp(args.get("offset"), 0, 0, 1 << 31)
@@ -145,8 +139,6 @@ def _page_text(r: dict[str, Any], offset: int) -> str:
     "paint": {"type": "boolean", "default": True},
 }, ["tab_id"]))
 async def browser_wait_for(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     if not any(args.get(k) is not None for k in ("selector", "ref", "text", "url_contains")):
         return fail("Error: give at least one of selector, ref, text, url_contains")
     timeout_ms = _clamp(args.get("timeout_ms"), WAIT_TIMEOUT_MS, 0, WAIT_TOTAL_MAX_MS)
@@ -203,8 +195,6 @@ def _upload_files(paths: list[Any]) -> tuple[list[str], list[dict[str, str]] | N
     **OBSERVE_PROPS,
 }, ["tab_id", "paths"]))
 async def browser_upload(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     paths = args.get("paths")
     if not isinstance(paths, list) or not paths:
         return fail("Error: paths must be a non-empty list")

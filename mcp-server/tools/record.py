@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 from ipc import BASE_DIR, private_dir, profile_key, resolve_profile
 from tools.files import new_tmp_file, out_path_error, write_out
 from tools.registry import tool
-from tools.results import Args, Content, fail, tab_id_error, text
+from tools.results import Args, Content, fail, text
 from tools.schemas import TAB_ID, schema
 from tools.shapes import Shot
 from tools import capture
@@ -133,8 +133,6 @@ def _discard_all() -> None:
     "fps": {"type": "number", "description": "export: frames per second (default 1.25, i.e. 0.8s per frame)"},
 }, ["tab_id", "action"]), hidden=True)
 async def browser_record(args: Args) -> Content:
-    if (err := tab_id_error(args)):
-        return fail(err)
     tab_id, profile, action = args["tab_id"], args.get("profile"), args.get("action")
     key = _key(profile, tab_id)
     if action == "start":

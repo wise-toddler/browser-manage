@@ -5,7 +5,7 @@ import json
 from ipc import ACTION_TIMEOUT_S, send_extension_command
 from tools.capture import screenshot
 from tools.registry import tool
-from tools.results import Args, Content, ext_error, fail, tab_id_error, text
+from tools.results import Args, Content, ext_error, fail, text
 from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, schema
 
 
@@ -43,8 +43,6 @@ from tools.schemas import OBSERVE_PROPS, REF_PROP, TAB_ID, observe_payload, sche
 }, ["tab_id", "action"]))
 async def browser_action(args: Args) -> Content:
     tab_id, profile = args.get("tab_id"), args.get("profile")
-    if (err := tab_id_error(args)):
-        return fail(err)
     payload = {k: v for k, v in args.items() if k not in ("tab_id", "profile", "screenshot", "allow_focus", "wait_until", *OBSERVE_PROPS)}
     payload["allowFocus"] = args.get("allow_focus", False)
     payload.update(observe_payload(args))
