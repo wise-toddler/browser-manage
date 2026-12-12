@@ -178,7 +178,7 @@
       "world": "MAIN",
       "args": [
        "Download",
-       "data-bm-text-00000003"
+       "data-bm-text-<mark>"
       ],
       "allFrames": false
      },
@@ -187,7 +187,7 @@
       "fn": "unmarkText",
       "world": "MAIN",
       "args": [
-       "data-bm-text-00000003"
+       "data-bm-text-<mark>"
       ],
       "allFrames": false
      },
