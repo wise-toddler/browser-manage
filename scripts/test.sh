@@ -55,20 +55,19 @@ BASE_PY_TESTS="mcp-server/tests/test_*.py"
 BASE_PY39_TESTS="mcp-server/tests/test_host_frames.py"
 BASE_PY39_HOST_TESTS="mcp-server/tests/test_host_ipc.py"
 
-# files GLOB...: the existing files the globs match, one per line
+# files GLOBS...: the existing files the globs (each arg: space-separated globs) match, one per line
 files() { local g f; for g in "$@"; do for f in $g; do [[ -e $f ]] && echo "$f"; done; done; return 0; }
 is_chrome_test() { grep -q 'process\.env\.CHROME' "$1"; }
 # tests_of TARGET: every test file of a target (py39-host: the ones run with the host under 3.9)
 tests_of() {
   local f
-  # shellcheck disable=SC2086  # the globs expand here
   case $1 in
-    js) files $JS_TESTS; for f in $(files $BASE_NODE_TESTS); do is_chrome_test "$f" || echo "$f"; done ;;
-    chrome) files $CHROME_TESTS; for f in $(files $BASE_NODE_TESTS); do is_chrome_test "$f" && echo "$f"; done ;;
-    smoke) files $SMOKE_TESTS $BASE_SMOKE_TESTS ;;
-    py) files $PY_TESTS $BASE_PY_TESTS ;;
-    py39) files $PY39_TESTS $BASE_PY39_TESTS ;;
-    py39-host) files $PY39_HOST_TESTS $BASE_PY39_HOST_TESTS ;;
+    js) files "$JS_TESTS"; for f in $(files "$BASE_NODE_TESTS"); do is_chrome_test "$f" || echo "$f"; done ;;
+    chrome) files "$CHROME_TESTS"; for f in $(files "$BASE_NODE_TESTS"); do is_chrome_test "$f" && echo "$f"; done ;;
+    smoke) files "$SMOKE_TESTS" "$BASE_SMOKE_TESTS" ;;
+    py) files "$PY_TESTS" "$BASE_PY_TESTS" ;;
+    py39) files "$PY39_TESTS" "$BASE_PY39_TESTS" ;;
+    py39-host) files "$PY39_HOST_TESTS" "$BASE_PY39_HOST_TESTS" ;;
   esac
   return 0
 }
