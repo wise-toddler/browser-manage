@@ -40,6 +40,11 @@ below. Released as 4.0.0; the removals 3.x promised for v4.0 now say v5.0.
 - `browser_open_tabs` with a group: an error while grouping is reported as the grouping's failure (the opened tabs
   listed, `retryable: false`) instead of failing the whole call. The popup reads a corrupted script allowlist as
   empty, as the worker enforces it (3.5.0's popup failed to open its list).
+- Error answers the extension never sends today are typed: a partial `getTabsWithMemory` failure behind
+  `browser_tab_report kind=memory` prints `error` first, and a non-string `error` there or in a `browser_download`
+  HTTP error shows as text.
+- A tab on a host named like an object key (`__proto__`) gets its own domain stats (it wrote onto every object's
+  prototype in 3.5.0); the tab event that wakes the worker now updates a named tab handle bound to that tab.
 - Process: every check of docs/architecture.md §3.8 fails CI (120 columns, functions of at most 40 lines, complexity
   10, named numbers, `tsc --strict` over JSDoc types with pinned `typescript`/`@types/chrome`, `mypy --strict`);
   README's tool and test tables are generated (`scripts/gen/docs.py`); every invariant in docs/architecture.md needs a

@@ -54,7 +54,7 @@ jobs:
           SKIP_TESTS: capture.test.mjs
           CFT_CACHE: ${{ runner.temp }}/chrome-for-testing
         run: scripts/test.sh all
-      - name: The mutation gate (D10; scripts/mutate.py): every curated mutant makes its named tests fail
+      - name: "The mutation gate (D10; scripts/mutate.py): every curated mutant makes its named tests fail"
         run: python3 scripts/mutate.py
       - name: Build the extension zip
         run: |

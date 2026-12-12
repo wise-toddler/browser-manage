@@ -30,6 +30,7 @@ MYPY_VERSION=2.4.1
 TYPES_JSONSCHEMA_VERSION=4.26.0.20261006
 C8_VERSION=12.0.0
 SHELLCHECK_PY_VERSION=0.11.0.1
+ACTIONLINT_PY_VERSION=1.7.12.25
 PUPPETEER_BROWSERS_VERSION=3.3.2
 run() { echo "== $*"; "$@"; }
 # run_in DIR CMD...: run CMD in DIR (a subshell, so the caller's directory stays)
@@ -82,8 +83,12 @@ picked() {
     echo "$t"
   done
 }
-# none_run TARGET N: fail when a target ran no test file, unless SKIP_TESTS explains it
-none_run() { (($2 > 0)) || [[ -n ${SKIP_TESTS:-} && -z ${ONLY_TESTS:-} ]] || fail "no $1 tests found${ONLY_TESTS:+ (ONLY_TESTS=$ONLY_TESTS)}"; }
+# none_run TARGET N: fail when a target ran no test file, unless SKIP_TESTS explains it (the target has test files and
+# every one was skipped; a target with none fails whatever SKIP_TESTS says)
+none_run() {
+  (($2 > 0)) || [[ -n ${SKIP_TESTS:-} && -z ${ONLY_TESTS:-} && -n $(tests_of "$1") ]] ||
+    fail "no $1 tests found${ONLY_TESTS:+ (ONLY_TESTS=$ONLY_TESTS)}"
+}
 
 if [[ $what == list ]]; then
   for t in js chrome smoke py py39 py39-host; do for f in $(tests_of "$t"); do echo "$t $f"; done; done
@@ -155,6 +160,8 @@ if want lint; then
   # Pinned through PyPI's shellcheck-py, so it runs locally too (not only on CI's preinstalled one)
   check run uvx --from "shellcheck-py==$SHELLCHECK_PY_VERSION" shellcheck native-host/install.sh scripts/test.sh scripts/gen/all \
     scripts/e2e/e2e.sh
+  # The workflows are valid Actions YAML: a release.yml that doesn't parse runs no checks and publishes nothing
+  check run uvx --from "actionlint-py==$ACTIONLINT_PY_VERSION" actionlint -shellcheck= -pyflakes= .github/workflows/*.yml
   # CT1 + CT5: every generated file current (contract, page functions, README's tables) and removal promises ahead of
   # the manifest's version; CT6: every invariant of docs/architecture.md has a test titled with its ID
   check run scripts/gen/all --check

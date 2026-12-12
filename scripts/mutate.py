@@ -212,6 +212,12 @@ def main(argv: list[str]) -> int:
     copy = copy_tree(ROOT, args.dir)
     print(f"copy: {copy}", flush=True)
     try:
+        # The generators' own baseline: a mutant they refuse counts as caught, so one that fails unmutated (no node, a
+        # broken generator) would make every such mutant look caught
+        refused = regenerate(copy, [prefix for prefix, _ in GENERATORS])
+        print(f"baseline generators: {f'RED: {refused}' if refused else 'green'}", flush=True)
+        if refused:
+            return 1
         results = run_all(mutants, copy)
     finally:
         if not args.keep:

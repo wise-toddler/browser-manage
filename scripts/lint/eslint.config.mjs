@@ -14,6 +14,11 @@ const GENERATED = ['extension/src/gen/**', 'extension/src/page.js', 'extension/s
 // chrome.* namespace -> its one owner module (§1.4; extension/test/unit/layers.test.mjs checks the same from imports)
 const OWNERS = [['debugger', 'platform/cdp.js'], ['scripting', 'platform/scripting.js'], ['tabs', 'platform/tabs.js'],
   ['windows', 'platform/tabs.js'], ['tabGroups', 'platform/tabs.js'], ['storage', 'platform/store.js']];
+const OWNER_FILES = [...new Set(OWNERS.map(([, owner]) => owner))];
+// One rule entry holds every restriction: ESLint keeps only the last config's options for a rule, so one config per
+// namespace would leave only the last one enforced
+const restrictChrome = owners => ['error', ...owners.map(([prop, owner]) =>
+  ({ object: 'chrome', property: prop, message: `chrome.${prop} only in ${owner}` }))];
 
 export default [
   { basePath: '../..' },
@@ -72,12 +77,15 @@ export default [
     rules: { 'no-magic-numbers': ['error', { ignore: [-1, 0, 1, 2, 1000, 1024] }] },
   },
   // §1.4: each chrome.* namespace has one owner module; chrome.runtime.connectNative only in platform/native.js
-  ...OWNERS.map(([prop, owner]) => ({
+  {
     files: SRC,
-    ignores: [`extension/src/${owner}`],
-    rules: {
-      'no-restricted-properties': ['error', { object: 'chrome', property: prop, message: `chrome.${prop} only in ${owner}` }],
-    },
+    ignores: OWNER_FILES.map(owner => `extension/src/${owner}`),
+    rules: { 'no-restricted-properties': restrictChrome(OWNERS) },
+  },
+  // An owner module may use its own namespaces, no other's
+  ...OWNER_FILES.map(file => ({
+    files: [`extension/src/${file}`],
+    rules: { 'no-restricted-properties': restrictChrome(OWNERS.filter(([, owner]) => owner !== file)) },
   })),
   {
     files: SRC,

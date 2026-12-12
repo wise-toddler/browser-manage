@@ -2,7 +2,7 @@
 // D5: tsc checks the extension's JS through JSDoc types, file by file: tsconfig.json has checkJs off so the generated
 // src/gen/*.js its files import are not checked, and every file under its "include" globs must opt in with a first line
 // `// @ts-check`. This fails naming each file that doesn't, so a new module can't skip the type check by omission.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,7 +37,9 @@ export function unchecked(config = readConfig()) {
   return files.filter(f => !readFileSync(f, 'utf8').startsWith('// @ts-check\n')).map(f => relative(ROOT, f));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Run as a script (not imported): compared as real paths, since a path through a symlink (macOS's /var -> /private/var
+// temp dirs) names the same file
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const bad = unchecked();
   for (const f of bad) console.error(`${f}: first line is not // @ts-check (tsc skips it; D5)`);
   process.exit(bad.length ? 1 : 0);

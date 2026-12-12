@@ -756,3 +756,12 @@ and docs/releasing.md's compare-actions bullet; then `scripts/gen/all` (README's
 if capture.test moves to `extension/test/chrome/`. The merger runs `nice -n 15 python3 scripts/mutate.py` once WS5's
 tests are in (M19–M26 name them) and the live e2e from `scripts/e2e/`. Any merge that adds or renames a test file
 (WS5's tests, the CT5/CT6 tests) leaves README's test table stale until `scripts/gen/all` runs: lint says so.
+
+**WS6 cross-review fixes (coordinator).** release.yml's mutation-gate step name quoted (unquoted `: ` made the file
+invalid YAML, so a tag push ran nothing); lint now runs a pinned actionlint on the workflows. The ESLint `chrome.*`
+owner rule is one entry per file (ESLint keeps only the last config's options for a rule, so one config per namespace
+enforced only `storage`). invariants.mjs ignores block and whole-line comments (a commented-out test titled nothing),
+and both lint scripts compare real paths in their run-as-script guard (through macOS's `/var` symlink the checker ran
+nothing and exited 0). `SKIP_TESTS` excuses an empty target only when it had test files. mutate.py runs the generators
+once unmutated first (a generator failing for any reason counted as a kill). Not built, owner's call later: §3.1's
+`scripts/lint/catches.mjs` and type-checking `page-src/` (tsc covers `src/`, `popup/` and the tests' harness only).

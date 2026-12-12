@@ -57,8 +57,9 @@ function* sourceFiles(dir) {
 
 // Lines naming an ID where no title is (appended to a test source of the copy, which is read, never run)
 const outsideTitles = (file, id) => (file.endsWith('.py')
-  ? `# ${id} is still covered, says this comment\nNOTE = "covered elsewhere: [${id}]"\n`
-  : `// ${id} is still covered, says this comment\nexport const NOTE = 'covered elsewhere: [${id}]';\n`);
+  ? `# ${id} is still covered, says this comment\nNOTE = "covered elsewhere: [${id}]"\n# check("[${id}] off")\n`
+  : `// ${id} is still covered, says this comment\nexport const NOTE = 'covered elsewhere: [${id}]';\n`
+    + `// await check('[${id}] commented out', () => {});\n/* await check('[${id}] in a block comment', () => {}); */\n`);
 
 const idPattern = id => new RegExp(`\\b${id}\\b`, 'g');
 // The ID written so no ID pattern reads it: a lower-case letter after its letters (AL1 -> ALx1)
@@ -115,7 +116,7 @@ await check('[CT6] a longer ID with the same start covers nothing: the shorter o
   });
 });
 
-await check('[CT6] an ID named only in comments and mid-string is in no test title: it fails, named', () => {
+await check('[CT6] an ID named only in comments (a commented-out test too) and mid-string titles nothing: it fails', () => {
   onCopy((root, base) => {
     dropId(root, 'AL2', { keepOutsideTitles: true });
     assertCaught(root, base, 'AL2', 'AL2 only in comments and mid-string');
