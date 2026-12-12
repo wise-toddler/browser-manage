@@ -68,7 +68,10 @@ def write(root: str, rel: str, text: str) -> None:
 
 def docs(root: str, *args: str) -> subprocess.CompletedProcess[str]:
     """Run root's scripts/gen/docs.py (this Python, root's own server package first on the path) in root."""
-    env = {**os.environ, "PYTHONPATH": os.path.join(root, "mcp-server")}
+    # Not measured under COVERAGE=1: docs.py is a dev script, and run from the tree's root (or a copy) its files would be
+    # recorded under paths the report, run from mcp-server, can't find
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COVERAGE_PROCESS")}
+    env["PYTHONPATH"] = os.path.join(root, "mcp-server")
     return subprocess.run([sys.executable, os.path.join(root, DOCS_PY), *args], cwd=root, env=env, capture_output=True,
                           text=True, timeout=GEN_TIMEOUT_S, check=False)
 
