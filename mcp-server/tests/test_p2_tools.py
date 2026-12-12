@@ -243,7 +243,9 @@ def test_shot_paths():
 
 
 def test_prune():
-    # Default-path files older than a day go: screenshots, default GIFs and frame dirs a crash left; a live recording stays
+    # Default-path files older than a day go: screenshots, default GIFs and frame dirs a crash left; a live recording stays.
+    # tools.files prunes the run dir; capture and record register their file prefixes there
+    assert tools.files.RUN_FILE_PREFIXES == {capture.SHOT_PREFIX, record.REC_PREFIX}, tools.files.RUN_FILE_PREFIXES
     run("browser_record", {"tab_id": 9, "action": "start", "profile": "edge-aaa"})
     live = record.RECORDINGS[("edge-aaa", 9)]["dir"]
     old_shot, old_gif, new_gif = (os.path.join(capture.SHOT_DIR, n) for n in ("tab-manager-shot-1-1-x.jpg", "tab-manager-rec-1-1-x.gif", "tab-manager-rec-2-2-y.gif"))
@@ -255,7 +257,7 @@ def test_prune():
         os.mkdir(dir_)
     for f in (old_shot, old_gif, new_gif, os.path.join(orphan, "0000.jpg")):
         open(f, "wb").close()
-    day_ago = time.time() - capture.SHOT_TTL_S - 60
+    day_ago = time.time() - tools.files.RUN_FILE_TTL_S - 60
     for f in (old_shot, old_gif, orphan, live, others, gone):
         os.utime(f, (day_ago, day_ago))
     run("browser_screenshot", {"tab_id": 3})

@@ -18,13 +18,16 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 
 from ipc import BASE_DIR, private_dir, profile_key, resolve_profile
-from tools.files import new_tmp_file, out_path_error, write_out
+from tools.files import KEEP_DIRS, RUN_FILE_PREFIXES, new_tmp_file, out_path_error, write_out
 from tools.registry import tool
 from tools.results import Args, Content, fail, text
 from tools.schemas import TAB_ID, schema
 from tools.shapes import Shot
 from tools import capture
 
+# Default GIFs and frame dirs in the run dir (frame dirs go at exit, so only a crash leaves one): pruned like screenshots
+REC_PREFIX = "tab-manager-rec-"
+RUN_FILE_PREFIXES.add(REC_PREFIX)
 MAX_FRAMES = 300
 MAX_WIDTH = 960
 FRAME_MS = 800
@@ -119,7 +122,7 @@ def _discard(key: tuple[str, int]) -> None:
         rec = RECORDINGS.pop(key, None)
     if rec:
         shutil.rmtree(rec["dir"], ignore_errors=True)
-        capture.KEEP_DIRS.discard(rec["dir"])
+        KEEP_DIRS.discard(rec["dir"])
 
 
 @atexit.register
@@ -149,11 +152,11 @@ async def browser_record(args: Args) -> Content:
         _discard(key)
         try:
             # Named for this server's pid: another server pruning the shared dir leaves it alone while this one runs
-            frames_dir = tempfile.mkdtemp(prefix=f"{capture.REC_PREFIX}{tab_id}-p{os.getpid()}-", dir=private_dir(BASE_DIR))
+            frames_dir = tempfile.mkdtemp(prefix=f"{REC_PREFIX}{tab_id}-p{os.getpid()}-", dir=private_dir(BASE_DIR))
         except OSError as e:
             return fail(f"Error: couldn't create a folder for the frames in {BASE_DIR}: {e.strerror or e}")
         # However long it runs, pruning leaves it alone
-        capture.KEEP_DIRS.add(frames_dir)
+        KEEP_DIRS.add(frames_dir)
         with _LOCK:
             RECORDINGS[key] = {"active": True, "started": time.time(), "frames": [], "capped": False, "dir": frames_dir}
         shot = capture.screenshot(tab_id, profile, label="start")
@@ -184,7 +187,7 @@ async def browser_record(args: Args) -> Content:
         if given and (err := out_path_error(given, overwrite)):
             return fail(err)
         try:
-            path = given or new_tmp_file(f"{capture.REC_PREFIX}{tab_id}-{int(time.time())}-", ".gif")
+            path = given or new_tmp_file(f"{REC_PREFIX}{tab_id}-{int(time.time())}-", ".gif")
         except OSError as e:
             return fail(f"Error: couldn't create a file for the GIF in {BASE_DIR}: {e.strerror or e}")
         r = export_gif(state["frames"], path, args.get("fps"), overwrite, own=not given)

@@ -79,7 +79,7 @@ browser-manage/
 │   ├── ipc.py                 # profile registry + socket transport
 │   ├── tools/                 # @tool modules: tabs, profiles, learning, report, page, download, actions, capture, script, sheets, debug, batch, record
 │   │                          #   shared: results, schemas, shapes, registry, args, handles, dispatch (import these; __init__.py only re-exports them)
-│   ├── tools/files.py         # the file path policy for caller-given paths, and safe writes (write_out)
+│   ├── tools/files.py         # the file path policy for caller-given paths, safe writes (write_out), run-dir files and their pruning
 │   ├── analysis.py            # cleanup categories, PR status, dispose classifier
 │   ├── bm.py                  # ad-hoc CLI over the tools (profile aliases hard-coded), untested
 │   └── tests/                 # plain scripts; scripts/test.sh runs them all

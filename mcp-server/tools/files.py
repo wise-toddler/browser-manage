@@ -1,8 +1,10 @@
-"""File path policy for caller-given paths, and safe writes: what tools may read or write, and how they write it."""
+"""File path policy for caller-given paths, safe writes, and the server's own files in its run dir (made, then pruned)."""
 
 import contextlib
 import os
 import pwd
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -13,6 +15,14 @@ from ipc import BASE_DIR, private_dir
 
 # The macOS attribute that makes Gatekeeper check a downloaded file before it first opens (see mark_quarantined)
 QUARANTINE_ATTR = "com.apple.quarantine"
+# The server's default-path files in the run dir (screenshots, GIFs, recording frame dirs; every action saves a ~1MB shot)
+# are pruned once older than RUN_FILE_TTL_S. A module making them registers its name prefix in RUN_FILE_PREFIXES
+# (capture, record). Kept however old: dirs in KEEP_DIRS (live recordings' frames) and those of another server process
+# still running (another MCP client's server shares this dir), named <prefix><tab>-p<pid of its server>-...
+RUN_FILE_TTL_S = 24 * 3600
+RUN_FILE_PREFIXES: set[str] = set()
+KEEP_DIRS: set[str] = set()
+_OWNER_RE = re.compile(r"\d+-p(\d+)-")
 
 
 def guarded_dirs() -> list[tuple[str, str]]:
@@ -145,6 +155,42 @@ def mark_quarantined(path: str) -> None:
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         subprocess.run(["/usr/bin/xattr", "-s", "-w", QUARANTINE_ATTR, f"0081;{int(time.time()):08x};browser-manage;", path],
                        capture_output=True, timeout=10, check=False)
+
+
+def _other_server_owns(rest: str) -> bool:
+    """Whether a run-dir name (its prefix cut off) carries the pid of another process that is still running."""
+    m = _OWNER_RE.match(rest)
+    if not m or int(m[1]) == os.getpid():
+        return False
+    try:
+        os.kill(int(m[1]), 0)
+    except (OSError, OverflowError):
+        # Gone, or another user's process (not one of this user's servers). A reused pid only keeps a crash's leftover longer
+        return False
+    return True
+
+
+def prune_run_dir() -> None:
+    """Delete the server's own run-dir files and dirs (RUN_FILE_PREFIXES) older than RUN_FILE_TTL_S, except kept ones."""
+    cutoff = time.time() - RUN_FILE_TTL_S
+    try:
+        names = os.listdir(BASE_DIR)
+    except OSError:
+        return
+    for name in names:
+        full = os.path.join(BASE_DIR, name)
+        prefix = next((p for p in RUN_FILE_PREFIXES if name.startswith(p)), None)
+        if prefix is None or full in KEEP_DIRS or _other_server_owns(name[len(prefix):]):
+            continue
+        try:
+            st = os.lstat(full)
+            if st.st_mtime < cutoff:
+                if stat.S_ISDIR(st.st_mode):
+                    shutil.rmtree(full, ignore_errors=True)
+                else:
+                    os.remove(full)
+        except OSError:
+            pass
 
 
 def new_tmp_file(prefix: str, suffix: str) -> str:
