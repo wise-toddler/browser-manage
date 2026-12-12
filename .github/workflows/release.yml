@@ -53,8 +53,9 @@ jobs:
         run: scripts/test.sh all
       - name: Build the extension zip
         run: |
+          # Sources of generated files stay out, like the tests: page-src (page.js), contract.json (src/contract.js)
           zip -r "$ZIP" extension -x 'extension/*.test.*' 'extension/*.smoke.mjs' \
-            'extension/virtual-clock.mjs' 'extension/features.fixture.json' 'extension/page-src/*'
+            'extension/virtual-clock.mjs' 'extension/features.fixture.json' 'extension/page-src/*' 'extension/contract.json'
           unzip -l "$ZIP"
       - name: The unzipped release in Chrome for Testing, with the native host (what a user loads)
         env:
