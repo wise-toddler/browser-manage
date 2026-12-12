@@ -17,6 +17,7 @@ await flush(40);
 function pageText() { return null; }
 function stuckInPage() { return null; }
 function framesAnswer() { return null; }
+function answersNull() { return null; }
 const NOT_SCRIPTABLE = 'page returned nothing (not scriptable: browser/extension page?)';
 
 await check('[S1] an empty injection result rejects with PageScriptError and BASE\'s text', async () => {
@@ -30,6 +31,23 @@ await check('[S1] an empty injection result rejects with PageScriptError and BAS
   }
   assert.ok(r.error instanceof PageScriptError, `not a PageScriptError: ${r.error ?? JSON.stringify(r.value)}`);
   assert.strictEqual(r.error.message, NOT_SCRIPTABLE);
+});
+
+await check('[S1] a null answer, or a frame result without one, is no answer: PageScriptError with BASE\'s text', async () => {
+  world.page.answersNull = null;
+  const nulled = await outcome(runInPage(1, answersNull, []));
+  assert.ok(nulled.error instanceof PageScriptError, `null passed as an answer: ${nulled.error ?? JSON.stringify(nulled.value)}`);
+  assert.strictEqual(nulled.error.message, NOT_SCRIPTABLE);
+  const real = fake.chrome.scripting.executeScript;
+  fake.chrome.scripting.executeScript = async () => [{ frameId: 0 }];
+  let bare;
+  try {
+    bare = await outcome(runInPage(1, pageText, []));
+  } finally {
+    fake.chrome.scripting.executeScript = real;
+  }
+  assert.ok(bare.error instanceof PageScriptError, `not a PageScriptError: ${bare.error ?? JSON.stringify(bare.value)}`);
+  assert.strictEqual(bare.error.message, NOT_SCRIPTABLE);
 });
 
 await check('[S1] a page that answers comes back as answered, in the world asked for', async () => {
