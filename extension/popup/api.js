@@ -33,7 +33,8 @@ export async function call(action, payload = {}) {
  * @returns {Promise<{ profileId: string | null, profileName: string | null }>}
  */
 export async function profileInfo() {
-  const data = await chrome.storage.local.get(['profileId', 'profileName']);
+  const data = /** @type {{ profileId?: string, profileName?: string }} */ (
+    await chrome.storage.local.get(['profileId', 'profileName']));
   return { profileId: data.profileId || null, profileName: data.profileName || null };
 }
 
@@ -42,7 +43,8 @@ export async function profileInfo() {
  * @returns {Promise<{ tracking: Record<string, any>, decisions: Array<Record<string, any>> }>}
  */
 export async function trackingData() {
-  const store = await chrome.storage.local.get(['tabTracking', 'decisionLog']);
+  const store = /** @type {{ tabTracking?: Record<string, any>, decisionLog?: Array<Record<string, any>> }} */ (
+    await chrome.storage.local.get(['tabTracking', 'decisionLog']));
   return { tracking: store.tabTracking || {}, decisions: store.decisionLog || [] };
 }
 
