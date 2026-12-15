@@ -28,6 +28,8 @@ const ADDED_UP = ['activationCount', 'totalFocusMs', 'redirectCount'];
 /** @type {Promise<void> | null} the load running now, or done (a failed one until its retry); null before the retry */
 let loading = null;
 let retryMs = LOAD_RETRY_MIN_MS;
+/** @type {ReturnType<typeof setTimeout> | undefined} a failed load's retry, while it waits out its back-off */
+let retryTimer;
 
 /**
  * Skip internal/noise pages from decision logging.
@@ -139,12 +141,27 @@ export function ready() {
   loading ??= initTracking().then(() => { retryMs = LOAD_RETRY_MIN_MS; }, e => {
     // swallow: logged; callers go on with the live events until the retry
     console.error('tab tracking init failed', e);
-    setTimeout(() => { loading = null; ready(); }, retryMs);
+    retryTimer = setTimeout(retryNow, retryMs);
     retryMs = Math.min(retryMs * 2, LOAD_RETRY_MAX_MS);
   });
   return loading;
 }
 ready();
+
+/** A failed load's retry, now: a new load (its own failure schedules the next retry, further off). */
+function retryNow() {
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
+  loading = null;
+  return ready();
+}
+
+/**
+ * The load once more for a caller that needs it (a report): the one running, or, while a failed one's retry waits out
+ * its back-off (up to LOAD_RETRY_MAX_MS, though storage may be back by now), a new one at once.
+ * @returns {Promise<void>}
+ */
+export const loadAgain = () => (retryTimer === undefined ? ready() : retryNow());
 
 onTabEvent('created', async (/** @type {chrome.tabs.Tab} */ tab) => {
   if (!state.loaded) await ready();

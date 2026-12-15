@@ -11,7 +11,7 @@ import { STORAGE_KEYS } from '../../core/storage-keys.js';
 import { key } from '../../platform/store.js';
 import { queryTabs } from '../../platform/tabs.js';
 import { extractFeatures, flushDecisions, recordDecision, recordSurvived, state } from './state.js';
-import { ready } from './listeners.js';
+import { loadAgain, ready } from './listeners.js';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('../../gen/contract.js').RecordCleanupResultPayload} RecordCleanupResultPayload */
@@ -22,9 +22,11 @@ const domainStats = key('domainStats');
 /**
  * The stored entries' load: null once one succeeded, else a retryable refusal (every load so far failed: the entries
  * hold only what events recorded since the worker started, so every tab would read as opened then and never idle).
+ * After a failed load the report tries one itself, rather than wait for the retry's back-off: storage may be back.
  */
 async function notLoaded() {
   await ready();
+  if (!state.loaded) await loadAgain();
   if (state.loaded) return null;
   return fail('tab tracking history not loaded yet (a storage error; it is tried again in the background): '
     + 'call it again', { retryable: true });

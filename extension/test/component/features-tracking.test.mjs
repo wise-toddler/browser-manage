@@ -269,4 +269,16 @@ await check('[R7-J-3] [TK1] while the stored state can\'t be loaded, the reports
   assert.deepStrictEqual(log.data, [], 'a refused cleanup record logged a decision');
 });
 
+await check('[R7-J-3] [TK1] a report after storage recovered answers at once, even while a long back-off waits: it '
+  + 'loads the history itself, and refuses only when that load fails too', async () => {
+  const idle = { 1: entry('a.com', { createdAt: CLOCK_START - 5 * HOUR, lastVisitedAt: CLOCK_START - 3 * HOUR }) };
+  // Two minutes of failing loads put the back-off at its most (60 s); storage then recovers and a report comes at once
+  const { answers, later } = loadScenario({ mode: 'heldLoad', recover: true, outageMs: 120_000, settleMs: 0,
+    world: { tabs: [tab(1, 'https://a.com/x')], errors: { 'storage.local.get': 'IO error: storage busy' },
+      storage: { session: { bootId: BOOT }, local: { tabTracking: idle, trackingBoot: BOOT } } },
+    calls: [['getStaleTabs', {}]], after: [['getStaleTabs', {}]] });
+  assert.strictEqual(answers[0]?.retryable, true, text(answers));
+  assert.deepStrictEqual(later[0].map?.(t => [t.id, t.idle_duration_mins]), [[1, 182]], text(later));
+});
+
 finish('features-tracking.test');

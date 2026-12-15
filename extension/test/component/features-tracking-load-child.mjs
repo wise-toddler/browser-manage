@@ -6,16 +6,18 @@
 //   passes. Prints {stored: storage's tabTracking then, loads: how many times the entries were read}; then the tabs in
 //   `close` close, and {decisions, statsDomains} are the decision log's domains and the domain stats' keys after.
 // - 'heldLoad': storage.local reads are held while the worker starts, the `calls` are made then, and the reads released;
-//   the `after` calls are made once those answered (after storage recovered and a load retry's time passed, when
-//   `recover` is set). Prints {answers, later: what each call answered}.
+//   the `after` calls are made once those answered (when `recover` is set: after `outageMs` more of failing storage,
+//   its recovery, and `settleMs`, by default a load retry's time). Prints {answers, later: what each call answered}.
 import process from 'node:process';
 import { start } from './platform-kit.mjs';
 import { flush, sleep, json, NATIVE } from './dispatch-kit.mjs';
 
 // Past a load retry's back-off and the tracking entries' batched write (listeners.js, state.js PERSIST_MS)
 const AFTER_PERSIST_MS = 8000;
-const { world, mode, activate, updates = 0, recover = false, calls = [], after = [], close = [] } =
-  JSON.parse(process.argv[2] ?? '{}');
+const {
+  world, mode, activate, updates = 0, recover = false, calls = [], after = [], close = [], outageMs = 0,
+  settleMs = AFTER_PERSIST_MS,
+} = JSON.parse(process.argv[2] ?? '{}');
 const fire = async ids => {
   for (const tabId of [ids ?? []].flat()) {
     fake.events.tabsActivated.fire({ tabId, windowId: 1 });
@@ -53,8 +55,9 @@ if (mode === 'activate') {
   fake.release('storage.local.get');
   out.answers = (await Promise.all(pending)).map(json);
   if (recover) {
+    await sleep(outageMs);
     delete world.errors;
-    await sleep(AFTER_PERSIST_MS);
+    await sleep(settleMs);
     await flush(10);
   }
   out.later = [];
