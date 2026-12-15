@@ -5,6 +5,7 @@ name: Release
 # unzipped and loaded in Chrome for Testing with the real native host, and only then does the release go out: a draft gets the zip (notes from the
 # CHANGELOG.md section, or a draft written by hand before the tag push), the zip GitHub serves is compared with the
 # tested one, and the draft is published. Nothing is public before every check passed (docs/releasing.md).
+# A golden change the owner has not signed off (a CHANGES.md row saying "pending") stops it before any check runs.
 # Two jobs: `checks` runs every check and third-party tool (npm, uvx, Chrome for Testing) with a read-only token and
 # hands the tested zip on as an artifact; `publish`, the only job that may write, runs after it and only gh
 on:
@@ -31,6 +32,12 @@ jobs:
           version=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
           if [[ $TAG != "v$version" ]]; then echo "::error::tag $TAG is not v$version (extension/manifest.json)"; exit 1; fi
           if ! grep -q "^## $version (" CHANGELOG.md; then echo "::error::CHANGELOG.md has no section for $version"; exit 1; fi
+      - name: Every golden change has the owner's sign-off (no row of mcp-server/tests/golden/CHANGES.md says pending)
+        run: |
+          if grep -niE '^\|.*\bpending\b' mcp-server/tests/golden/CHANGES.md; then
+            echo "::error::mcp-server/tests/golden/CHANGES.md: the rows above await the owner's sign-off; a golden changes only with an approved row"
+            exit 1
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: py39
         with:

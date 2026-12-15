@@ -11,6 +11,8 @@
 4. The Release workflow (`.github/workflows/release.yml`) runs on the tag push, in this order, and stops at the first
    failure. Its `checks` job has a read-only token and runs every check and third-party tool:
    - the tag is `v` + the manifest's version, and CHANGELOG.md has that version's section;
+   - no row of `mcp-server/tests/golden/CHANGES.md` says "pending": every golden change the release ships has the
+     owner's sign-off (tick the rows before tagging);
    - `scripts/test.sh all` on the tagged commit (lint, browserless JS, headless Chrome, the smoke test, Python, the host
      under Python 3.9), skipping `capture.test.mjs` (`SKIP_TESTS`: headless Chrome on Linux never paints a hidden tab; CI's macOS job runs it);
    - the mutation gate (D10): `python3 scripts/mutate.py` applies every curated mutant of `scripts/mutants.json` in a
