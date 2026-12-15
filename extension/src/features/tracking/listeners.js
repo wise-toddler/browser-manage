@@ -4,7 +4,7 @@
 // init), and each waits for the load first (TK1): a tab event is often what wakes the worker, and handled before the
 // load it made a fresh entry that replaced the stored one (history lost).
 import { MS_PER_MINUTE } from '../../core/numbers.js';
-import { domainOf } from '../../core/urls.js';
+import { domainOf, targetUrl } from '../../core/urls.js';
 import { bootId } from '../../platform/store.js';
 import { onTabEvent, queryTabs } from '../../platform/tabs.js';
 import {
@@ -62,9 +62,13 @@ async function initTracking() {
   const domains = new Map(tabs.map(t => [String(t.id), trackedDomain(t)]));
   const theirs = (/** @type {string} */ id, /** @type {Entry} */ e) =>
     domains.has(id) && (sameSession || domains.get(id) === e?.domain);
+  // A tab's domain now, when it has a URL (about:blank's is '', as a navigation there gives it)
+  const hasUrl = new Set(tabs.filter(t => targetUrl(t)).map(t => String(t.id)));
   state.storedAtStart = sameSession ? stored : {};
   for (const [id, e] of Object.entries(stored)) {
-    if (theirs(id, e)) state.tabTracking[id] = state.tabTracking[id] ? merged(e, state.tabTracking[id]) : e;
+    if (!theirs(id, e)) continue;
+    const live = state.tabTracking[id];
+    state.tabTracking[id] = live ? merged(e, live, hasUrl.has(id) ? domains.get(id) : undefined) : e;
   }
   restoreFocus(stored, sameSession ? storedActive : null);
   addLiveTabs(tabs);
@@ -74,15 +78,18 @@ async function initTracking() {
 
 /**
  * A stored entry with what events recorded while the load kept failing (live: the entry they made then): the stored
- * history, their activations, focus and redirects added on top, their running focus, and their domain when they knew
- * one (a navigation's; an activation's fresh entry has none, and the stored one stays).
+ * history, their activations, focus and redirects added on top, their running focus, and the tab's domain at the load
+ * (current); for a tab with no URL yet, the domain they knew (a navigation's), else the stored one (an activation's
+ * fresh entry has none).
  * @param {Entry} stored
  * @param {Entry} live
+ * @param {string | undefined} current
  * @returns {Entry}
  */
-function merged(stored, live) {
+function merged(stored, live, current) {
   /** @type {Entry} */
   const out = { ...stored, focusStartedAt: live.focusStartedAt, domain: live.domain || stored.domain };
+  if (current !== undefined) out.domain = current;
   for (const k of ADDED_UP) out[k] = count(stored[k]) + count(live[k]);
   out.lastVisitedAt = Math.max(count(stored.lastVisitedAt), count(live.lastVisitedAt));
   out.activationTimestamps = [...(stored.activationTimestamps || []), ...(live.activationTimestamps || [])]

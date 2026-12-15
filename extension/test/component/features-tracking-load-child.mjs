@@ -1,7 +1,8 @@
 // Helper (not a test) for features-tracking.test.mjs: the stored tracking state's load when storage misbehaves at worker
 // start, in a worker of its own (the load runs once per worker). argv[2] is JSON {world, mode}:
 // - 'activate': the worker starts on the world (its errors may fail the start's storage reads); then the tabs in
-//   `activate` are activated, `updates` url changes come in for the first of them, storage recovers (world.errors
+//   `activate` are activated, `updates` url changes come in for the first of them, the tabs in `navigate` ([tabId,
+//   url] pairs) navigate, storage recovers (world.errors
 //   dropped) when `recover` is set, the tabs in `after` are activated, and the batched write's time (and a load retry's)
 //   passes. Prints {stored: storage's tabTracking then, loads: how many times the entries were read}; then the tabs in
 //   `close` close, and {decisions, statsDomains} are the decision log's domains and the domain stats' keys after.
@@ -15,7 +16,7 @@ import { flush, sleep, json, NATIVE } from './dispatch-kit.mjs';
 // Past a load retry's back-off and the tracking entries' batched write (listeners.js, state.js PERSIST_MS)
 const AFTER_PERSIST_MS = 8000;
 const {
-  world, mode, activate, updates = 0, recover = false, calls = [], after = [], close = [], outageMs = 0,
+  world, mode, activate, updates = 0, recover = false, calls = [], after = [], close = [], navigate = [], outageMs = 0,
   settleMs = AFTER_PERSIST_MS,
 } = JSON.parse(process.argv[2] ?? '{}');
 const fire = async ids => {
@@ -36,6 +37,8 @@ if (mode === 'activate') {
     fake.events.tabsUpdated.fire([activate].flat()[0], { url: `https://b.com/page${i}` });
     await flush(2);
   }
+  for (const [tabId, url] of navigate) fake.navigate(tabId, url);
+  await flush(10);
   if (recover) delete world.errors;
   await fire(after);
   await sleep(AFTER_PERSIST_MS);

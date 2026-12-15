@@ -217,6 +217,17 @@ await check('[R7-J-1] [TK2] tabs activated while the load kept failing keep thei
   assert.deepStrictEqual(statsDomains, ['b.com']);
 });
 
+await check('[R7-J-1] [TK2] once the load succeeds a merged entry takes its tab\'s domain then: none for a tab that '
+  + 'moved to about:blank meanwhile (as a navigation there gives it); a tab with no URL yet keeps the stored one', async () => {
+  const world = historyWorld({ 'storage.local.get': 'IO error: storage busy' });
+  world.tabs.push(tab(4, ''));
+  world.storage.local.tabTracking = { ...HISTORY, 4: entry('d.com', { activationCount: 9 }) };
+  const { stored } = loadScenario({ mode: 'activate', activate: [2, 4], navigate: [[2, 'about:blank']], after: [3],
+    recover: true, world });
+  assert.deepStrictEqual([1, 2, 3, 4].map(id => stored?.[id]?.domain), ['a.com', '', 'c.com', 'd.com'], text(stored));
+  assert.deepStrictEqual([stored[2].createdAt, stored[4].activationCount], [HISTORY[2].createdAt, 10], text(stored));
+});
+
 await check('[R6-JS-1] while storage keeps failing, tab events don\'t start a load each: the retries back off', async () => {
   const { loads } = loadScenario({ mode: 'activate', activate: 2, updates: 30,
     world: historyWorld({ 'storage.local.get': 'IO error: storage busy' }) });
