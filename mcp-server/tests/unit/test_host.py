@@ -501,11 +501,11 @@ def check_log_no_forged_lines() -> None:
 
 # ---------------------------------------------------------------- Host
 
-def host(run: str, now: Callable[[], float] = lambda: 1000.0) -> tuple[Host, io.BytesIO, int, int]:
-    """A Host on a fresh link; (host, what it sent the extension, pipe fds)."""
+def host(run: str, now: Callable[[], float] = lambda: 1000.0, **clocks: Callable[[], float]) -> tuple[Host, io.BytesIO, int, int]:
+    """A Host on a fresh link (clocks: its mono=, when given); (host, what it sent the extension, pipe fds)."""
     out = io.BytesIO()
     lk, r, w = link(out)
-    h = Host(run, lk, Log(LOG), now=now)
+    h = Host(run, lk, Log(LOG), now=now, **clocks)
     # Never the shared /tmp/tab-manager-<uid>: a long TMPDIR sends sockets to the fallback, which stays inside TMP here
     # (relative to it: main() runs in TMP, so the bound path stays short)
     h.fallback_root = "fb"
@@ -604,6 +604,43 @@ def check_host_late_and_heartbeat() -> None:
     print("PASS [H9] [H12] late reply logged by id only and dropped; heartbeat pings once identified; last_seen moves on a pong")
 
 
+def check_host_clocks() -> None:
+    """[H9] [R6-PY-C3] Pending's TTL runs on the monotonic clock (a wall jump expires nothing); a heartbeat is due once either clock moved HEARTBEAT_S."""
+    run = runtime.private_dir(os.path.join(TMP, "r3"))
+    wall, mono = [1000000.0], [500.0]
+    h, out, r, w = host(run, now=lambda: wall[0], mono=lambda: mono[0])
+    rid = h.pending.add("client", 1)
+    wall[0] += 3600
+    h.heartbeat()
+    assert rid in h.pending, "a wall-clock jump (sleep, NTP) expired a request its client still waits for"
+    mono[0] += C.PENDING_TTL_S + 1
+    h.heartbeat()
+    assert rid not in h.pending
+    # The loop, each select waiting its whole timeout: after step 2 the wall clock steps back an hour (NTP), in step 4
+    # the Mac sleeps 10 minutes (the wall clock jumps, the monotonic one stands still)
+    waits: list[float] = []
+    pings: list[float] = []
+    h.heartbeat = lambda: pings.append(mono[0])
+
+    def step(timeout: float) -> None:
+        """One select that waits its whole timeout, then what happened to the clocks meanwhile."""
+        waits.append(timeout)
+        mono[0] += 1 if len(waits) == 4 else timeout
+        wall[0] += {2: timeout - 3600, 4: 1 + 600}.get(len(waits), timeout)
+        if len(waits) == 6:
+            raise SystemExit
+    h.step = step
+    try:
+        exit_code(h.run)
+    finally:
+        h.cleanup()
+        os.close(r)
+        os.close(w)
+    assert waits == [C.HEARTBEAT_S] * 6, waits
+    assert len(pings) == 5, f"heartbeats after steps 1-5 (the one after the sleep at once), got {len(pings)}: {pings}"
+    print("PASS [H9] [R6-PY-C3] Pending expires on monotonic time only; heartbeats every HEARTBEAT_S through a wall step back, and at once after a sleep")
+
+
 # ---------------------------------------------------------------- Log
 
 def check_log() -> None:
@@ -640,6 +677,7 @@ def main() -> None:
     checks = (check_link_frames, check_link_deep_nesting, check_link_corrupt_length, check_link_send_cap, check_link_epipe_eof, check_hub_bad_lines,
               check_hub_long_line, check_hub_slow_reader, check_hub_accept_failure, check_pending, check_registry,
               check_registry_concurrent, check_listener, check_listener_device, check_log_no_forged_lines, check_host_identify, check_host_fallback, check_host_late_and_heartbeat,
+              check_host_clocks,
               check_log)
     try:
         for check in checks:
