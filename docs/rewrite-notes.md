@@ -981,21 +981,28 @@ one. The extra cropBox call changes the "crop selector" golden's call list (CHAN
 checks it is the only difference).
 
 **Review (R1, R3-R5).** R1: a plain hidden-tab capture once hung in Edge (bb2397a), and headless can't vouch for a
-capture without the flag there, so one that doesn't answer within `CDP_MS / 2` is taken again with the flag (no failure)
-and such captures are off for the worker's life (paint.js `flaglessCapture`; the frame pumps fall back the same way
-within their 3 s); a `console.debug` line in the worker names each capture's path and settle frames, for the live check.
-If a hung capture blocks the debugger session in Edge, the flagged one waits behind it and that call fails once at
-`OFFSCREEN_SHOT_MS` (the session is dropped after a timeout), then every later call takes the flag at once. R3: a hidden
-tab's viewport shot is in view by itself and takes the same no-flag path, so it agrees with the crops (it needs no
-settle: the capture's frame runs the page's work before it paints). R4: every frame pump (after input, typing, paint,
-wait_for polls) is the no-flag capture too, so a pump's resize can't undo an agent's scroll. R5: cropBox's `inView`
-wants page scale 1 (`visualViewport.scale`); zoomed, the flag's larger view is kept.
+capture without the flag there, so one that doesn't answer within `CDP_MS / 2` (a frame pump's within its 3 s) is taken
+again with the flag this time (paint.js `flaglessCapture`); a `console.debug` line in the worker names each capture's
+path and settle frames. R3: a hidden tab's viewport shot is in view by itself and takes the same no-flag path, so it
+agrees with the crops (it needs no settle: the capture's frame runs the page's work before it paints). R4: every frame
+pump (after input, typing, paint, wait_for polls) is the no-flag capture too, so a pump's resize can't undo an agent's
+scroll. R5: an offscreen crop takes the clip alone only at page scale 1 (`visualViewport.scale`, cropBox's `scale`).
 
-**Left.** A crop past the viewport (taller than it; a window-level element below the fold) still takes
-captureBeyondViewport, so a list that keeps its place from late scroll state can still move it there; the settle frames
-make its state fresh first, which helps unless the crop's own scroll leaves it stale again. Only a live Slack check can
-confirm that Edge captures a hidden tab without the flag (the worker log's `screenshot tab N: offscreen, clip only, k
-settle frame(s)` lines say which path ran) and that Slack's list settles in one or two frames as modelled.
+**Second review.** B1: one slow frame (a busy page) used to turn the no-flag captures off until the browser restarted,
+and all of R6-SHOT2 went wrong again; now they go off only when the capture that timed out still hasn't answered by
+`OFFSCREEN_SHOT_MS` (its own timeout, in the background): a late answer proves they work. If a hung capture blocks the
+debugger session in Edge, the flagged one waits behind it and that one call fails at `OFFSCREEN_SHOT_MS` (the session is
+dropped); calls after the switch take the flag at once. R1: a settle frame that moves the element out of the view it was
+in gets one re-measure with scrolling, then one more frame. R2: `pumpOnce`'s flagged try lets its timeout drop the
+session again (cdp.js), the no-flag try's is still the fallback. R3: the page-scale test is the offscreen path's only,
+so a painting tab's in-view crop stays on screen when the user is pinch-zoomed. The screenshot `worstCase` note counts
+the settle and fallback waits (about 29 s with the capture, inside SHOT_S).
+
+**Left.** The live Slack re-run with the settle fix was right on all three cases. A crop past the viewport (taller than
+it; a window-level element below the fold) still takes captureBeyondViewport, so a list that keeps its place from late
+scroll state can still move it there; the settle frames make its state fresh first, which helps unless the crop's own
+scroll leaves it stale again. The worker log's `screenshot tab N: offscreen, clip only, k settle frame(s)` lines say
+which path a live capture took.
 
 # Design history (moved from docs/architecture.md in round 6)
 
