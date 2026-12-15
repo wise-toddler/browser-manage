@@ -602,7 +602,8 @@ hidden + visible duplicates, `fetch().json()` on an HTML page that must run once
 Each floor is the measure minus 2 points (raise it with the measure): Python coverage with branches ≥ 93
 (`mcp-server/.coveragerc` `fail_under`; 4.0.1 measured 95); JS c8 lines ≥ 96 and branches ≥ 90 on `src/` minus `gen/`
 (`COVERAGE=1 scripts/test.sh js`; 4.0.1 measured 98.6 and 92.3). page-src runs inside the Chrome tests' pages, where
-node's coverage can't see it: `PAGE_COVERAGE=1 scripts/test.sh chrome` (CI job `page-coverage`, not required) reports
+node's coverage can't see it: `PAGE_COVERAGE=1 scripts/test.sh chrome` (CI job `page-coverage`, not required and
+`continue-on-error`, so it never fails a CI run) reports
 V8's precise coverage there (`extension/test/harness/page-coverage.mjs`, started by `chrome-bridge.mjs`): the bytes of
 each page function's source that ran, and the page-src functions that never ran. A take asks every page at once,
 before each navigation the bridge makes, every second and at the end, and folds every answer, a late one too (a page

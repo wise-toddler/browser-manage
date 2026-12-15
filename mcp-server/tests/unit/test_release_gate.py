@@ -20,6 +20,9 @@ import check_release  # noqa: E402
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 RELEASE_YML = os.path.join(ROOT, ".github", "workflows", "release.yml")
+CI_YML = os.path.join(ROOT, ".github", "workflows", "ci.yml")
+# CI's report-only jobs (not required checks): their failure must not fail the run the gate reads
+REPORT_ONLY = ("page-coverage",)
 
 
 class Fake:
@@ -151,6 +154,15 @@ def check_release_wiring() -> None:
           "capture-macos runs capture.test")
 
 
+def check_report_only_jobs() -> None:
+    """[R7-T-4] a report-only CI job (page-coverage) has continue-on-error, so its flake can't fail the run the gate reads."""
+    with open(CI_YML, encoding="utf-8") as f:
+        ci_jobs = jobs(f.read())
+    for name in REPORT_ONLY:
+        assert re.search(r"^    continue-on-error: true\s*$", ci_jobs[name], flags=re.M), f"{name} can fail the CI run a release needs"
+    print(f"PASS [R7-T-4] ci.yml: the report-only jobs ({', '.join(REPORT_ONLY)}) can't fail the CI run the release gate reads")
+
+
 def check_usage() -> None:
     """[R7-T-4] a wrong command line is a usage error (2), never a pass."""
     with contextlib.redirect_stderr(io.StringIO()):
@@ -163,7 +175,7 @@ def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
     for check in (check_on_main, check_ci_verdicts, check_ci_own_tree_only, check_ci_waits, check_ci_waits_for_a_run, check_release_wiring,
-                  check_usage):
+                  check_report_only_jobs, check_usage):
         try:
             check()
         except Exception:

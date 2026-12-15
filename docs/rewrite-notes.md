@@ -1369,3 +1369,5 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   R2: test_release_gate.py reads release.yml and fails when publish doesn't need provenance, checks and capture-macos,
   or when provenance stops running both checks or capture-macos stops running capture.test (no YAML library: the
   jobs are split at their two-space keys).
+  R4: CI's report-only `page-coverage` job is `continue-on-error`, so a flake there leaves the run green and can't
+  block a release (test_release_gate.py checks the flag on every job it names report-only).

@@ -97,9 +97,11 @@ jobs:
   page-coverage:
     # page-src's coverage in the Chrome tests' pages (report only, architecture.md §4.6). Its helper is a second CDP
     # client on every page, which can disturb real input in the visible-mode parity sweep, so it runs apart from the
-    # required node-chrome jobs and is not a required check
+    # required node-chrome jobs and is not a required check. continue-on-error: a red one (a flake) shows in the log
+    # but leaves the run green, so it never blocks a release (release.yml's provenance gate reads the run's conclusion)
     runs-on: macos-15
     timeout-minutes: 10
+    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

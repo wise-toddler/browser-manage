@@ -15,7 +15,7 @@
      and a CI run of exactly that commit's tree succeeded (every CI job, Linux and macOS): a push, weekly or
      dispatched run, never a pull_request run (it tests the PR merged into its base, with the PR's ci.yml); a run
      still going is waited for, up to an hour, and one GitHub hasn't listed yet (the tag pushed with main), up to 10
-     minutes. A failed CI job can be re-run (`gh run rerun --failed`), then the release job;
+     minutes. The report-only `page-coverage` job is `continue-on-error`, so its flake doesn't fail the run. A failed CI job can be re-run (`gh run rerun --failed`), then the release job;
    - `capture-macos`: `capture.test.mjs` (the hidden-tab crops) in the macOS runner's headless Chrome.
 
    The `checks` job has a read-only token and runs every check and third-party tool, in this order:
