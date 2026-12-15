@@ -12,6 +12,12 @@ on:
   push:
     tags: ["v*"]
 
+# One release run per tag at a time: a second push of the same tag (a moved tag) waits for the first run to end instead
+# of racing it to `gh release create`; nothing is cancelled half-published
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:
