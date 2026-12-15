@@ -79,3 +79,10 @@ class PrStatus:
         slugs = {s: u for u in urls if (s := pr_slug(u))}
         with ThreadPoolExecutor(max_workers=PREFETCH_WORKERS) as pool:
             list(pool.map(self.check, slugs.values()))
+        # Its unknown answers count from its end: a long prefetch (many PRs, a hung gh) must not let its first ones
+        # expire before the report's tab loop reads them (that loop would then ask gh again, one PR at a time)
+        now = self.clock.time()
+        with self._lock:
+            for slug in slugs:
+                if self._cache.get(slug, ("", 0.0))[0] == UNKNOWN:
+                    self._cache[slug] = (UNKNOWN, now)

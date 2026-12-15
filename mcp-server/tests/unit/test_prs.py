@@ -16,7 +16,7 @@ import kit  # noqa: E402
 import fakes  # noqa: E402
 
 from browser_manage.analysis.cleanup import categorize_tabs  # noqa: E402
-from browser_manage.analysis.prs import PR_STATE_TTL_S, UNKNOWN_TTL_S, PrStatus  # noqa: E402
+from browser_manage.analysis.prs import GH_TIMEOUT_S, PR_STATE_TTL_S, PREFETCH_WORKERS, UNKNOWN_TTL_S, PrStatus  # noqa: E402
 
 PR = "https://github.com/o/r/pull/"
 # What gh prints per PR number (upper-case, as gh does); nothing for an unknown PR
@@ -31,16 +31,19 @@ def argv(n: str) -> list[str]:
 class FakeGh:
     """A runner answering `gh pr view <url> ...` from STATES, logging each argv (prefetch calls it from threads)."""
 
-    def __init__(self, error: Exception | None = None) -> None:
-        """error: raised on every call instead of answering (gh missing, or timing out)."""
+    def __init__(self, error: Exception | None = None, clock: fakes.FakeClock | None = None, takes_s: float = 0) -> None:
+        """error: raised on every call instead of answering (gh missing, or timing out); each call moves clock takes_s."""
         self.calls: list[list[str]] = []
         self.error = error
+        self.clock, self.takes_s = clock, takes_s
         self._lock = threading.Lock()
 
     def __call__(self, args: list[str]) -> str:
         """gh's stdout for args."""
         with self._lock:
             self.calls.append(args)
+            if self.clock:
+                self.clock.advance(self.takes_s)
         if self.error:
             raise self.error
         return STATES.get(args[3].rsplit("/", 1)[-1], "")
@@ -135,13 +138,17 @@ def check_gh_never_reads_our_stdin() -> None:
 
 
 def check_unknown_asked_once_per_report() -> None:
-    """[R6-PY-C1] a cleanup with a gh that times out asks gh once per PR (its prefetch), not again tab by tab."""
-    gh = FakeGh(subprocess.TimeoutExpired(argv("1"), 10))
-    tabs = [{"id": i, "url": PR + str(i), "groupId": -1} for i in range(1, 31)]
-    cats = categorize_tabs(tabs, PrStatus(runner=gh, clock=fakes.FakeClock()))
-    assert sorted(gh.calls) == sorted(argv(str(i)) for i in range(1, 31)), (len(gh.calls), gh.calls[:3])
-    assert [t["pr_status"] for t in cats["open_prs"]] == ["unknown"] * 30, cats["open_prs"][:2]
-    print("PASS [R6-PY-C1] 30 PR tabs, gh timing out: 30 gh calls (the prefetch), none again in the tab loop")
+    """[R6-PY-C1] a cleanup with a gh that times out asks gh once per PR (its prefetch), not again tab by tab, also when the prefetch outlasts UNKNOWN_TTL_S."""
+    for n in (30, 64):
+        # Each gh call takes its whole timeout: 64 PRs, 8 at a time, keep the prefetch busy 80 s, past UNKNOWN_TTL_S
+        clock = fakes.FakeClock()
+        gh = FakeGh(subprocess.TimeoutExpired(argv("1"), GH_TIMEOUT_S), clock, GH_TIMEOUT_S / PREFETCH_WORKERS)
+        tabs = [{"id": i, "url": PR + str(i), "groupId": -1} for i in range(1, n + 1)]
+        cats = categorize_tabs(tabs, PrStatus(runner=gh, clock=clock))
+        assert sorted(gh.calls) == sorted(argv(str(i)) for i in range(1, n + 1)), (n, len(gh.calls), gh.calls[:3])
+        assert [t["pr_status"] for t in cats["open_prs"]] == ["unknown"] * n, cats["open_prs"][:2]
+    assert n * GH_TIMEOUT_S / PREFETCH_WORKERS > UNKNOWN_TTL_S
+    print("PASS [R6-PY-C1] 30 and 64 PR tabs, gh timing out: one gh call per PR (the prefetch, even one outlasting UNKNOWN_TTL_S), none again in the tab loop")
 
 
 def main() -> None:
