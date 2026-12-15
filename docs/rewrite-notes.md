@@ -1316,3 +1316,12 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   host and most test headers, which README's test table copies) are WS-A's and WS-B's: the coordinator runs the same
   sed over them at integration, then `scripts/gen/all` (README's table). This file keeps "the spec": its sections
   are history, written against the rewrite spec architecture.md grew out of.
+- **Release provenance (T-4)**: `scripts/check_release.py` (tested by `test_release_gate.py` through an injected
+  runner, so the gate is no longer untested inline shell) runs in a `provenance` job beside `checks`, and a
+  `capture-macos` job runs capture.test on the runner's Chrome; `publish` needs all three. Side by side rather than
+  first: a release waits for the slower of CI and the checks, not their sum, and nothing is published before both
+  pass. "Successful" is the CI run's own conclusion, so a red non-required job (page-coverage) blocks a release too
+  until it is re-run green. On main = reachable from origin/main (`git merge-base --is-ancestor`, main fetched with
+  `fetch-depth: 0`); git or gh unable to answer fails closed. A commit inside a rebase-merge has no CI run of its own:
+  tag the head (docs/releasing.md). The order inside `checks` (tag/CHANGELOG, sign-off, test.sh all, mutants, zip,
+  smoke on the unzipped zip) and `publish` (draft, compare, publish) is unchanged.

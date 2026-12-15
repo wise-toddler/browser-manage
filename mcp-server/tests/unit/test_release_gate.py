@@ -1,0 +1,111 @@
+"""[R7-T-4] scripts/check_release.py: the release's provenance gate (the tagged commit is main's and CI passed on it). Run: cd mcp-server && uv run python3 tests/unit/test_release_gate.py"""
+
+# release.yml publishes only a commit of main that a CI run passed (every CI job, Linux and macOS): the gate reads git and
+# gh through an injected runner here, waits for a run still going, and fails closed when git or gh can't tell
+import contextlib
+import io
+import json
+import os
+import sys
+import traceback
+from collections.abc import Sequence
+from typing import Any
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+import check_release  # noqa: E402
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+class Fake:
+    """A runner answering git and gh from scripted results, one gh answer per call; records the calls."""
+
+    def __init__(self, git_rc: int = 0, gh: Sequence[Any] = ()) -> None:
+        """git's exit status for merge-base, and gh's answers in order (a list of runs, or (rc, raw stdout))."""
+        self.git_rc, self.gh, self.calls = git_rc, list(gh), []
+
+    def __call__(self, argv: Sequence[str]) -> tuple[int, str]:
+        """The scripted answer to one command."""
+        self.calls.append(list(argv))
+        if argv[0] == "git":
+            return self.git_rc, ""
+        answer = self.gh.pop(0) if len(self.gh) > 1 else self.gh[0]
+        return answer if isinstance(answer, tuple) else (0, json.dumps(answer))
+
+
+def quiet(fn, *args, **kw):
+    """fn's result, its ::error:: lines kept quiet."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        return fn(*args, **kw)
+
+
+def ci(fake: Fake, wait_s: float = check_release.CI_WAIT_S) -> tuple[int, list[float]]:
+    """ci_passed's exit status on the fake and the sleeps it took."""
+    slept: list[float] = []
+    return quiet(check_release.ci_passed, SHA, fake, slept.append, wait_s), slept
+
+
+def runs(*states: tuple[str, str]) -> list[dict[str, str]]:
+    """gh run list's JSON for runs of (status, conclusion)."""
+    return [{"databaseId": i, "status": s, "conclusion": c, "event": "push"} for i, (s, c) in enumerate(states, 1)]
+
+
+def check_on_main() -> None:
+    """[R7-T-4] a commit of main passes, one off main fails, and git unable to tell (no main fetched) fails closed."""
+    fake = Fake(git_rc=0)
+    assert quiet(check_release.on_main, SHA, fake) == 0
+    assert fake.calls == [["git", "merge-base", "--is-ancestor", SHA, "origin/main"]], fake.calls
+    assert quiet(check_release.on_main, SHA, Fake(git_rc=1)) == 1
+    assert quiet(check_release.on_main, SHA, Fake(git_rc=128)) == 2
+    print("PASS [R7-T-4] on main: a commit of origin/main passes, one off it fails (1), git unable to tell fails closed (2)")
+
+
+def check_ci_verdicts() -> None:
+    """[R7-T-4] a successful run of the commit passes; failed, cancelled or no runs fail; gh's own failure fails closed."""
+    fake = Fake(gh=[runs(("completed", "failure"), ("completed", "success"))])
+    assert ci(fake) == (0, [])
+    assert fake.calls[0][:3] == ["gh", "run", "list"] and SHA in fake.calls[0] and "ci.yml" in fake.calls[0], fake.calls
+    assert ci(Fake(gh=[runs(("completed", "failure"), ("completed", "cancelled"))])) == (1, [])
+    assert ci(Fake(gh=[[]])) == (1, [])
+    assert ci(Fake(gh=[(1, "")])) == (2, [])
+    assert ci(Fake(gh=[(0, "not json")])) == (2, [])
+    assert ci(Fake(gh=[(0, '{"runs": []}')])) == (2, [])
+    print("PASS [R7-T-4] CI: a successful run passes; failed, cancelled or no runs fail (1); gh failing or answering "
+          "something else fails closed (2)")
+
+
+def check_ci_waits() -> None:
+    """[R7-T-4] a run still going is waited for until it ends (pass or fail), and no longer than the wait allows."""
+    going, done = runs(("in_progress", "")), runs(("completed", "success"))
+    assert ci(Fake(gh=[going, going, done])) == (0, [check_release.POLL_S] * 2)
+    assert ci(Fake(gh=[going, runs(("completed", "failure"))])) == (1, [check_release.POLL_S])
+    status, slept = ci(Fake(gh=[going]), wait_s=3 * check_release.POLL_S)
+    assert status == 1 and slept == [check_release.POLL_S] * 3, (status, slept)
+    print("PASS [R7-T-4] CI: a run still going is polled until it ends, never past the wait (then it fails)")
+
+
+def check_usage() -> None:
+    """[R7-T-4] a wrong command line is a usage error (2), never a pass."""
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert check_release.main(["check_release.py"]) == 2
+        assert check_release.main(["check_release.py", "publish", SHA]) == 2
+    print("PASS [R7-T-4] a wrong command line exits 2")
+
+
+def main() -> None:
+    """Run every check; list the failures at the end."""
+    failed = []
+    for check in (check_on_main, check_ci_verdicts, check_ci_waits, check_usage):
+        try:
+            check()
+        except Exception:
+            failed.append(check.__name__)
+            print(f"FAIL {check.__name__}\n{traceback.format_exc()}")
+    assert not failed, f"failed: {failed}"
+
+
+if __name__ == "__main__":
+    main()

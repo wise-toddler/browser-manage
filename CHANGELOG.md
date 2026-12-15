@@ -10,6 +10,8 @@ the tag matches the manifest and the version has a section here).
   native host imports its 1,200-line copy instead of 3,000 lines of the server's typing), and the server-only
   `gen/contract_types.py` holds the typed boundary (payload and reply TypedDicts, the `Ask`/`AskRaw`/`ReplyFields`
   overloads, `PAYLOAD_SCHEMAS`, `BUDGET_SAMPLES`). No behaviour change.
+- Release: the workflow publishes only a commit of main with a successful CI run (`scripts/check_release.py`, waiting
+  for a run still going), and runs `capture.test.mjs` on macOS before publishing.
 
 ## 4.0.1 (2026-12-15)
 

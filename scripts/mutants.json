@@ -696,6 +696,28 @@
    "tests": [
     "extension/test/chrome/page_fns.test.mjs"
    ]
+  },
+  {
+   "id": "M33a",
+   "row": "release gate: a commit off main passes",
+   "file": "scripts/check_release.py",
+   "find": "    if rc == 0:\n        return 0\n    if rc == 1:",
+   "replace": "    if rc in (0, 1):\n        return 0\n    if rc == 1:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
+   "id": "M33b",
+   "row": "release gate: a completed CI run counts as passed whatever its conclusion",
+   "file": "scripts/check_release.py",
+   "find": "if any(r.get(\"conclusion\") == \"success\" for r in runs):",
+   "replace": "if any(r.get(\"status\") == \"completed\" for r in runs):",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
   }
  ],
  "removed": [

@@ -198,8 +198,8 @@ browser-manage/
 ├── docs/releasing.md          # release steps, and the evidence a release PR carries
 ├── CHANGELOG.md               # one section per release
 └── .github/workflows/         # ci.yml (every PR and push to main, weekly; mutants on PRs into main and weekly),
-                               #   release.yml (on a v* tag: checks and mutants, the zip smoke-tested, then a draft
-                               #   release published last)
+                               #   release.yml (on a v* tag of a main commit CI passed: checks, mutants and macOS's
+                               #   capture.test, the zip smoke-tested, then a draft release published last)
 ```
 
 ## Debug
@@ -360,6 +360,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 | `mcp-server/tests/unit/test_mutate.py` | py | [R6-TP-T5] scripts/mutate.py --only-touched: which curated mutants a change touches. |
 | `mcp-server/tests/unit/test_policy.py` | py | files/policy.py: the path policy every caller-given path passes, read or write (F1-F4). |
 | `mcp-server/tests/unit/test_prs.py` | py | analysis/prs.py: a PR tab's state through gh (the argv), cached per PR (final states for good, open for the TTL, unknown for a minute). |
+| `mcp-server/tests/unit/test_release_gate.py` | py | [R7-T-4] scripts/check_release.py: the release's provenance gate (the tagged commit is main's and CI passed on it). |
 | `mcp-server/tests/unit/test_shared.py` | py, py39 | shared/runtime.py and shared/wire.py, both copies (the server's and native-host/bm_shared/), stdlib only: runs on Python 3.9 too. |
 | `mcp-server/tests/unit/test_signoff.py` | py | [R6-SIGNOFF] scripts/check_signoff.py: the release's golden sign-off check. |
 | `mcp-server/tests/unit/test_store.py` | py | files/store.py: safe writes (F5-F8) and the run dir's own files (F9). |
