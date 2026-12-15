@@ -5,7 +5,8 @@
 import os
 import stat
 import uuid
-from typing import Any
+from enum import Enum
+from typing import Any, Literal
 
 from browser_manage.core.clock import Clock
 from browser_manage.core.profiles import label
@@ -26,8 +27,17 @@ MAX_REQUEST_BYTES = MAX_TO_EXTENSION_BYTES
 RECOVER_POLL_S = 1
 # A resend needs at least this much of AFTER_TIMEOUT_S left
 RESEND_MIN_LEFT_S = 1
-# What send_to answers for a call that got no answer within its wait (never returned to a caller)
-TIMED_OUT: Any = object()
+
+
+class Sentinel(Enum):
+    """What send_to answers for a call that got no answer within its wait (never returned to a caller)."""
+
+    TIMED_OUT = "timed out"
+
+
+TIMED_OUT = Sentinel.TIMED_OUT
+# send_to's answer: the extension's value, an {error, ...} dict, or TIMED_OUT
+Sent = Any | Literal[Sentinel.TIMED_OUT]
 
 
 def safe_to_resend(action: str, payload: dict[str, Any]) -> bool:
@@ -107,7 +117,7 @@ class ExtensionClient:
         return self.skew_hint(entry, result)
 
     def send_to(self, entry: ProfileEntry, action: str, payload: dict[str, Any], wait: float,
-                transfer: float | None = None) -> Any:
+                transfer: float | None = None) -> Sent:
         """One request to an entry's host (transfer: as sock.request): its result, TIMED_OUT or an {error}; no raise."""
         sock = entry.get("sock")
         # No sock: an entry left by a host from before sockets (it still has the old cmd_file/result_file fields)
@@ -133,7 +143,7 @@ class ExtensionClient:
         return self._exchange(entry, line, action, payload, wait, transfer)
 
     def _exchange(self, entry: ProfileEntry, line: bytes, action: str, payload: dict[str, Any], wait: float,
-                  transfer: float | None) -> Any:
+                  transfer: float | None) -> Sent:
         """send_to's socket round trip to the entry's socket, its OS errors as BASE's failures."""
         try:
             return decode_reply(request(str(entry.get("sock")), line, wait, self.clock, self.connect, transfer))

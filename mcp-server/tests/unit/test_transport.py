@@ -6,6 +6,7 @@
 import atexit
 import contextlib
 import copy
+import enum
 import errno
 import inspect
 import json
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+import typing
 from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -423,6 +425,14 @@ def check_socket_folder() -> None:
     print("PASS [TR7] [R6-PY-S2] a socket in a group/other-writable, symlinked or foreign folder is refused (no connection); in a 0700 one of ours it's used")
 
 
+def check_timed_out_sentinel() -> None:
+    """[R6-PY-T3] send_to's no-answer value is a one-member Enum named in its return type, not an untyped object()."""
+    hints = typing.get_type_hints(client.ExtensionClient.send_to)
+    assert isinstance(client.TIMED_OUT, enum.Enum) and list(type(client.TIMED_OUT)) == [client.TIMED_OUT], client.TIMED_OUT
+    assert typing.Literal[client.TIMED_OUT] in typing.get_args(hints["return"]), hints["return"]
+    print("PASS [R6-PY-T3] TIMED_OUT is a one-member Enum, and send_to's return type names Literal[TIMED_OUT]")
+
+
 def check_request_too_large() -> None:
     """[TR6] a request whose line passes 1 MiB is refused before connecting (the browser would drop the port); one under it goes."""
     work = entry("a1", "work")
@@ -747,7 +757,7 @@ def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
     checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_wrong_typed_entries, check_corrupt_registry, check_deep_registry,
-              check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner, check_socket_folder,
+              check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner, check_socket_folder, check_timed_out_sentinel,
               check_request_too_large, check_one_deadline, check_reply_still_arriving, check_newline_in_chunks, check_os_errors,
               check_bad_replies, check_wire_goldens, check_unsafe_never_resent, check_safe_unless_clear,
               check_resend_within_after_timeout, check_recovery_bounded, check_budget_used, check_skew_hint,
