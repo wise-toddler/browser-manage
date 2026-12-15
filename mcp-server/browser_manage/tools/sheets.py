@@ -271,7 +271,9 @@ def _summary(cells: dict[str, str], progress: Progress, filter_on: bool) -> str:
     if failed := [ref for ref in pending if "failed" in stops.get(ref, {})]:
         summary += f"; a step failed for {failed}: {stops[failed[0]]['failed']}"
     if blocked := [ref for ref in pending if "dialog" in stops.get(ref, {})]:
-        summary += f"; Sheets refused {blocked} with a dialog: {stops[blocked[0]]['dialog']['text'][:DIALOG_SHOWN]}"
+        # The page function's answer: read, never indexed (X2)
+        said = stops[blocked[0]]["dialog"].get("text")
+        summary += f"; Sheets refused {blocked} with a dialog: {str(said or '')[:DIALOG_SHOWN]}"
     if filter_on:
         summary += ("; a filter is on in this sheet tab: rows it hides can't be selected (filtered rows are also "
                     "missing from the read-back)")

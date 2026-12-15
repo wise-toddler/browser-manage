@@ -308,6 +308,38 @@ def check_create_group_odd_rows() -> None:
     print("PASS [R7-P-3] create_group: a titled row with no or a non-int groupId creates a new group; an int groupId is joined")
 
 
+class DialogSheet(Sheet):
+    """A sheet that answers every commit with a dialog the page function describes as given (fields may be missing)."""
+
+    def __init__(self, dialog: dict[str, Any]) -> None:
+        """dialog: what sheetsDialog answers after a commit's Enter."""
+        super().__init__()
+        self.dialog, self.dialogs = dialog, 0
+
+    def enter(self) -> None:
+        """A commit the dialog refuses (the cell keeps what it had); else Enter as in Sheet."""
+        if self.editor is not None:
+            self.editor = None
+            return
+        super().enter()
+
+    def script(self, p: dict[str, Any]) -> dict[str, Any]:
+        """As Sheet, but the second sheetsDialog of each cell (the one after its commit) finds the dialog."""
+        if "function sheetsDialog" in p["code"][:40]:
+            self.dialogs += 1
+            return {"result": self.dialog if self.dialogs % 2 == 0 else None, "type": "object"}
+        return super().script(p)
+
+
+def check_sheets_dialog_without_text() -> None:
+    """[R7-PY-E1] a Sheets dialog the page reports without text (or a non-string one) is reported per cell, never a KeyError."""
+    for dialog, said in (({"accepted": False}, ""), ({"text": 7, "accepted": False}, "7"), ({"text": "Protected cell", "accepted": False}, "Protected cell")):
+        sheet = DialogSheet(dialog)
+        content, failed, _ = sheets(sheet, {"B2": "x"})
+        assert failed and content[0] == f"Error: 0/1 cells landed; NOT landed: ['B2']; Sheets refused ['B2'] with a dialog: {said}", (dialog, content)
+    print("PASS [R7-PY-E1] a dialog without text, or with a non-string one, is reported per cell (its text as text), not an exception")
+
+
 def waiting(ms: int) -> dict[str, Any]:
     """A waitFor slice that timed out."""
     return {"error": f"timed out after {ms}ms waiting for selector #a", "last": {"found": 0}, "elapsedMs": ms}
@@ -405,7 +437,7 @@ def main() -> None:
                check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma,
-               check_download_folder_names, check_cancelled_calls_stop, check_create_group_odd_rows)
+               check_download_folder_names, check_cancelled_calls_stop, check_create_group_odd_rows, check_sheets_dialog_without_text)
 
 
 if __name__ == "__main__":
