@@ -91,8 +91,7 @@ function finish(v, mode, url) {
   }
   if (v.tooBig) {
     const cap = Math.floor(DOWNLOAD_MAX_BYTES / (MIB / TENTHS)) / TENTHS;
-    const size = v.cut ? `over ${v.tooBig} bytes (no Content-Length said so: the read stopped there)`
-      : `${v.tooBig} bytes`;
+    const size = v.cut ? `at least ${v.tooBig} bytes (the read stopped there)` : `${v.tooBig} bytes`;
     return fail(`${url} is ${size}, over the ${cap} MB limit; nothing written`, { status: v.status });
   }
   return {
@@ -197,20 +196,24 @@ async function fetchBytes(url, ms) {
   }
   const len = Number(r.headers.get('content-length'));
   if (len > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: len }, 'extension', url);
-  const bytes = await readCapped(r);
-  if (typeof bytes === 'number') return finish({ ...head, tooBig: bytes, cut: true }, 'extension', url);
-  if (bytes.length > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: bytes.length }, 'extension', url);
-  return finish({ ...head, bytes: bytes.length, b64: toBase64(bytes) }, 'extension', url);
+  const body = await readCapped(r);
+  if (typeof body === 'number') return finish({ ...head, tooBig: body, cut: true }, 'extension', url);
+  if (body.n > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: body.n }, 'extension', url);
+  return finish({ ...head, bytes: body.n, b64: base64Of(body.chunks) }, 'extension', url);
 }
 
 /**
- * A response's body, read as it arrives: the bytes, or how many were read when they passed DOWNLOAD_MAX_BYTES (the
- * read stops there, so a big body without a Content-Length, or with a wrong one, is never held whole in the worker).
+ * A response's body, read as it arrives: its chunks and their length, or how many bytes were read when they passed
+ * DOWNLOAD_MAX_BYTES (the read stops there, so a big body is never held whole in the worker, whatever its
+ * Content-Length said: none, a wrong one, or the compressed size).
  * @param {Response} r
- * @returns {Promise<Uint8Array | number>}
+ * @returns {Promise<{ chunks: Uint8Array[], n: number } | number>}
  */
 async function readCapped(r) {
-  if (!r.body) return new Uint8Array(await r.arrayBuffer()); // a body-less answer (204, 304)
+  if (!r.body) { // a body-less answer (204, 304)
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    return { chunks: [bytes], n: bytes.length };
+  }
   const reader = r.body.getReader();
   /** @type {Uint8Array[]} */
   const chunks = [];
@@ -223,13 +226,31 @@ async function readCapped(r) {
     }
     chunks.push(next.value);
   }
-  const bytes = new Uint8Array(n);
-  let at = 0;
+  return { chunks, n };
+}
+
+/**
+ * Chunks' bytes, in order, as one base64 text, without joining them into one copy first: each chunk is encoded up to
+ * a multiple of 3 bytes, its last 1-2 bytes carried into the next.
+ * @param {Uint8Array[]} chunks
+ */
+function base64Of(chunks) {
+  let out = '';
+  /** @type {number[]} */
+  let carry = [];
   for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.length;
+    let at = 0;
+    if (carry.length) {
+      at = Math.min(B64_IN - carry.length, c.length);
+      carry.push(...c.subarray(0, at));
+      if (carry.length < B64_IN) continue;
+      out += toBase64(Uint8Array.from(carry));
+    }
+    const whole = at + Math.floor((c.length - at) / B64_IN) * B64_IN;
+    out += toBase64(c.subarray(at, whole));
+    carry = [...c.subarray(whole)];
   }
-  return bytes;
+  return out + (carry.length ? toBase64(Uint8Array.from(carry)) : '');
 }
 
 /**
