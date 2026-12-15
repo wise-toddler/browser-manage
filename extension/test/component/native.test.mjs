@@ -224,6 +224,25 @@ await check('[N5] identify carries browser, profile, name, the manifest version 
   assert.strictEqual(ports[1].sent.filter(m => m.action === 'identify').length, 1);
 });
 
+await check('[R6-JS-9] [N5] an identify that failed is sent again by the next startNative (keepalive) on the open port, once', async () => {
+  const { ports, native } = await setup();
+  let fails = 1;
+  const flaky = async () => {
+    if (fails-- > 0) throw new Error('IO error: storage busy');
+    return { ...WHO };
+  };
+  native.startNative(handle, flaky);
+  await flush();
+  assert.deepStrictEqual(ports[0].sent, [], 'identify went out although it failed');
+  for (let i = 0; i < 3; i++) {
+    native.startNative(handle, flaky);
+    await flush();
+  }
+  assert.strictEqual(ports.length, 1, 'the keepalive opened another port');
+  assert.deepStrictEqual(ports[0].sent.filter(m => m.action === 'identify').map(m => m.payload.profile), [WHO.profile],
+    JSON.stringify(ports[0].sent));
+});
+
 await check('[N5] requests reach the handler as (action, payload, {source: native}); replies carry their id; postRename renames', async () => {
   const { ports, native } = await setup();
   native.postRename('early'); // no port yet: nothing to tell, nothing thrown

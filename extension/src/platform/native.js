@@ -28,6 +28,12 @@ let reconnectDelay = RECONNECT_MIN_MS;
 let onCall = null;
 /** @type {Identify | null} */
 let identify = null;
+// The port the host knows us on (identify went out on it), and whether an identify is on its way: one that failed (a
+// storage read at start) is sent again by the next startNative (the keepalive), or the host would never register this
+// profile while the port stays up
+/** @type {chrome.runtime.Port | null} */
+let identified = null;
+let identifying = false;
 
 /**
  * One reply as the port carries it, or BASE's error for one that can't go: over the 64 MB message cap, or not JSON
@@ -57,8 +63,8 @@ export function sizedReply(id, result, max = NATIVE_REPLY_MAX) {
 }
 
 /**
- * Connect to the host (once: a call while a port is open or about to reopen does nothing more, N1). The keepalive alarm
- * calls it again to reconnect a dropped port.
+ * Connect to the host (once: a call while a port is open or about to reopen opens no other, N1). The keepalive alarm
+ * calls it again to reconnect a dropped port, or to identify again on an open one whose identify failed.
  * @param {OnCall} handle answers each request (dispatch); its result goes back through sizedReply
  * @param {Identify} who the browser, profile id and popup name identify sends
  */
@@ -85,7 +91,11 @@ function scheduleReconnect(ms) {
 function connect() {
   // One port per worker: the keepalive alarm and a pending reconnect can both get here, and a second port would start a
   // second host for this profile (N1)
-  if (port || !onCall || !identify) return;
+  if (port) {
+    sendIdentify(port);
+    return;
+  }
+  if (!onCall || !identify) return;
   clearTimeout(reconnectTimer);
   /** @type {chrome.runtime.Port} */
   let p;
@@ -99,11 +109,25 @@ function connect() {
   }
   port = p;
   console.log('Connected to native host');
-  const version = chrome.runtime.getManifest().version;
-  identify().then(info => p.postMessage({ action: 'identify', payload: { ...info, version, protocol: PROTOCOL } }))
-    // swallow: logged, as BASE did; the host stays unregistered until the port reconnects
-    .catch(e => console.error('identify failed:', messageOf(e)));
+  sendIdentify(p);
   listen(p, onCall);
+}
+
+/**
+ * Tell the host who we are on this port, unless it knows already or an identify is on its way.
+ * @param {chrome.runtime.Port} p
+ */
+function sendIdentify(p) {
+  if (!identify || identifying || identified === p) return;
+  identifying = true;
+  const version = chrome.runtime.getManifest().version;
+  identify().then(info => {
+    p.postMessage({ action: 'identify', payload: { ...info, version, protocol: PROTOCOL } });
+    identified = p;
+  })
+    // swallow: logged, as BASE did; the next startNative (the keepalive alarm) sends it again
+    .catch(e => console.error('identify failed:', messageOf(e)))
+    .finally(() => { identifying = false; });
 }
 
 /**
