@@ -6,12 +6,12 @@
 // page can't run it (no debugger and its CSP refuses eval, a frozen tab): the service worker fetches with credentials
 // (host permission <all_urls>), only from a host the script allowlist allows. Downloads a navigation starts (no
 // downloads permission) and POST forms are not covered.
-import { CDP_MS, DOWNLOAD_MAX_BYTES, FIELDS_ROOM_BYTES, LIMITS } from '../gen/contract.js';
+import { DOWNLOAD_MAX_BYTES, FIELDS_ROOM_BYTES, LIMITS } from '../gen/contract.js';
 import { hostAllowed } from '../core/allowlist.js';
 import { NOT_SCRIPTABLE, fail, isFailure } from '../core/errors.js';
-import { MIB, clampTo } from '../core/numbers.js';
+import { HTTP_ERROR, MIB, TENTHS, clampTo } from '../core/numbers.js';
 import { pageCall } from '../platform/cdp.js';
-import { runInPageMaybe } from '../platform/scripting.js';
+import { ISOLATED, runInPageMaybe } from '../platform/scripting.js';
 import { requireTab } from '../platform/tabs.js';
 import { allowlist, isScriptTimeout, runScriptCapped } from '../services/evaluate.js';
 import { notFound, targetSelector, textMark } from '../services/targets.js';
@@ -22,9 +22,6 @@ import { linkTarget, markByText, pageDownload } from '../gen/page.js';
 /** @typedef {{ fallback: string }} Fallback */
 
 const TARGETS = /** @type {const} */ (['url', 'selector', 'ref', 'text']);
-// An HTTP answer with this status or above is an error: nothing is written
-const HTTP_ERROR = 400;
-const TENTHS = 10;
 // base64 turns every 3 bytes into 4 characters
 const B64_IN = 3, B64_OUT = 4;
 // The page's answer: the file's base64 plus a few short fields
@@ -36,7 +33,6 @@ const BODY_START_CHARS = 300;
 const UTF8_MAX_BYTES = 4;
 // btoa's input is built this many bytes at a time
 const B64_CHUNK = 0x8000;
-const ISOLATED = Object.freeze({ ms: CDP_MS, world: /** @type {const} */ ('ISOLATED') });
 
 /**
  * The URL of the element given by selector, ref or text (click's text rule: the clickable element a user means).

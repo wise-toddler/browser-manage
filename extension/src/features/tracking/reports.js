@@ -6,6 +6,7 @@
 // failing (a storage error), they refuse (retryable) rather than answer from the events since the worker started.
 import { RULES } from '../../gen/contract.js';
 import { fail } from '../../core/errors.js';
+import { MS_PER_HOUR, MS_PER_MINUTE } from '../../core/numbers.js';
 import { STORAGE_KEYS } from '../../core/storage-keys.js';
 import { key } from '../../platform/store.js';
 import { queryTabs } from '../../platform/tabs.js';
@@ -14,9 +15,6 @@ import { ready } from './listeners.js';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('../../gen/contract.js').RecordCleanupResultPayload} RecordCleanupResultPayload */
-
-const MS_PER_MINUTE = 60000;
-const MS_PER_HOUR = 3600000;
 
 const decisionLog = key(STORAGE_KEYS.decisionLog);
 const domainStats = key('domainStats');

@@ -3,6 +3,7 @@
 // The listeners are registered synchronously at import (MV3 delivers the event that woke the worker before any async
 // init), and each waits for the load first (TK1): a tab event is often what wakes the worker, and handled before the
 // load it made a fresh entry that replaced the stored one (history lost).
+import { MS_PER_MINUTE } from '../../core/numbers.js';
 import { domainOf } from '../../core/urls.js';
 import { bootId } from '../../platform/store.js';
 import { onTabEvent, queryTabs } from '../../platform/tabs.js';
@@ -15,7 +16,6 @@ import {
 // Activations kept per entry, and the gap between two that starts a new session
 const ACTIVATIONS_KEPT = 20;
 const SESSION_GAP_MINUTES = 30;
-const MS_PER_MINUTE = 60000;
 const SESSION_GAP_MS = SESSION_GAP_MINUTES * MS_PER_MINUTE;
 
 // A failed load is tried again after this long, doubling up to the max while storage keeps failing (not on every tab
