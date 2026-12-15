@@ -180,8 +180,9 @@ browser-manage/
 │   │   ├── files/             # the path policy for caller-given paths, safe writes, the run dir's own files
 │   │   ├── transport/         # the profiles registry, the socket, the client (recovery, resend), budgets
 │   │   ├── core/              # results (Content/Failed), the one clamp, the clock, the extension port type, profiles
-│   │   ├── shared/            # 3.9-safe run dir + wire codecs (copied to the host), GENERATED contract.py
-│   │   └── gen/               # GENERATED page_fns.py: page-src/server/ functions as strings, called with js_call
+│   │   ├── shared/            # 3.9-safe run dir + wire codecs (copied to the host), GENERATED contract.py (the data)
+│   │   └── gen/               # GENERATED, server only: contract_types.py (the typed boundary), page_fns.py
+│   │                          #   (page-src/server/ functions as strings, called with js_call)
 │   └── tests/                 # fakes.py (FakeExtension, FakeClock), unit/, component/, integration/, golden/ (tool
 │                              #   results recorded on 3.5.0, CHANGES.md: the approved differences)
 ├── scripts/
@@ -262,7 +263,8 @@ subprocesses included) and fails under 90% (`mcp-server/.coveragerc`); CI does t
 node-unit job).
 
 Generated files are checked in, so the unpacked extension and `uv run` need no build step: `scripts/gen/all` writes them
-(`contract/*.json` → `src/gen/contract.js`, `browser_manage/shared/contract.py` and the host copies; `page-src/` →
+(`contract/*.json` → `src/gen/contract.js`, `browser_manage/shared/contract.py` and the host copies,
+`browser_manage/gen/contract_types.py`; `page-src/` →
 `src/gen/page.js` and `browser_manage/gen/page_fns.py`, each in-page function with the helpers it uses copied in; the tool
 registry and the test tree → the tables in this README and `tests/component/tools_list.golden.json`), and `--check`
 says what is stale. Read and measure the sources:
@@ -282,7 +284,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 <!-- BEGIN GENERATED tests (scripts/gen/docs.py, from `scripts/test.sh list` and each file's header: edit the header, then run scripts/gen/all) -->
 | Test | Target | What it checks (its header) |
 |------|------|------|
-| `extension/test/unit/contract.test.mjs` | js | The contract (docs/architecture.md §1.2–1.3, §3.2, §4.3): contract/*.json is the one place the facts both sides use live; scripts/gen/contract.mjs writes extension/src/gen/contract.js, mcp-server/browser_manage/shared/contract.py and its copy in native-host/bm_shared/ from it, and refuses a contract that breaks a timeout or size inequality (BU1–BU5) or misses a trait (CT2); scripts/gen/all --check exits 1 naming a stale file (CT1). |
+| `extension/test/unit/contract.test.mjs` | js | The contract (docs/architecture.md §1.2–1.3, §3.2, §4.3): contract/*.json is the one place the facts both sides use live; scripts/gen/contract.mjs writes extension/src/gen/contract.js, mcp-server/browser_manage/shared/contract.py and its copy in native-host/bm_shared/, and the server's mcp-server/browser_manage/gen/contract_types.py from it, and refuses a contract that breaks a timeout or size inequality (BU1–BU5) or misses a trait (CT2); scripts/gen/all --check exits 1 naming a stale file (CT1). |
 | `extension/test/unit/core-allowlist.test.mjs` | js | core/allowlist.js (spec §2.1 L0): hostAllowed(host, list), the script allowlist rule run_script and download apply. |
 | `extension/test/unit/core-async.test.mjs` | js | core/async.js (spec §2.1 L0, §3.3): withTimeout bounds a promise and leaves no timer behind once it settled (frame pumps call it in hot loops); serialByKey/serialQueue run calls for one key one after another, a failure not stopping the next; mapLimit keeps at most n calls in flight and the results in the items' order. |
 | `extension/test/unit/core-base-values.test.mjs` | js | The values BASE's shared.js exported and shared.test.mjs pinned, now held only by the contract's rules.json: asserted as BASE's literals against core/classifier.js and core/allowlist.js (contract.test.mjs compared them with BASE's modules while those existed, and skips that once they are gone). |
@@ -351,7 +353,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 | `mcp-server/tests/unit/test_cleanup.py` | py | analysis/cleanup.py: the duplicate rule (exact full URL; every new-tab page), the new-tab URLs and categorize_tabs on a mixed tab list. |
 | `mcp-server/tests/unit/test_core.py` | py | core/: results (R1), the one clamp, the clock. |
 | `mcp-server/tests/unit/test_docs.py` | py | [CT5] README's tables and the tools/list golden are docs.py's; removal promises name a later version. |
-| `mcp-server/tests/unit/test_gen_contract.py` | py | The generated Python contract (browser_manage/shared/contract.py, its native-host copy) and core/reply.py, against contract/*.json. |
+| `mcp-server/tests/unit/test_gen_contract.py` | py | The generated Python contract (browser_manage/shared/contract.py, its native-host copy, gen/contract_types.py) and core/reply.py, against contract/*.json. |
 | `mcp-server/tests/unit/test_golden_base.py` | py | The goldens recorded on BASE (§4.2) against the contract (the rewrite replays them: tests/component/test_tool_goldens.py, extension/test/component/dispatch-goldens.test.mjs). |
 | `mcp-server/tests/unit/test_host.py` | py, py39 | The native host's classes in-process (ExtensionLink, ClientHub, Pending, RegistryFile, Listener, Log, Host), stdlib only: runs on Python 3.9. |
 | `mcp-server/tests/unit/test_layers.py` | py | The server package's layers (spec §1.5) and its layout rules (X1, X2, the one clamp), from each module's AST. |

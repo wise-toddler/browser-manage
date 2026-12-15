@@ -4,6 +4,13 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (the release workflow checks
 the tag matches the manifest and the version has a section here).
 
+## Unreleased
+
+- Process: the generated Python contract is two modules: `shared/contract.py` holds the data both processes read (the
+  native host imports its 1,200-line copy instead of 3,000 lines of the server's typing), and the server-only
+  `gen/contract_types.py` holds the typed boundary (payload and reply TypedDicts, the `Ask`/`AskRaw`/`ReplyFields`
+  overloads, `PAYLOAD_SCHEMAS`, `BUDGET_SAMPLES`). No behaviour change.
+
 ## 4.0.1 (2026-12-15)
 
 - Extension: an in-page call on a discarded or never-loaded tab whose turn in the one-at-a-time load queue comes after

@@ -1286,3 +1286,17 @@ rescore6-structure.md S-4/S-5 and rescore6-tests.md T-3/T-4. Choices where an it
     `getDomainStats` answers (a reply change); not done.
   - The `worker.js` use of `chrome.runtime.onMessage`/`chrome.alarms` (§1.4's "only platform/") stays as the layers
     test allows it; page-src's unnamed literals stay (page-src is outside `no-magic-numbers`).
+# Round 7 WS-C: generators, process, test infrastructure and docs (4.0.2)
+
+Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's behaviour is kept everywhere else.
+
+- **The contract split (S-1)**: the data module keeps its name, `browser_manage/shared/contract.py` (so the host's
+  imports and `shared/{runtime,wire}.py`'s `.contract` stay as they were), and the typed boundary goes to
+  `browser_manage/gen/contract_types.py`: `gen/` is generated and server-only, `shared/` is what the host copies, so the
+  generator's copy rule ("every `shared/*.py`") needed no exception. The old names could not stay importable from
+  `shared.contract` as re-exports: the host copy can't import a server-only module, and a guarded or deferred import
+  is a lazy one. So 13 `tools/` modules (and `tests/fakes.py`, two generator tests) import the TypedDicts from
+  `gen.contract_types`, one import line each, split from the line that imports the data. The shapes `ACTIONS` and
+  `RULES` are typed by stay in the data module (`transport/budget.py` and the host read those tables).
+  `PAYLOAD_SCHEMAS` (the largest table, used only by the server's `browser_action` schema and `FakeExtension`) and
+  `BUDGET_SAMPLES` (a test table) move with the types. The data module is 1,227 lines (3,091 before).

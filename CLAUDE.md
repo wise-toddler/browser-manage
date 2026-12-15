@@ -70,8 +70,9 @@ browser-manage/
 ### Adding New Features
 1. **An extension action**: its entry in `contract/actions.json` (`source`, `inPage`, `resend`, `focus`, `budget`,
    `worstCase`, `payload`, `reply`); a number both sides use goes in `contract/limits.json`, a shared rule in
-   `rules.json`. `scripts/gen/all` regenerates `extension/src/gen/contract.js`, `browser_manage/shared/contract.py` and
-   the host copies (`scripts/test.sh lint` fails while one is stale). Then the handler `(payload, ctx) → data |
+   `rules.json`. `scripts/gen/all` regenerates `extension/src/gen/contract.js`, `browser_manage/shared/contract.py` (the
+   data; the host copies it), `browser_manage/gen/contract_types.py` (the server's payload/reply TypedDicts) and the
+   host copies (`scripts/test.sh lint` fails while one is stale). Then the handler `(payload, ctx) → data |
    fail(message, fields)` in its area's module under `extension/src/features/`, listed in `HANDLERS` (`src/registry.js`,
    which throws at import while the contract and the handlers disagree). Dispatch applies the traits, so a handler
    never checks them: `inPage` (refuses browser pages, loads an unloaded tab first; the server adds the load wait),

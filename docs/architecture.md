@@ -37,7 +37,7 @@ invariant doesn't, and would put the host and every reply on the critical path o
 ### 1.2 Single sources of truth
 | Fact | Lives in | JS consumes | Python consumes | Checked by |
 |---|---|---|---|---|
-| Extension actions: `source`, `inPage`, `resend`, `focus`, `budget`, payload keys/types, reply fields | `contract/actions.json` | `src/gen/contract.js` (generated) | `browser_manage/shared/contract.py` (generated; copied to `native-host/bm_shared/`) | generator `--check`; contract validator (§4.3) |
+| Extension actions: `source`, `inPage`, `resend`, `focus`, `budget`, payload keys/types, reply fields | `contract/actions.json` | `src/gen/contract.js` (generated) | `browser_manage/shared/contract.py` (generated data; copied to `native-host/bm_shared/`) and `browser_manage/gen/contract_types.py` (generated typed boundary, server only) | generator `--check`; contract validator (§4.3) |
 | `browser_action` sub-actions: traits + honoured fields per channel | `contract/sub_actions.json` | same | same (schema enum is built from it) | same + parity sweep |
 | Numbers both sides use (defaults, ranges, caps, waits, budgets) | `contract/limits.json` | same | same | validator invariants (§3.2) |
 | Shared rules: browser-page URL pattern, new-tab URLs, hog patterns, feature keys, cold start + dispose threshold, stale hours, handle/profile name rules, failure field vocabulary | `contract/rules.json` | same | same | same |
@@ -69,15 +69,17 @@ extension clamps them), `plusS`, `transferIf` (a payload key: add TRANSFER_S), `
 closeTabs). A call site may add `extra_s` (wait_for slices, sheets' doubled action) but never pass a whole timeout.
 
 ### 1.3 Generators (dev-only, node:* or stdlib only, outputs checked in)
-`scripts/gen/contract.mjs` → `extension/src/gen/contract.js`, `mcp-server/browser_manage/shared/contract.py`, its copy and the
-`shared/` copies in `native-host/bm_shared/`; its parts are in `scripts/gen/lib/`: `types.mjs` (the type mini-language
-and its Python, JSDoc and JSON Schema forms), `limits.mjs` (limit expressions), `budget.mjs` (the IPC wait formula and
-the sample payloads), `validate.mjs` (CT2, BU1–BU5), `render.mjs` (the two modules' text). Besides the contract's data,
-the generated modules carry the typed boundary (CT7): `<Action>Payload` JSDoc typedefs and `Payloads` in contract.js;
-payload/reply TypedDicts, the `Ask`/`AskRaw`/`ReplyFields` overload Protocols, the shapes `ACTIONS` and `RULES` are
-typed by (`ActionSpec`, `Budget`, `BudgetTerm`, `Rules`, ...: the ones the validator holds the JSON to) and
-`BUDGET_SAMPLES` (the generator's own `budgetS` on sample calls, which `transport/budget.py` must equal: TR3) in
-contract.py. `scripts/gen/page.mjs` (BASE's gen-page.mjs, moved; same grammar and errors) → `extension/src/gen/page.js`,
+`scripts/gen/contract.mjs` → `extension/src/gen/contract.js`, `mcp-server/browser_manage/shared/contract.py`,
+`mcp-server/browser_manage/gen/contract_types.py` and the `shared/` copies in `native-host/bm_shared/`; its parts are
+in `scripts/gen/lib/`: `types.mjs` (the type mini-language and its Python, JSDoc and JSON Schema forms), `limits.mjs`
+(limit expressions), `budget.mjs` (the IPC wait formula and the sample payloads), `validate.mjs` (CT2, BU1–BU5),
+`render.mjs` (the modules' text). The Python side is two modules. `shared/contract.py` is the data both processes read
+(names, `ACTIONS`, `SUB_ACTIONS`, `LIMITS`, `RULES`, each limit as a constant, and the shapes `ACTIONS` and `RULES` are
+typed by: `ActionSpec`, `Budget`, `BudgetTerm`, `Rules`, ..., the ones the validator holds the JSON to); it is what
+the host copies and imports, so it stays 3.9-safe. `gen/contract_types.py` is the server's alone (never copied): the
+typed boundary (CT7: payload/reply TypedDicts, the `Ask`/`AskRaw`/`ReplyFields` overload Protocols), `PAYLOAD_SCHEMAS`
+and `BUDGET_SAMPLES` (the generator's own `budgetS` on sample calls, which `transport/budget.py` must equal: TR3).
+contract.js carries the JS side of the boundary: `<Action>Payload` JSDoc typedefs and `Payloads`. `scripts/gen/page.mjs` (BASE's gen-page.mjs, moved; same grammar and errors) → `extension/src/gen/page.js`,
 for files under `page-src/server/` `mcp-server/browser_manage/gen/page_fns.py`, and `extension/src/gen/keys.js`
 (page-src/lib/input-keys.js's `KEYS`, the key tables core/keys.js reads, so the DOM and CDP paths share one copy).
 `scripts/gen/docs.py` (run with uv) → README tool table, hidden-tool list and test table, between
@@ -85,7 +87,8 @@ for files under `page-src/server/` `mcp-server/browser_manage/gen/page_fns.py`, 
 `scripts/gen/all --check` exits 1 naming any stale file; the lint target runs it (lint is the one CI job with both node
 and uv), and the generators' own tests (CT1) check their outputs in the js and py targets. Generated files start with a
 GENERATED header and are excluded from style metrics; the generators themselves pass every gate (§3.8). Generated
-Python is 3.9-syntax (`from __future__ import annotations`, `typing.Final`, `TypedDict`).
+Python is 3.9-syntax (`from __future__ import annotations`, `typing.Final`, `TypedDict`), which only `shared/contract.py`
+needs (the host imports its copy).
 
 ### 1.4 Extension layers (`extension/`)
 ```
@@ -114,7 +117,8 @@ browser_manage/analysis/…           cleanup categories, PR status (gh), dispos
 browser_manage/files/…              path policy, safe writes, run-dir files
 browser_manage/transport/…          profiles registry, socket, client (recovery/resend), budgets
 browser_manage/core/…               results (Content/Failed), numbers (the one clamp), clock, reply (the port type), profiles
-browser_manage/shared/…  gen/…      3.9-safe runtime + wire + generated contract; generated in-page sources
+browser_manage/shared/…  gen/…      3.9-safe runtime + wire + generated contract data (copied to the host);
+                                    generated, server only: the contract's typed boundary, the in-page sources
 ```
 Import order (AST test `tests/unit/test_layers.py`): shared/gen ← core ← transport ← files ← analysis ← tools ← app/cli; no cycles;
 `tools/<area>.py` modules don't import each other (composition goes through `pipeline.run_tool`); `tools/` never imports
@@ -426,9 +430,10 @@ the app with it) equal `gen/docs.py` output; removal promises in descriptions/RE
 `scripts/gen/docs.py --check`). **CT6** every invariant ID in this doc (bold where it is defined) appears in a test title, i.e. at the start of a
 string literal, `'[ID] …'` / `"""[ID] …` (`scripts/lint/invariants.mjs`). **CT7** the typed boundary is generated: `src/gen/contract.js` has a
 JSDoc `<Action>Payload` typedef per action (a property per payload key, an optional one also `null`) and `Payloads`
-(action name → payload type), and `shared/contract.py` the Protocols `Ask` and `AskRaw` (an `@overload` per action
+(action name → payload type), and `gen/contract_types.py` the Protocols `Ask` and `AskRaw` (an `@overload` per action
 taking its `<Action>Payload` TypedDict) and `ReplyFields` (one per action whose reply has fields, answering its
 `<Action>Reply`); handlers annotate their payload with them, `tools/context.py` binds `ask`/`ask_raw`/`reply_fields`.
+The Python boundary is the server's alone: `shared/contract.py`, which the host copies, defines none of its names.
 
 ### 4.4 Real-browser parity sweep (fallback paths that diverge: bug class 2)
 For each input sub-action and each field in `honors`, a fixture page exposes the effect (value, clicked element, scroll

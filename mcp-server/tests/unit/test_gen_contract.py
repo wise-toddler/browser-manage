@@ -1,4 +1,4 @@
-"""The generated Python contract (browser_manage/shared/contract.py, its native-host copy) and core/reply.py, against contract/*.json. Run: cd mcp-server && uv run python3 tests/unit/test_gen_contract.py"""
+"""The generated Python contract (browser_manage/shared/contract.py, its native-host copy, gen/contract_types.py) and core/reply.py, against contract/*.json. Run: cd mcp-server && uv run python3 tests/unit/test_gen_contract.py"""
 
 import ast
 import inspect
@@ -25,9 +25,11 @@ sys.path.insert(0, HERE)
 
 import fakes  # noqa: E402
 from browser_manage.core import reply  # noqa: E402
+from browser_manage.gen import contract_types as T  # noqa: E402
 from browser_manage.shared import contract as C  # noqa: E402
 
 PY_OUT = "mcp-server/browser_manage/shared/contract.py"
+TYPES_OUT = "mcp-server/browser_manage/gen/contract_types.py"
 HOST_OUT = "native-host/bm_shared/contract.py"
 SHARED = os.path.join(SERVER, "browser_manage", "shared")
 BM_SHARED = os.path.join(ROOT, "native-host", "bm_shared")
@@ -286,7 +288,7 @@ def check_action_names() -> None:
 
 
 def overloads(tree: ast.Module, cls: str) -> list[tuple[str, str | None]]:
-    """(action, payload annotation) of each @overload __call__ in a class of contract.py (None: no payload parameter)."""
+    """(action, payload annotation) of each @overload __call__ in a class of contract_types.py (None: no payload parameter)."""
     node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls)
     out = []
     for f in node.body:
@@ -318,8 +320,8 @@ def bindings(tree: ast.Module) -> dict[str, list[tuple[str | None, str]]]:
 
 
 def check_typed_boundary() -> None:
-    """[CT7] contract.py's Ask and AskRaw overload every action with its payload TypedDict, ReplyFields every action whose reply has fields."""
-    with open(os.path.join(ROOT, PY_OUT), encoding="utf-8") as f:
+    """[CT7] contract_types.py's Ask and AskRaw overload every action with its payload TypedDict, ReplyFields every action whose reply has fields."""
+    with open(os.path.join(ROOT, TYPES_OUT), encoding="utf-8") as f:
         tree = ast.parse(f.read())
     cap = lambda n: n[0].upper() + n[1:]
     want = [(f"Literal['{n}']", f"{cap(n)}Payload") for n in ACTIONS]
@@ -328,14 +330,29 @@ def check_typed_boundary() -> None:
     replies = [(f"Literal['{n}']", None) for n, a in ACTIONS.items() if a["reply"].get("fields")]
     assert overloads(tree, "ReplyFields") == [*replies, ("ActionName", None)], overloads(tree, "ReplyFields")
     for n in ACTIONS:
-        assert C.PAYLOAD_TYPES[n] is getattr(C, f"{cap(n)}Payload"), n
-        assert set(typing.get_type_hints(C.PAYLOAD_TYPES[n])) == set(ACTIONS[n]["payload"]), n
+        assert T.PAYLOAD_TYPES[n] is getattr(T, f"{cap(n)}Payload"), n
+        assert set(typing.get_type_hints(T.PAYLOAD_TYPES[n])) == set(ACTIONS[n]["payload"]), n
     # tools/context.py binds ask, ask_raw and reply_fields through them, once each (an unannotated rebinding checks nothing)
     with open(os.path.join(ROOT, CONTEXT), encoding="utf-8") as f:
         bound = bindings(ast.parse(f.read()))
     assert bound == {n: [b] for n, b in BINDINGS.items()}, bound
-    print(f"PASS [CT7] contract.py's Ask/AskRaw overload all {len(ACTIONS)} actions with their payload TypedDicts, ReplyFields "
+    print(f"PASS [CT7] contract_types.py's Ask/AskRaw overload all {len(ACTIONS)} actions with their payload TypedDicts, ReplyFields "
           f"the {len(replies)} with reply fields; tools/context.py binds ask, ask_raw and reply_fields through them")
+
+
+def check_server_only_types() -> None:
+    """[CT7] the typed boundary is the server's alone: contract.py (what the host copies) defines none of contract_types.py's names."""
+    # The names contract_types.py defines (a table has no __module__; what it imports from typing or contract.py does)
+    own = {n for n, v in vars(T).items() if not n.startswith("__") and getattr(v, "__module__", T.__name__) == T.__name__}
+    assert {"Ask", "AskRaw", "ReplyFields", "PAYLOAD_SCHEMAS", "PAYLOAD_TYPES", "REPLY_TYPES", "BUDGET_SAMPLES"} <= own, sorted(own)
+    assert not own & set(vars(C)), sorted(own & set(vars(C)))
+    assert os.path.dirname(os.path.join(ROOT, TYPES_OUT)) != SHARED, f"{TYPES_OUT} would be copied to the host"
+    assert not os.path.exists(os.path.join(BM_SHARED, os.path.basename(TYPES_OUT))), "the host has a copy of the typed boundary"
+    with open(os.path.join(ROOT, HOST_OUT), encoding="utf-8") as f:
+        host = ast.parse(f.read())
+    protocols = [n.name for n in host.body if isinstance(n, ast.ClassDef) and any(ast.unparse(b).startswith("Protocol") for b in n.bases)]
+    assert not protocols, f"{HOST_OUT} defines Protocols {protocols}"
+    print(f"PASS [CT7] the typed boundary ({len(own)} names) is in {TYPES_OUT} only; contract.py and its host copy hold the data alone")
 
 
 def check_tables() -> None:
@@ -532,7 +549,7 @@ def check_fake_extension() -> None:
 
 def main() -> None:
     failed = []
-    for check in (check_action_names, check_typed_boundary, check_tables, check_limits_and_rules, check_host_copies, check_python39, check_gen_all,
+    for check in (check_action_names, check_typed_boundary, check_server_only_types, check_tables, check_limits_and_rules, check_host_copies, check_python39, check_gen_all,
                   check_regenerated_value, check_inequalities, check_rules, check_reply, check_port,
                   check_fake_clock, check_fake_extension):
         try:

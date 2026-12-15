@@ -16,7 +16,8 @@ from typing import Any
 import jsonschema
 
 from browser_manage.core.reply import ExtFailure, Ok, ProfileInfo, Reply, from_wire
-from browser_manage.shared.contract import ACTIONS, PAYLOAD_SCHEMAS
+from browser_manage.gen.contract_types import PAYLOAD_SCHEMAS
+from browser_manage.shared.contract import ACTIONS
 from browser_manage.transport.budget import budget_s
 
 # A fixed start, so texts that show a time come out the same on every run
