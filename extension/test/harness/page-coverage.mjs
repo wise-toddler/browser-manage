@@ -81,6 +81,19 @@ export async function startPageCoverage(wsUrl, outFile) {
 
 // ---------- the helper process ----------
 
+// The helper's takes, one at a time: take() (asked for before a navigation, and the last one) queues behind the one in
+// flight; tick() (the timer's) starts one only when none is in flight or queued, and answers null otherwise, so a page
+// that holds takePreciseCoverage up (TAKE_MS each) never piles timer takes up behind it
+export function takeQueue(run) {
+  let taking = Promise.resolve(), queued = 0;
+  const take = () => {
+    queued++;
+    taking = taking.then(() => run()).catch(() => {}).finally(() => { queued--; });
+    return taking;
+  };
+  return { take, tick: () => (queued ? null : take()) };
+}
+
 // The page functions by name: gen/page.js's exports (with their source length, which tells them from a test's own
 // function of the same name) and page-src/server's (the server's, whose source page_fns.py carries)
 async function pageFunctions() {
@@ -167,12 +180,11 @@ async function helper(wsUrl, outFile, parentPid) {
   await Promise.all(attaching);
   // Every take folds what ran since the last one (takePreciseCoverage resets the counts) into acc; one at a time
   const acc = {};
-  let taking = Promise.resolve();
-  const take = () => (taking = taking.then(async () => {
+  const { take, tick } = takeQueue(async () => {
     for (const s of [...sessions]) {
       try { fold((await within(send('Profiler.takePreciseCoverage', {}, s), TAKE_MS)).result, known, acc); } catch {} // swallow: page gone or busy
     }
-  }));
+  });
   // On request (before a navigation the test makes: the document's coverage goes with it), and every TAKE_EVERY_MS for
   // the navigations a page makes itself
   let pending = '';
@@ -182,7 +194,7 @@ async function helper(wsUrl, outFile, parentPid) {
     pending = lines.pop();
     for (const line of lines) if (line.startsWith('take ')) void take().then(() => console.log(`took ${line.slice(5)}`));
   });
-  setInterval(() => { void take(); }, TAKE_EVERY_MS);
+  setInterval(() => { void tick(); }, TAKE_EVERY_MS);
   process.on('SIGUSR2', () => {
     void take().then(() => {
       writeFileSync(`${outFile}.tmp`, JSON.stringify(acc));
