@@ -9,7 +9,7 @@ from typing import Any
 from browser_manage.analysis.classifier import (COLD_START_DECISIONS, DISPOSE_THRESHOLD, HIGH_CONFIDENCE_DECISIONS,
                                                 predict_dispose_probability, tab_features)
 from browser_manage.analysis.cleanup import COUNTED, SAFE_TO_CLOSE, categorize_tabs
-from browser_manage.analysis.prs import UNKNOWN
+from browser_manage.analysis.prs import UNKNOWN, pr_slug
 from browser_manage.core.numbers import MS_PER_S
 from browser_manage.core.reply import ExtFailure
 from browser_manage.core.results import Args, Content, Failed, as_json, fail, text_of
@@ -107,8 +107,9 @@ def cleanup_report(ctx: ToolContext, args: Args) -> Report:
     if isinstance(learned, Failed):
         warnings.append(f"no predictions: {text_of(learned)}")
         learned = ([], {}, {})
-    # A PR gh couldn't tell counts as open (never offered for closing): a partial result names what failed (§3.1)
-    if (unknown := sum(1 for t in cats["open_prs"] if t.get("pr_status") == UNKNOWN)):
+    # A PR gh couldn't tell counts as open (never offered for closing): a partial result names what failed (§3.1).
+    # Only tabs with a PR number: gh is never asked about /pull/new/<branch> (GitHub's "open a pull request" page)
+    if (unknown := sum(1 for t in cats["open_prs"] if t.get("pr_status") == UNKNOWN and pr_slug(t.get("url", "")))):
         warnings.append(f"PR status unknown for {unknown} tab(s): gh missing, logged out or timed out")
     if warnings:
         report["warnings"] = warnings

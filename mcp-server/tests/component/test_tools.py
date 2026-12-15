@@ -87,6 +87,9 @@ def check_unknown_prs_warned() -> None:
     assert list(report)[:2] == ["total", "warnings"], list(report)
     kit.gh_states({"o/r/pull/1": "merged", "o/r/pull/2": "open", "o/r/pull/3": "closed"})
     assert "warnings" not in cleanup(tabs, check_prs=True)
+    # GitHub's "open a pull request" page has no PR number: gh is never asked, so it isn't a failed lookup
+    new_pr = tab(4, "https://github.com/o/r/pull/new/my-branch")
+    assert "warnings" not in (report := cleanup([*tabs, new_pr], check_prs=True)) and report.get("open_prs_count") == 2, report
     kit.gh_states({})
     assert "warnings" not in cleanup(tabs, check_prs=False)
     # After the learning data's own warning when that read failed too
