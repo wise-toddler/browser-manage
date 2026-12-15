@@ -1,7 +1,7 @@
 """Connected profiles as tools name them: an entry's key and label, and which entries a profile argument names."""
 
 # Pure functions over the entries ExtensionPort.profiles() lists, so tools (which never import transport/) resolve a
-# profile argument exactly as the transport does (transport/profiles.py keeps the same rules for its own resolution)
+# profile argument exactly as the transport does (transport/profiles.py resolves with these same functions)
 from browser_manage.core.reply import ProfileInfo
 
 

@@ -262,6 +262,19 @@ def check_one_clamp() -> None:
     print("PASS [core/numbers] no min(max(...)) clamp inlined in tools/")
 
 
+def top_names(name: str) -> set[str]:
+    """The functions and classes a module defines at its top level, a leading underscore dropped."""
+    return {n.name.lstrip("_") for n in tree(name).body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+
+
+def check_transport_reuses_core() -> None:
+    """[R6-ST-S1] transport/ defines nothing core/ already does (the Clock protocol, profile key/label/match, the clamp): it imports them."""
+    core = {n for m in MODULES if layer(m) == "core" for n in top_names(m)}
+    copies = [f"{m}: {n}" for m in MODULES if layer(m) == "transport" for n in sorted(top_names(m) & core)]
+    assert not copies, f"transport/ re-declares core/: {copies}"
+    print("PASS [R6-ST-S1] transport/ re-declares no core/ function or class (Clock, key, label, match, clamp come from core/)")
+
+
 # PV1 (§3.5): URL literals the server may hold. The browser's own pages, GitHub (the PR lookups gh makes when
 # check_prs=true) and Google Docs paths matched on the open tab; generated modules are checked from their sources
 URL = re.compile(r"\b([a-z][a-z0-9+.-]*)://([A-Za-z0-9.-]*)")
@@ -310,7 +323,7 @@ def main() -> None:
     failed = []
     for check in (check_layers_known, check_import_order, check_no_cycles, check_tools_never_import_transport, check_areas_independent,
                   check_clock_only, check_sockets_only_in_transport, check_writes_only_in_files, check_every_extension_call_through_ask,
-                  check_no_raw_reply_indexing, check_one_clamp, check_url_literals, check_rules_bite):
+                  check_no_raw_reply_indexing, check_one_clamp, check_transport_reuses_core, check_url_literals, check_rules_bite):
         try:
             check()
         except AssertionError as e:

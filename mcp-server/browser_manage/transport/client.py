@@ -6,6 +6,8 @@ import os
 import uuid
 from typing import Any
 
+from browser_manage.core.clock import Clock
+from browser_manage.core.profiles import label
 from browser_manage.core.reply import ProfileInfo, Reply, from_wire
 from browser_manage.shared import runtime, wire
 from browser_manage.shared.contract import (ACTIONS, AFTER_TIMEOUT_S, MAX_TO_EXTENSION_BYTES, PING_TIMEOUT_S,
@@ -14,7 +16,7 @@ from browser_manage.shared.contract import (ACTIONS, AFTER_TIMEOUT_S, MAX_TO_EXT
 from . import profiles
 from .budget import budget_s
 from .profiles import ProfileEntry
-from .sock import Clock, Connect, HostClosed, request, unix_connect
+from .sock import Connect, HostClosed, request, unix_connect
 
 # The browser closes the native port on a host-to-extension message over 1MB (the host refuses those too): refused here
 # before connecting (TR6)
@@ -38,7 +40,7 @@ def safe_to_resend(action: str, payload: dict[str, Any]) -> bool:
 
 def host_down(entry: ProfileEntry) -> dict[str, Any]:
     """Error for a profile whose native host isn't listening: nothing can answer, so fail at once."""
-    return {"error": f"native host for profile {profiles.label(entry)} isn't running (browser closed or extension "
+    return {"error": f"native host for profile {label(entry)} isn't running (browser closed or extension "
                      "reloading); retry in a few seconds", "retryable": True}
 
 

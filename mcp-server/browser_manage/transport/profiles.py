@@ -5,11 +5,11 @@ import os
 from collections.abc import Callable
 from typing import cast
 
+from browser_manage.core.clock import Clock
+from browser_manage.core.profiles import key, label, match
 from browser_manage.core.reply import ProfileInfo
 from browser_manage.shared import runtime
 from browser_manage.shared.contract import STALE_ENTRY_S
-
-from .sock import Clock
 
 # A registry entry as the host writes it: {browser, profile, name, sock, pid, last_seen, ext_version?, protocol?}
 ProfileEntry = ProfileInfo
@@ -54,32 +54,10 @@ def active_profiles(entries: list[ProfileEntry], clock: Clock, alive: Alive,
     return [e for e in entries if now - e["last_seen"] < STALE_ENTRY_S or (running(e) and alive(e))]
 
 
-def key(entry: ProfileEntry) -> str:
-    """The registry key of an entry, e.g. 'edge-54f24d93'."""
-    return f"{entry.get('browser')}-{entry.get('profile')}"
-
-
-def label(entry: ProfileEntry) -> str:
-    """'work (edge-54f24d93)' for a named profile, else 'edge-54f24d93'."""
-    return f"{entry['name']} ({key(entry)})" if entry.get("name") else key(entry)
-
-
 def named_by(profile: str, entries: list[ProfileEntry]) -> list[ProfileEntry]:
     """The entries `profile` could name (popup name, or a part of the key): the only ones match picks from."""
     needle = profile.strip().lower()
     return [e for e in entries if e.get("name") == needle or needle in key(e).lower()] if needle else []
-
-
-def match(profile: str, active: list[ProfileEntry]) -> list[ProfileEntry]:
-    """The entries of `active` `profile` names: popup name ('work'), else the exact key, else every key holding it."""
-    needle = profile.strip().lower()
-    if not needle:
-        return []
-    named = [e for e in active if e.get("name") == needle]
-    if named:
-        return named
-    exact = [e for e in active if key(e).lower() == needle]
-    return exact or [e for e in active if needle in key(e).lower()]
 
 
 def resolve(profile: str | None, entries: list[ProfileEntry], clock: Clock, alive: Alive,
