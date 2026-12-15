@@ -23,7 +23,10 @@ import { cropBox, restoreScroll, saveScroll } from '../gen/page.js';
 /** @typedef {import('../core/errors.js').Failure} Failure */
 /** @typedef {import('../gen/contract.js').ScreenshotPayload} ScreenshotPayload */
 /** @typedef {import('../gen/contract.js').SetViewportPayload} SetViewportPayload */
-/** @typedef {{ x: number, y: number, width: number, height: number, sx: number, sy: number, inView?: boolean }} Box */
+/**
+ * @typedef {{ x: number, y: number, width: number, height: number, sx: number, sy: number, inView?: boolean,
+ *   scale?: number }} Box
+ */
 /** @typedef {{ selector: string | null | undefined, clip: Record<string, any> | null, notFound: string }} Target */
 /**
  * noFrames: not taken on screen first (onScreenFirst), so for a crop a tab that renders no frames of its own; frames
@@ -254,7 +257,7 @@ async function offscreenShot(cmd, shot, tileY) {
   // after cropBox measured, and the crop showed its neighbour (R6-SHOT2); a viewport shot showed it moved
   const params = { format: shot.format, clip: area.clip, ...shot.q };
   const quick = area.inView ? await flaglessCapture(cmd, params, FLAGLESS_MS, 'screenshot') : null;
-  const how = quick ? 'clip only' : `captureBeyondViewport${area.inView ? ' (clip only off)' : ''}`;
+  const how = quick ? 'clip only' : `captureBeyondViewport${area.inView ? ' (clip only off or slow)' : ''}`;
   shot.mode = `offscreen, ${how}, ${shot.frames ?? 0} settle frame(s)`;
   // captureBeyondViewport renders the whole page even with a viewport clip, so long pages need more time
   const { data } = quick ?? await cmd('Page.captureScreenshot', { ...params, captureBeyondViewport: true },
@@ -273,7 +276,9 @@ async function offscreenShot(cmd, shot, tileY) {
 async function offscreenClip(cmd, shot, tileY) {
   if (shot.crop) {
     const b = await settledCropArea(cmd, shot);
-    return isFailure(b) ? b : { clip: pageClip(b), extra: { crop: rounded(b) }, inView: b.inView };
+    // At page scale 1 only: zoomed, a box in CSS px isn't the view's surface, and the flag's larger view is kept
+    if (isFailure(b)) return b;
+    return { clip: pageClip(b), extra: { crop: rounded(b) }, inView: b.inView && (b.scale ?? 1) === 1 };
   }
   const { cssContentSize: c, cssVisualViewport: v } = await cmd('Page.getLayoutMetrics');
   if (shot.fullPage) return fullPageTile(c, tileY, shot.dpr);
@@ -296,17 +301,34 @@ async function offscreenClip(cmd, shot, tileY) {
 async function settledCropArea(cmd, shot) {
   const first = await cropArea(cmd, shot, true);
   if (isFailure(first) || !shot.noFrames || !shot.selector) return first;
-  let b = first;
+  let b = first, rescroll = true;
   for (let i = 0; i < SETTLE_FRAMES; i++) {
     await pumpFrameAt(cmd, b.sx, b.sy);
     shot.frames = i + 1;
-    const again = await cropArea(cmd, shot, false);
+    const { box: again, scrolled } = await remeasure(cmd, shot, b, rescroll);
+    rescroll &&= !scrolled;
     if (isFailure(again)) return b;
-    const moved = JSON.stringify(pageClip(again)) !== JSON.stringify(pageClip(b));
+    // Scrolled in again: its page hears of that in the next frame, so one more if the cap allows
+    const moved = scrolled || JSON.stringify(pageClip(again)) !== JSON.stringify(pageClip(b));
     b = again;
     if (!moved) break;
   }
   return b;
+}
+
+/**
+ * The crop's box again after a frame: unscrolled, or, when the frame moved it out of the view it was in and rescroll
+ * allows (once a call), scrolled back into view, so the capture doesn't take the flag at a box its pane clips.
+ * @param {Cmd} cmd
+ * @param {Shot} shot
+ * @param {Box} b the box before the frame
+ * @param {boolean} rescroll
+ * @returns {Promise<{ box: Box | Failure, scrolled: boolean }>}
+ */
+async function remeasure(cmd, shot, b, rescroll) {
+  const again = await cropArea(cmd, shot, false);
+  const out = rescroll && b.inView && !isFailure(again) && !again.inView;
+  return out ? { box: await cropArea(cmd, shot, true), scrolled: true } : { box: again, scrolled: false };
 }
 
 /**

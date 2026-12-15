@@ -2,8 +2,8 @@
 // Frames for hidden tabs, and the waits after a load: a hidden tab renders no frames, so requestAnimationFrame never
 // runs and apps that apply input or render content on the next frame (Google Sheets, lazy lists) never do. Frames are
 // made with tiny captures (a pump) or a tiny screencast; visible mode's own stream is used while it is on.
-import { LIMITS, SETTLE_MAX_MS, SETTLE_QUIET_MS, SNAPSHOT_MS } from '../gen/contract.js';
-import { sleep } from '../core/async.js';
+import { LIMITS, OFFSCREEN_SHOT_MS, SETTLE_MAX_MS, SETTLE_QUIET_MS, SNAPSHOT_MS } from '../gen/contract.js';
+import { sleep, withTimeout } from '../core/async.js';
 import { isTimeout, messageOf } from '../core/errors.js';
 import { clampTo } from '../core/numbers.js';
 import { isBrowserPage } from '../core/urls.js';
@@ -19,8 +19,10 @@ import { isVisibleMode, visibleFrames } from './visible.js';
 const PUMP_MS = 3000;
 // Captures without captureBeyondViewport: a hidden tab's frame made as it is on screen, with no resize event (the
 // flag's view emulation fires one, and a list that keeps its place on resize from scroll state it updates a frame late
-// jumps back: an agent's scroll undone). On until one doesn't answer within its bound (a browser that won't render a
-// hidden tab's frame for it, as a plain capture hung in Edge, bb2397a), then off for this worker's life
+// jumps back: an agent's scroll undone). One that doesn't answer within its caller's bound is taken again with the
+// flag; such captures go off for this worker's life only when that one still hasn't answered by OFFSCREEN_SHOT_MS (a
+// browser that won't render a hidden tab's frame for it, as a plain capture hung in Edge, bb2397a): a late answer is
+// a slow frame (a busy page), and proves they work
 let flagless = true;
 // action=paint method=pump: a tiny capture this often
 const PAINT_PUMP_MS = 50;
@@ -30,40 +32,51 @@ const SETTLE_MAX_FAILURES = 3;
 
 /**
  * Page.captureScreenshot without captureBeyondViewport within ms: its answer, or null when such captures are off or
- * this one didn't answer in time (which turns them off, said in the worker's log). Other failures reject.
+ * this one didn't answer in time (take it with the flag then; both said in the worker's log). Other failures reject.
  * @param {Cmd} cmd
  * @param {object} params
  * @param {number} ms
- * @param {string} what the log line's subject
+ * @param {string} what the log lines' subject
  * @returns {Promise<{ data: string } | null>}
  */
 export async function flaglessCapture(cmd, params, ms, what) {
   if (!flagless) return null;
+  const shot = cmd('Page.captureScreenshot', params, OFFSCREEN_SHOT_MS);
   try {
-    return await cmd('Page.captureScreenshot', params, ms);
+    return await withTimeout(shot, ms, what);
   } catch (e) {
     if (!isTimeout(e)) throw e;
-    flagless = false;
-    console.debug(`${what}: no answer without captureBeyondViewport in ${ms}ms; captures use the flag from now on`);
+    console.debug(`${what}: no answer without captureBeyondViewport in ${ms}ms; taken with it this time`);
+    shot.catch(late => {
+      if (!isTimeout(late) || !flagless) return;
+      flagless = false;
+      console.debug(`${what}: none in ${OFFSCREEN_SHOT_MS}ms either; captures use the flag from now on`);
+    });
     return null;
   }
 }
 
 /**
  * One frame for a hidden tab in the caller's session: a 1x1 capture at page point (x, y), without
- * captureBeyondViewport while such captures answer (flaglessCapture), else with it. A nudge, never a step that must
- * work: true when a frame was made.
+ * captureBeyondViewport while such captures answer (flaglessCapture), else with it. Rejects when no frame was made.
+ * @param {Cmd} cmd
+ * @param {number} x
+ * @param {number} y
+ */
+async function frameAt(cmd, x, y) {
+  const tiny = { format: 'jpeg', quality: 1, clip: { x, y, width: 1, height: 1, scale: 1 } };
+  if (await flaglessCapture(cmd, tiny, PUMP_MS, 'frame pump')) return;
+  await cmd('Page.captureScreenshot', { ...tiny, captureBeyondViewport: true }, PUMP_MS);
+}
+
+/**
+ * One frame for a hidden tab in the caller's session (frameAt). A nudge, never a step that must work: true when a
+ * frame was made.
  * @param {Cmd} cmd
  * @param {number} [x]
  * @param {number} [y]
  */
-export async function pumpFrameAt(cmd, x = 0, y = 0) {
-  const tiny = { format: 'jpeg', quality: 1, clip: { x, y, width: 1, height: 1, scale: 1 } };
-  // swallow: a nudge (undefined: it failed otherwise than by its bound, so no flagged one either)
-  const made = await flaglessCapture(cmd, tiny, PUMP_MS, 'frame pump').catch(() => undefined);
-  if (made !== null) return !!made;
-  return cmd('Page.captureScreenshot', { ...tiny, captureBeyondViewport: true }, PUMP_MS).then(() => true, () => false);
-}
+export const pumpFrameAt = (cmd, x = 0, y = 0) => frameAt(cmd, x, y).then(() => true, () => false);
 
 /**
  * Make n frames with tiny captures in the action's own session. A nudge, not a step that must work: the input that
@@ -76,10 +89,11 @@ export async function pumpFrames(cmd, n = 2) {
 }
 
 /**
- * One frame for a hidden tab, from outside an action's own session (wait_for polls): true when it was produced.
+ * One frame for a hidden tab, from outside an action's own session (wait_for polls): true when it was produced. The
+ * flagged try's timeout leaves the session as any timeout does (withDebugger drops it)
  * @param {number} tabId
  */
-export const pumpOnce = tabId => withDebugger(tabId, cmd => pumpFrameAt(cmd)).catch(() => false);
+export const pumpOnce = tabId => withDebugger(tabId, cmd => frameAt(cmd, 0, 0)).then(() => true, () => false);
 
 /**
  * Whether frames have to be made for a tab: it paints none of its own unless it's the active tab of the focused

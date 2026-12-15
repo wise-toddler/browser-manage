@@ -1,5 +1,5 @@
 // In-page functions for screenshots (capture.js)
-import { clipBox, elementBox, inViewport, scrollsTold } from './lib/geometry.js';
+import { clipBox, elementBox, inViewport, pageScale, scrollsTold } from './lib/geometry.js';
 
 // Remember every non-zero scroll position, and put them back
 export function saveScroll() {
@@ -29,5 +29,5 @@ export function cropBox(sel, clip, scroll) {
   if (r.error) return r;
   if (!(r.width > 0 && r.height > 0)) return { error: 'empty box' };
   const inView = inViewport(r);
-  return { ...r, sx: scrollX, sy: scrollY, inView };
+  return { ...r, sx: scrollX, sy: scrollY, inView, scale: pageScale() };
 }
