@@ -1342,3 +1342,9 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   extension side's `dispatch-goldens.test.mjs` already did. A named case without a form, a form no row names, or a
   row naming a case that doesn't exist fails the replay. No row names a tool golden case today, so nothing replays
   differently; mutant M34 keeps the harness strict.
+- **Python's 40 lines (structure and process nits)**: architecture.md §3.8, CONTRIBUTING and CLAUDE.md promised
+  functions of at most 40 lines, but only ESLint counted lines; ruff's PLR0915 counts 50 statements. A new
+  `scripts/lint/py_sizes.py` (lint target) counts a function from its `def` to its last line, as ESLint does, over the
+  server, the host and scripts/ (generated files and tests left out). The one function over, `scripts/mutate.py`
+  `main` (43), lost its argument parsing to `parse()`. A new module of a workstream with a longer function fails lint
+  until it is split.

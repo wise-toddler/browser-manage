@@ -190,7 +190,7 @@ browser-manage/
 │   ├── gen/                   # dev-only generators, `scripts/gen/all [--check]`: contract.mjs (its parts in lib/),
 │   │                          #   page.mjs, docs.py
 │   ├── lint/                  # pinned ESLint and tsc (package-lock.json), their configs, and the repo's own checks:
-│   │                          #   tscheck.mjs (D5), invariants.mjs (CT6), py_numbers.py (§3.8)
+│   │                          #   tscheck.mjs (D5), invariants.mjs (CT6), py_numbers.py and py_sizes.py (§3.8)
 │   ├── mutants.json, mutate.py # the curated mutants (docs/architecture.md §4.7) and their runner
 │   └── e2e/                   # the live e2e (manual, merger-only): e2e.sh + site/
 ├── docs/architecture.md       # the reference: layers, modules and their invariants, cross-cutting rules, testing

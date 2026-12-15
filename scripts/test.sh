@@ -161,8 +161,9 @@ if want lint; then
   # Settings and file list in mypy.ini at the repo root. In the server's locked environment, so mcp, PIL and jsonschema
   # are type-checked as installed, not Any (jsonschema's types come from types-jsonschema)
   check run uv run --project mcp-server --locked --with "mypy==$MYPY_VERSION" --with "types-jsonschema==$TYPES_JSONSCHEMA_VERSION" mypy
-  # §3.8: no numeric literal >= 100 in browser_manage/tools outside module constants
+  # §3.8: no numeric literal >= 100 in browser_manage/tools outside module constants; no Python function over 40 lines
   check run uv run --project mcp-server --locked python3 scripts/lint/py_numbers.py
+  check run uv run --project mcp-server --locked python3 scripts/lint/py_sizes.py
   echo "== node --check extension JS"
   while IFS= read -r f; do check node --check "$f"; done < <(find extension/src extension/popup -name '*.js')
   # ESLint and tsc, pinned by scripts/lint/package-lock.json (installed there again only when the lockfile changes); rules

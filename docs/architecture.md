@@ -502,8 +502,8 @@ capacity. Tests: Chrome only headless, throwaway profiles; heavy targets under `
 
 ### 3.8 Style gates (fail CI)
 Line length 120 (ruff E501 on; ESLint `max-len`; tool descriptions wrapped by implicit concatenation); function length ≤ 40
-lines and complexity ≤ 10 (ESLint `max-lines-per-function`, `complexity`; ruff `C901`, `PLR0913` ≤ 6 args, `PLR0915`), page-src
-sources included; ESLint `no-magic-numbers` (ignore −1…2 and the
+lines and complexity ≤ 10 (ESLint `max-lines-per-function`, `complexity`; `scripts/lint/py_sizes.py` for Python's lines,
+ruff `C901`, `PLR0913` ≤ 6 args, `PLR0915`), page-src sources included; ESLint `no-magic-numbers` (ignore −1…2 and the
 unit factors 1000/1024) in `src/` and a Python AST check for literals ≥ 100 in `tools/` outside constants; mypy
 `--strict`; JS `// @ts-check` + `tsc --noEmit --checkJs` with JSDoc types (D5); generated files excluded from all metrics.
 `scripts/test.sh lint` runs them: ESLint in `scripts/lint/eslint.config.mjs` (the gates on `src/{core,platform,services,
@@ -515,7 +515,8 @@ and `@types/node` (`scripts/lint/package.json`) through `scripts/lint/tsconfig.j
 (`scripts/lint/tscheck.mjs` fails one that doesn't, so the generated `src/gen/*.js` they import stay unchecked); page-src
 is linted and run in Chrome, not type-checked; ruff (`ruff.toml`: E501 at 120, C901 10, PLR0913 6, PLR0915, BLE001,
 S110) and mypy `--strict` (`mypy.ini`) on `browser_manage/`, `native-host/` and `scripts/`; `scripts/lint/py_numbers.py`
-for the literals. Tests and harnesses are not measured by the size gates. A catch's reason (§3.1) is a review item; on
+for the literals and `scripts/lint/py_sizes.py` for the 40 lines (def to last line, as ESLint counts; ruff's PLR0915
+counts statements). Tests and harnesses are not measured by the size gates. A catch's reason (§3.1) is a review item; on
 the Python side BLE001/S110 check it.
 
 ---
