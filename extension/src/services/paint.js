@@ -39,6 +39,19 @@ export async function pumpFrames(cmd, n = 2) {
 }
 
 /**
+ * One frame for a hidden tab in the caller's session, rendered as the page renders one on screen: a 1x1 capture at
+ * page point (x, y) (the view's top-left) without PUMP_SHOT's captureBeyondViewport, whose view emulation fires a
+ * resize event in the frame it makes. A nudge, as pumpFrames.
+ * @param {Cmd} cmd
+ * @param {number} x
+ * @param {number} y
+ */
+export async function pumpFrameAt(cmd, x, y) {
+  const shot = { format: 'jpeg', quality: 1, clip: { x, y, width: 1, height: 1, scale: 1 } };
+  await cmd('Page.captureScreenshot', shot, PUMP_MS).catch(() => {}); // swallow: a nudge
+}
+
+/**
  * One frame for a hidden tab, from outside an action's own session (wait_for polls): true when it was produced.
  * @param {number} tabId
  */

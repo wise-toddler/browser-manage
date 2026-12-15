@@ -226,6 +226,38 @@ await check('[CP2] [R6-SHOT2] an offscreen crop inside the viewport is captured 
   }
 });
 
+await check('[CP2] [R6-SHOT3] a hidden tab\'s element crop is measured again (no scrolling) after a frame is rendered for '
+  + 'it (a 1x1 capture without captureBeyondViewport), once more if it moved, and captured by the last box', async () => {
+  const box = y => ({ x: 10, y, width: 100, height: 50, sx: 0, sy: 300, inView: true });
+  const clipAt = y => ({ x: 10, y: y + 300, width: 100, height: 50, scale: 1 });
+  const pump = { format: 'jpeg', quality: 1, clip: { x: 0, y: 300, width: 1, height: 1, scale: 1 } };
+  // [cropBox's answers, frames rendered, the capture's clip]: settled after one frame; still moving after two (the
+  // cap); a re-measure that fails (the box before it)
+  const rows = [[[box(20), box(150), box(150)], 2, clipAt(150)], [[box(20), box(150), box(280)], 2, clipAt(280)],
+    [[box(20), { error: 'not found' }], 1, clipAt(20)]];
+  await withPage({ cropBox: { $seq: rows.flatMap(([answers]) => answers) } }, async () => {
+    for (const [answers, frames, clip] of rows) {
+      const i = fake.log.length, s = shots.length;
+      const r = await call('screenshot', { tabId: 6, selector: '#hero' });
+      assert.deepStrictEqual(r.crop, { x: 10, y: clip.y - 300, width: 100, height: 50 }, text(r).slice(0, 300));
+      const scrolls = fake.log.slice(i).filter(e => e.fn === 'cropBox').map(e => e.args[2]);
+      assert.deepStrictEqual(scrolls, [true, ...answers.slice(1).map(() => false)], 'measured, then again unscrolled');
+      assert.deepStrictEqual(shots.slice(s), [...Array(frames).fill(pump), { format: 'jpeg', quality: 85, clip }]);
+    }
+  });
+  // A clip (nothing to follow), and an off-screen crop on the tab that paints: measured once, no frame made
+  const below = { x: 0, y: 900, width: 100, height: 50, sx: 0, sy: 0, inView: false };
+  for (const [tabId, p, measures] of [[6, { clip: { x: 10, y: 20, width: 100, height: 50 } }, [true]],
+    [5, { selector: '#below' }, [false, true]]]) {
+    await withPage({ cropBox: tabId === 5 ? below : box(20) }, async () => {
+      const i = fake.log.length, s = shots.length;
+      assert.strictEqual(typeof (await call('screenshot', { tabId, ...p })).data, 'string');
+      assert.deepStrictEqual(fake.log.slice(i).filter(e => e.fn === 'cropBox').map(e => e.args[2]), measures, text(p));
+      assert.strictEqual(shots.length - s, 1, `${text(p)}: one capture, no frame`);
+    });
+  }
+});
+
 await check('[CP2] a restore that fails warns on a capture that worked; a failed capture keeps its own error', async () => {
   await withPage({ restoreScroll: { $error: 'Execution context was destroyed' } }, async () => {
     const r = await call('screenshot', { tabId: 6 });

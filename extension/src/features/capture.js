@@ -13,6 +13,7 @@ import { MIB, clampNumber } from '../core/numbers.js';
 import { evalValue, pageCall, withDebugger } from '../platform/cdp.js';
 import { runInPageMaybe } from '../platform/scripting.js';
 import { captureVisibleTab, getWindow, requireTab } from '../platform/tabs.js';
+import { pumpFrameAt } from '../services/paint.js';
 import { getViewportOverride, setViewport as emulate } from '../services/viewport.js';
 import { isVisibleMode } from '../services/visible.js';
 import { notFound, targetSelector } from '../services/targets.js';
@@ -25,8 +26,9 @@ import { cropBox, restoreScroll, saveScroll } from '../gen/page.js';
 /** @typedef {{ x: number, y: number, width: number, height: number, sx: number, sy: number, inView?: boolean }} Box */
 /** @typedef {{ selector: string | null | undefined, clip: Record<string, any> | null, notFound: string }} Target */
 /**
+ * noFrames: not taken on screen first (onScreenFirst), so for a crop a tab that renders no frames of its own
  * @typedef {Target & { fullPage: boolean | null, format: string, q: { quality?: number }, crop: boolean,
- *   dpr?: number }} Shot
+ *   dpr?: number, noFrames?: boolean }} Shot
  */
 
 const FORMATS = ['jpeg', 'png'];
@@ -35,6 +37,8 @@ const QUALITY = Object.freeze({ min: 1, max: 100, value: 85 });
 // After an offscreen capture the viewport returns to its real size first, or the scroll restore lands on the enlarged
 // layout
 const RESTORE_PAUSE_MS = 150;
+// A hidden tab's element crop is measured again after each frame rendered for it, at most this many frames
+const SETTLE_FRAMES = 2;
 // The page's own measures: visibility, dpr (image px per CSS px) and the viewport
 const VIEWPORT_INFO = '({ vis: document.visibilityState, dpr: devicePixelRatio, iw: innerWidth, ih: innerHeight })';
 
@@ -143,7 +147,8 @@ async function captureWith(tabId, cmd, shot, { tileY, viewport }) {
   // The viewport itself (an emulated one too) must fit in one image before either path captures it
   const big = !shot.fullPage && !shot.crop && oversize(iw, ih, dpr);
   if (big) return fail(big);
-  const onScreen = await onScreenFirst(tabId, vis, shot) ? await captureOnScreen(cmd, shot) : null;
+  shot.noFrames = !(await onScreenFirst(tabId, vis, shot));
+  const onScreen = shot.noFrames ? null : await captureOnScreen(cmd, shot);
   const out = onScreen || await captureOffscreen(cmd, shot, tileY);
   return isFailure(out) ? out : { ...out, format: shot.format, dpr, ...(viewport ? { viewport } : {}) };
 }
@@ -257,7 +262,7 @@ async function offscreenShot(cmd, shot, tileY) {
  */
 async function offscreenClip(cmd, shot, tileY) {
   if (shot.crop) {
-    const b = await cropArea(cmd, shot, true);
+    const b = await settledCropArea(cmd, shot);
     return isFailure(b) ? b : { clip: pageClip(b), extra: { crop: rounded(b) }, inView: b.inView };
   }
   const { cssContentSize: c, cssVisualViewport: v } = await cmd('Page.getLayoutMetrics');
@@ -265,6 +270,32 @@ async function offscreenClip(cmd, shot, tileY) {
   const clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale: 1 };
   const big = oversize(clip.width, clip.height, shot.dpr);
   return big ? fail(big) : { clip, extra: {} };
+}
+
+/**
+ * The offscreen crop's box: measured (scrolled into view), and an element's in a tab that renders no frames of its own
+ * measured again (no scrolling) after a frame is rendered for it, until it stays put (at most SETTLE_FRAMES frames). A
+ * hidden page hears of a scroll (cropBox's, or the agent's before the call) and runs its ResizeObserver and
+ * requestAnimationFrame work only in its next frame, which was the capture's own: a list that settles then moved after
+ * the measure, and the crop showed its neighbour (R6-SHOT3; the Slack report: of two identical crops the first was
+ * shifted, the second right). A re-measure that fails keeps the box before it.
+ * @param {Cmd} cmd
+ * @param {Shot} shot
+ * @returns {Promise<Box | Failure>}
+ */
+async function settledCropArea(cmd, shot) {
+  const first = await cropArea(cmd, shot, true);
+  if (isFailure(first) || !shot.noFrames || !shot.selector) return first;
+  let b = first;
+  for (let i = 0; i < SETTLE_FRAMES; i++) {
+    await pumpFrameAt(cmd, b.sx, b.sy);
+    const again = await cropArea(cmd, shot, false);
+    if (isFailure(again)) return b;
+    const moved = JSON.stringify(pageClip(again)) !== JSON.stringify(pageClip(b));
+    b = again;
+    if (!moved) break;
+  }
+  return b;
 }
 
 /**
