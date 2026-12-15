@@ -252,4 +252,21 @@ await check('[R6-JS-2] [TK1] the reports asked for while the stored state loads 
   assert.deepStrictEqual(kept.map(d => [d.domain, d.source]), [['a.com', 'cleanup']], 'the kept decision was dropped');
 });
 
+await check('[R7-J-3] [TK1] while the stored state can\'t be loaded, the reports refuse (retryable) instead of answering '
+  + 'from what events recorded since the worker started; once it loads they answer', async () => {
+  const idle = { 1: entry('a.com', { createdAt: CLOCK_START - 5 * HOUR, lastVisitedAt: CLOCK_START - 3 * HOUR }) };
+  const { answers, later } = loadScenario({ mode: 'heldLoad', recover: true,
+    world: { tabs: [tab(1, 'https://a.com/x')], errors: { 'storage.local.get': 'IO error: storage busy' },
+      storage: { session: { bootId: BOOT }, local: { tabTracking: idle, trackingBoot: BOOT } } },
+    calls: [['getStaleTabs', {}], ['getTabActivity', {}], ['getTabTracking', {}],
+      ['recordCleanupResult', { kept: [{ tabId: 1, domain: 'a.com' }] }]],
+    after: [['getStaleTabs', {}], ['getDecisionLog', {}]] });
+  const refusal = { error: 'tab tracking history not loaded yet (a storage error; it is tried again in the background): '
+    + 'call it again', retryable: true };
+  for (const a of answers) assert.deepStrictEqual(a, refusal);
+  const [stale, log] = later;
+  assert.deepStrictEqual(stale.map(t => [t.id, t.idle_duration_mins]), [[1, 180]], text(stale));
+  assert.deepStrictEqual(log.data, [], 'a refused cleanup record logged a decision');
+});
+
 finish('features-tracking.test');

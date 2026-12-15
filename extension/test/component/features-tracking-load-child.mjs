@@ -6,7 +6,8 @@
 //   passes. Prints {stored: storage's tabTracking then, loads: how many times the entries were read}; then the tabs in
 //   `close` close, and {decisions, statsDomains} are the decision log's domains and the domain stats' keys after.
 // - 'heldLoad': storage.local reads are held while the worker starts, the `calls` are made then, and the reads released;
-//   the `after` calls are made once those answered. Prints {answers, later: what each call answered}.
+//   the `after` calls are made once those answered (after storage recovered and a load retry's time passed, when
+//   `recover` is set). Prints {answers, later: what each call answered}.
 import process from 'node:process';
 import { start } from './platform-kit.mjs';
 import { flush, sleep, json, NATIVE } from './dispatch-kit.mjs';
@@ -51,6 +52,11 @@ if (mode === 'activate') {
   await flush(10);
   fake.release('storage.local.get');
   out.answers = (await Promise.all(pending)).map(json);
+  if (recover) {
+    delete world.errors;
+    await sleep(AFTER_PERSIST_MS);
+    await flush(10);
+  }
   out.later = [];
   for (const [action, payload] of after) out.later.push(json(await dispatch(action, payload ?? {}, NATIVE)));
 }
