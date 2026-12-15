@@ -19,8 +19,9 @@
 #      SKIP_TESTS="a.test.mjs ..." (test files to skip, by name or repo path; printed), ONLY_TESTS="..." (run only these
 #      test files, by name or repo path: scripts/mutate.py runs one mutant's tests so), PY39=/path (a Python 3.9 for py39),
 #      COVERAGE=1 (py under coverage.py, report + floor from mcp-server/.coveragerc; js/chrome: c8 reports from the node
-#      tests' V8 coverage of extension/src without its generated files; js has floors; chrome also reports page-src's
-#      coverage in the tests' pages, extension/test/harness/page-coverage.mjs)
+#      tests' V8 coverage of extension/src without its generated files; js has floors), PAGE_COVERAGE=1 (chrome: also
+#      page-src's coverage in the tests' pages, extension/test/harness/page-coverage.mjs; a second CDP client on every
+#      page, so it runs in its own CI job, never in the required ones)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 what="${1:-all}"
@@ -211,13 +212,13 @@ if want chrome; then
     node_coverage chrome
     # page-src runs inside the tests' pages, where node can't see it: chrome-bridge.mjs takes V8's precise coverage there
     # (report only, spec §4.6)
-    if [[ ${COVERAGE:-} == 1 ]]; then scratch page-cov; export BM_PAGE_COVERAGE="$tmp_root/page-cov"; fi
+    if [[ ${PAGE_COVERAGE:-} == 1 ]]; then scratch page-cov; export BM_PAGE_COVERAGE="$tmp_root/page-cov"; fi
     n=0
     for t in $(picked chrome); do check run bounded 180 node "$t"; n=$((n + 1)); done
     none_run chrome "$n"
     unset NODE_V8_COVERAGE
     node_coverage_report chrome "${EXT_SRC[@]}"
-    if [[ ${COVERAGE:-} == 1 ]]; then
+    if [[ ${PAGE_COVERAGE:-} == 1 ]]; then
       unset BM_PAGE_COVERAGE
       check run node extension/test/harness/page-coverage.mjs report "$tmp_root/page-cov"
     fi

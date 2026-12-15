@@ -12,8 +12,8 @@ the tag matches the manifest and the version has a section here).
   `AskRaw` and `ReplyFields` overload Protocols in `shared/contract.py`; and `BUDGET_SAMPLES`, the generator's own budget
   formula on sample calls, which the server's `budget_s` must equal (the test fakes keep no copy of the formula).
 - Tests: `tests/component/tools_list.golden.json` (every tool as tools/list shows it) is written and checked by
-  `scripts/gen/docs.py`; the chrome target reports page-src's coverage in the tests' pages under `COVERAGE=1`; the smoke
-  test runs a real page action (a click and get_page_text on a local fixture) through the loaded extension and the
+  `scripts/gen/docs.py`; the chrome target reports page-src's coverage in the tests' pages under `PAGE_COVERAGE=1`
+  (its own CI job); the smoke test runs a real page action (a click and get_page_text on a local fixture) through the loaded extension and the
   server's transport; the tool golden written with a `~/` path runs in CI too (the Python tests' scratch dir is under
   HOME); `scripts/test.sh` fails a target whose test-layer glob matches no file; the checks that needed 3.5.0's files
   are gone.

@@ -88,10 +88,26 @@ jobs:
       # test.sh finds the runner's Chrome and fails (not skips) when there is none.
       # capture.test drives a hidden tab, and headless Chrome on Linux never paints one after viewport emulation
       # (captureScreenshot hangs there). Hidden-tab behaviour is what users hit on macOS, so it runs there
-      - name: Headless-Chrome tests, with a c8 coverage report of the node side and page-src's coverage in the pages (report only)
+      - name: Headless-Chrome tests, with a c8 coverage report of the node side
         env:
           SKIP_TESTS: ${{ runner.os == 'Linux' && 'capture.test.mjs' || '' }}
           COVERAGE: "1"
+        run: scripts/test.sh chrome
+
+  page-coverage:
+    # page-src's coverage in the Chrome tests' pages (report only, spec §4.6). Its helper is a second CDP client on every
+    # page, which can disturb real input in the visible-mode parity sweep, so it runs apart from the required node-chrome
+    # jobs and is not a required check
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Headless-Chrome tests with page-src's coverage in the pages
+        env:
+          PAGE_COVERAGE: "1"
         run: scripts/test.sh chrome
 
   extension-smoke:

@@ -376,7 +376,7 @@ the Python side BLE001/S110 check it.
 | component (extension) | `extension/test/component/` | `test/harness/fake-chrome.mjs`: stateful tabs/windows/groups/storage/scripting/debugger, CDP answers scripted per method, page functions answered by `func.name`, `hold/release` for interleavings, call log; `virtual-clock.mjs` (kept) | `js` |
 | component (server) | `mcp-server/tests/component/` | `tests/fakes.py`: `FakeExtension` (per-action scripted replies; validates every payload against the contract schema with `additionalProperties: false`; records `(action, payload, wait_s)`), `FakeClock`, `tmp_run_dir` | `py` |
 | integration | `mcp-server/tests/integration/` | host.py as a subprocess with a fake extension on its stdio + the real transport; `server.py` over stdio | `py`, `py39` (host) |
-| real browser | `extension/test/chrome/` | headless Chrome; `chrome-bridge.mjs` runs worker modules with `chrome.debugger` bridged to the real CDP; fixture pages; under `COVERAGE=1` page-src's coverage in the pages (`test/harness/page-coverage.mjs`) | `chrome` |
+| real browser | `extension/test/chrome/` | headless Chrome; `chrome-bridge.mjs` runs worker modules with `chrome.debugger` bridged to the real CDP; fixture pages; under `PAGE_COVERAGE=1` page-src's coverage in the pages (`test/harness/page-coverage.mjs`) | `chrome` |
 | smoke | `extension/test/smoke/extension.smoke.mjs` | Chrome for Testing + the unpacked extension (or `EXT_DIR` = the release zip) + real host.py + `transport.client`: ping, getTabs and a page action (`action` click, `getPageText`) on a 127.0.0.1 fixture | `smoke` |
 | live e2e | `scripts/e2e/` (`e2e.sh` + `site/`) | the owner's personal profile, background tab, manual | once per release (docs/releasing.md) |
 
@@ -436,7 +436,7 @@ hidden + visible duplicates, `fetch().json()` on an HTML page that must run once
 ### 4.6 Floors
 Python branch coverage ≥ 90 (`mcp-server/.coveragerc` `fail_under`; BASE had 87); JS c8 lines ≥ 85 on `src/` minus
 `gen/` (`COVERAGE=1 scripts/test.sh js`). page-src runs inside the Chrome tests' pages, where node's coverage can't see
-it: `COVERAGE=1 scripts/test.sh chrome` reports V8's precise coverage there (`extension/test/harness/page-coverage.mjs`,
+it: `PAGE_COVERAGE=1 scripts/test.sh chrome` (CI job `page-coverage`, not required) reports V8's precise coverage there (`extension/test/harness/page-coverage.mjs`,
 started by `chrome-bridge.mjs`, taken before each navigation the bridge makes): the bytes of each page function's source
 that ran, and the page-src functions that never ran. Report only; a floor once CI has measured it.
 
