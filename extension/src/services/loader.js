@@ -4,9 +4,12 @@
 // those at once stalled the whole browser for minutes (every profile's extension went silent), and attaching to a
 // discarded one reloads it as a side effect. So such a tab is loaded the way a click on it would, one tab at a time
 // browser-wide, and the page waited for (the Nth such tab waits for the ones before it: deliberate, it's what avoids
-// the stall). Dispatch does this for every in-page call, so a discarded tab behaves the same for all of them.
+// the stall). Dispatch does this for every in-page call, so a discarded tab behaves the same for all of them. The
+// server's wait counts one load (LOAD_WAIT_S): a call whose turn comes later than that was already answered as timed
+// out, and acting then would act twice once the agent retries, so it is refused (retryable) without loading or acting.
 import { LOAD_WAIT_MS } from '../gen/contract.js';
 import { serialQueue } from '../core/async.js';
+import { fail } from '../core/errors.js';
 import { inPageCall } from '../core/traits.js';
 import { getTab, reloadTab, requireTab, waitForComplete } from '../platform/tabs.js';
 
@@ -17,18 +20,25 @@ const NEVER_LOADED = 'the tab had not loaded since the browser restarted';
 
 /**
  * Load the tab first when it is discarded or was never loaded: the note the result's `loaded` carries, or null when
- * it had its page already (or is gone: the action itself then fails on it with a clear message).
+ * it had its page already (or is gone: the action itself then fails on it with a clear message); a retryable Failure
+ * when other tabs' loads held its turn for over LOAD_WAIT_MS (nothing loaded, nothing done).
  * @param {number} tabId
- * @returns {Promise<string | null>}
+ * @returns {Promise<string | null | import('../core/errors.js').Failure>}
  */
 export async function ensureLoaded(tabId) {
   const tab = await getTab(tabId);
   if (!tab || (!tab.discarded && tab.status !== 'unloaded')) return null;
+  const queuedAt = Date.now();
   const loaded = await loadQueue(async () => {
+    if (Date.now() - queuedAt > LOAD_WAIT_MS) return null;
     const t = await requireTab(tabId);
     if (t.discarded || t.status === 'unloaded') await reloadTab(tabId);
     return waitForComplete(tabId, LOAD_WAIT_MS);
   });
+  if (loaded === null) {
+    return fail(`${tab.discarded ? DISCARDED : NEVER_LOADED}, and other tabs were loading first (one at a time) for `
+      + `over ${LOAD_WAIT_S}s: nothing was done, call it again`, { retryable: true });
+  }
   if (tab.discarded) {
     return loaded ? `${DISCARDED}, so it was reloaded first`
       : `${DISCARDED}; it was reloaded but was still loading after ${LOAD_WAIT_S}s`;
@@ -39,7 +49,7 @@ export async function ensureLoaded(tabId) {
 
 /**
  * ensureLoaded for a call, only when its action's inPage trait holds for its payload (contract/actions.json): reads of
- * the extension's own state (a capture's status, url_contains) never wake a tab. The note, or null.
+ * the extension's own state (a capture's status, url_contains) never wake a tab. The note, null, or the refusal.
  * @param {string} action
  * @param {Record<string, unknown>} payload
  */
