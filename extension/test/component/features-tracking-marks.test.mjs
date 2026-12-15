@@ -4,7 +4,8 @@
 // new-tab page) still drops its mark, so a later tab with that id (ids come back after a browser restart) closed by the
 // user is 'manual'; a burst of closes is written as it comes (an eager flush), not after the debounce, with every close
 // counted in the domain stats and the log capped (TK4); a read while closes are still queued flushes them first, so it
-// sees every close made before it and none is lost. Ported from BASE's tracking.test.mjs.
+// sees every close made before it and none is lost; while writes keep failing, the queue keeps at most 2 ×
+// DECISION_LOG_CAP changes, dropping the oldest [R6-JS-11]. Ported from BASE's tracking.test.mjs.
 import assert from 'node:assert';
 import { DECISION_LOG_CAP } from '../../src/gen/contract.js';
 import { startWorker, check, finish, sleep, text } from './dispatch-kit.mjs';
@@ -12,7 +13,7 @@ import { startWorker, check, finish, sleep, text } from './dispatch-kit.mjs';
 // Decision writes wait this long after the last close (state.js FLUSH_DELAY_MS), unless many are queued
 const FLUSH_DELAY_MS = 250;
 const BURST = DECISION_LOG_CAP + 100;
-const { fake, call } = await startWorker({
+const { fake, call, world } = await startWorker({
   tabs: [{ id: 5, url: 'https://site5.example.com/', title: 'Tab 5', windowId: 1 }],
   storage: { session: { bootId: 'boot-now' } },
 });
@@ -76,6 +77,28 @@ await check('30 tabs closed at once, a read in flight between two halves: the re
   }
   // Each close counted its domain's tabs still open
   assert.deepStrictEqual(log.filter(e => e.domain === 'a.com').map(e => e.features.domainTabCount), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+});
+
+await check(`[R6-JS-11] while writes keep failing, the queue keeps the newest ${2 * DECISION_LOG_CAP} changes, `
+  + 'and says how many it dropped', async () => {
+  const n = DECISION_LOG_CAP + 200;
+  for (let i = 0; i < n; i++) await opened(9000 + i, `https://quota.com/${i}`);
+  const errors = [];
+  const logError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(' '));
+  world.errors = { 'storage.local.set': 'QUOTA_BYTES quota exceeded' };
+  try {
+    for (let i = 0; i < n; i++) userCloses(9000 + i);
+    await sleep(FLUSH_DELAY_MS * 2);
+  } finally {
+    delete world.errors;
+    console.error = logError;
+  }
+  // Each close is two changes (its log entry, then its domain's stats): the oldest 200 closes' were dropped
+  const stats = (await call('getDomainStats')).data;
+  assert.strictEqual(stats['quota.com'].totalClosed, DECISION_LOG_CAP, text(stats['quota.com']));
+  const dropped = errors.filter(e => /dropped the \d+ oldest queued changes/.test(e));
+  assert.ok(dropped.length >= 1, `no count logged: ${errors.slice(-2).join(' | ')}`);
 });
 
 finish('features-tracking-marks.test');

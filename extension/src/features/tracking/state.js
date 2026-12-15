@@ -19,6 +19,9 @@ const PERSIST_MS = 5000;
 // reply
 const FLUSH_DELAY_MS = 250;
 const FLUSH_EAGER_AT = 200;
+// While writes keep failing (quota), the queued ops wait for the next flush, up to this many (a decision is at most two
+// ops: its log entry and its domain's stats); past it the oldest are dropped, with a logged count
+const PENDING_OPS_CAP = 2 * DECISION_LOG_CAP;
 const TENTHS = 10;
 
 // All of tracking's mutable state
@@ -107,7 +110,10 @@ function enqueue(op) {
   state.flushTimer = setTimeout(flushDecisions, FLUSH_DELAY_MS);
 }
 
-/** Apply everything queued in one read-modify-write (the log capped at DECISION_LOG_CAP); never rejects (logged). */
+/**
+ * Apply everything queued in one read-modify-write (the log capped at DECISION_LOG_CAP); never rejects (logged). A
+ * failed write keeps the ops for the next flush, at most PENDING_OPS_CAP of them.
+ */
 export function flushDecisions() {
   clearTimeout(state.flushTimer);
   state.flushTimer = undefined;
@@ -122,6 +128,11 @@ export function flushDecisions() {
     } catch (e) {
       // Nothing was written: keep the ops (ahead of newer ones) for the next flush instead of dropping them
       state.pendingOps.unshift(...ops);
+      const over = state.pendingOps.length - PENDING_OPS_CAP;
+      if (over > 0) {
+        state.pendingOps.splice(0, over);
+        console.error(`decision writes keep failing: dropped the ${over} oldest queued changes`);
+      }
       throw e;
     }
   }).catch(e => console.error('decision flush failed', e));
