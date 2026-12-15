@@ -16,8 +16,7 @@ import kit
 
 import fakes  # noqa: E402
 
-from browser_manage.shared.contract import ACTIONS, ActionName  # noqa: E402
-from browser_manage.shared.contract import SUB_ACTIONS  # noqa: E402
+from browser_manage.shared.contract import ACTIONS, SUB_ACTIONS, ActionName  # noqa: E402
 from browser_manage.tools import actions, context  # noqa: E402
 
 MARK = "SECRET-7f3a"
