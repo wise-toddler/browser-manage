@@ -8,9 +8,10 @@ export const domTarget = p => {
   return p.x != null ? document.elementFromPoint(p.x, p.y) : document.activeElement;
 };
 
-// scroll: the element (selector), else the window, else the page's largest scrollable box
+// scroll: the element (selector), else the window, else the page's largest scrollable box (deltaX/deltaY as the action
+// pipeline filled them in: SCROLL_DELTA_Y when not given)
 export const domScroll = (p, el) => {
-  const dx = p.deltaX || 0, dy = p.deltaY ?? 600;
+  const dx = p.deltaX || 0, dy = p.deltaY;
   if (p.selector && el) { el.scrollBy(dx, dy); return 'ok'; }
   const se = document.scrollingElement, before = se.scrollTop;
   se.scrollBy(dx, dy);

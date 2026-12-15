@@ -177,9 +177,10 @@ export function domAction(p) {
     if (p.selector) return pick(p.selector);
     return p.x != null ? document.elementFromPoint(p.x, p.y) : document.activeElement;
   };
-  // scroll: the element (selector), else the window, else the page's largest scrollable box
+  // scroll: the element (selector), else the window, else the page's largest scrollable box (deltaX/deltaY as the action
+  // pipeline filled them in: SCROLL_DELTA_Y when not given)
   const domScroll = (p, el) => {
-    const dx = p.deltaX || 0, dy = p.deltaY ?? 600;
+    const dx = p.deltaX || 0, dy = p.deltaY;
     if (p.selector && el) { el.scrollBy(dx, dy); return 'ok'; }
     const se = document.scrollingElement, before = se.scrollTop;
     se.scrollBy(dx, dy);
@@ -902,9 +903,9 @@ export function snapshotPage(opts) {
     const head = `${indent}${n.role}${name ? ` "${name.replace(/"/g, "'")}"` : ''} [ref=${refOf(n.el)}]`;
     return [head, ...fieldBits(n, name), ...stateBits(n.el), ...targetBits(n)].join(' ');
   };
-  // snapshotPage's options, defaults filled in
+  // snapshotPage's options, defaults filled in (maxChars, which tree needs, is the caller's: READ_PAGE_MAX_CHARS)
   const snapshotOptions = opts => {
-    const { mode = 'tree', filter = 'interactive', maxChars = 30000, ref = null, query = '' } = opts || {};
+    const { mode = 'tree', filter = 'interactive', maxChars, ref = null, query = '' } = opts || {};
     return { mode, filter, maxChars, ref, query };
   };
   // find's query words (q: the cleaned, lower-cased query)
@@ -1014,7 +1015,8 @@ export function snapshotPage(opts) {
 }
 
 // get_page_text: readable text of a scope root (selector, open shadow roots included; scope labels it in `source`) or
-// of the main content (article/main when substantial, else body), maxChars of it from offset
+// of the main content (article/main when substantial, else body), maxChars of it from offset (the caller's, clamped
+// into PAGE_TEXT_MAX_CHARS)
 export function pageText(opts) {
   // shared helpers (generated from page-src/lib)
   // The first match, open shadow roots included (depth-first), or null
@@ -1066,7 +1068,7 @@ export function pageText(opts) {
     };
   };
   // end of shared helpers
-  const { selector = null, scope = ' (selector)', offset = 0, maxChars = 8000 } = opts || {};
+  const { selector = null, scope = ' (selector)', offset = 0, maxChars } = opts || {};
   if (!selector) return textPart(mainText(), offset, maxChars);
   let el;
   try { el = deepQuery(selector); } catch (e) { return { error: `bad selector: ${e.message}` }; }
