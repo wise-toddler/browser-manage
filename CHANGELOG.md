@@ -28,8 +28,9 @@ the tag matches the manifest and the version has a section here).
   recursion limit reads as corrupt, and a uid with no passwd entry works with the path policy.
 - Types: the extension's handlers and the popup take their action's generated payload typedef (tsc checks every payload
   read), and the server's tools build every payload as its action's generated TypedDict through `ask`, `ask_raw` and
-  `reply_fields` bound to the generated Protocols (mypy checks every key and type); `ACTIONS` and `RULES` are typed.
-  No behaviour change.
+  `reply_fields` bound to the generated Protocols (mypy checks every key, and the type of each value the tool
+  computes; `browser_action`'s pass-through arguments by their keys); `ACTIONS` and `RULES` are typed. No behaviour
+  change.
 - Process: the contract generator is split into `scripts/gen/lib/` (types, limits, budget, validate, render) and every
   generator passes the style gates (ESLint's size gates, `// @ts-check` with `tsc --strict`). The generated contract
   carries the typed boundary: an `<Action>Payload` JSDoc typedef per action in `src/gen/contract.js`, and the `Ask`,
