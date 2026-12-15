@@ -619,7 +619,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M3 | cdp idle timer ignores pins; `IDLE_DETACH_MS` comparison `>`→`>=` | M17 | transport: transfer cap or idle extension removed |
 | M4 | cdp detach keeps the dialog | M18 | host 1 MiB cap `>`→`>=`; frame limit ×4; registry drops another pid's entry |
 | M5 | cdp adopts "already attached" without the probe | M19 | policy: hidden check, ~/Library casefold, inode walk, `XDG_RUNTIME_DIR` |
-| M6 | dispatch skips the focus gate | M20 | store: exec check on a new file; non-atomic overwrite; `O_NOFOLLOW` dropped |
+| M6 | dispatch skips the focus gate | M20 | store: exec check on a new file; non-atomic overwrite; `O_NOFOLLOW` dropped; a write into a held folder not refused (M20d) |
 | M7 | dispatch loads for a predicate-false action | M21 | sheets retries aborted cells; `fullmatch`→`match` |
 | M8 | text click: partial over exact; visible-first dropped | M22 | search_all_tabs drops a failed profile |
 | M9 | DOM `type` ignores `clear` | M23 | open_tabs grouping failure `retryable: true` |
@@ -628,6 +628,12 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M12 | `assemble` key order swapped | M26 | tiles `>`→`>=` at `MAX_TILES` |
 | M13 | handle default match keeps `/`; repoint drops covering match | M27 | budget omits the load wait for inPage |
 | M14 | one-shot stop ends a newer capture; `clear` keeps dropped | M28 | keys: `Control+A` adds Shift |
+| M29 | profiles: an exact key no longer beats a key holding it | M32 | page: a readonly input counts as editable |
+| M30 | closeTabs: a partly failed close unmarks every tab | M33 | release gate: a commit off main, or a failed CI run, passes |
+| M31 | page: an element in an open dialog no longer preferred | M34 | tool goldens: a CHANGES.md-named case may differ in any way |
+
+`scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
+equivalent, with the reason. A new mutant takes the next free number (M35); IDs never reuse an invariant's (C1, P4…).
 A mutant that survives blocks the merge; an equivalent mutant is removed from the list with a one-line reason.
 
 ### 4.8 BASE's suite

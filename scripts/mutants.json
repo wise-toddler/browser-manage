@@ -511,7 +511,7 @@
    ]
   },
   {
-   "id": "P4",
+   "id": "M29",
    "row": "profiles: an exact key no longer beats a key holding it",
    "file": "mcp-server/browser_manage/core/profiles.py",
    "find": "    return exact or [e for e in active if needle in key(e).lower()]",
@@ -533,7 +533,7 @@
    ]
   },
   {
-   "id": "J6",
+   "id": "M30",
    "row": "closeTabs: a partly failed close unmarks every tab, closed ones too",
    "file": "extension/src/features/tabs.js",
    "find": "    closing.unmark(open ? ids.filter(id => open.has(id)) : ids);",
@@ -544,7 +544,7 @@
    ]
   },
   {
-   "id": "C1",
+   "id": "M31",
    "row": "page: an element in an open dialog is no longer preferred",
    "file": "extension/page-src/lib/dom.js",
    "find": " + (x.closest(DIALOG_SEL) ? 1 : 0)",
@@ -555,7 +555,7 @@
    ]
   },
   {
-   "id": "C2",
+   "id": "M32",
    "row": "page: a readonly input counts as editable (type would report success)",
    "file": "extension/page-src/lib/dom.js",
    "find": "&& !a.readOnly ",

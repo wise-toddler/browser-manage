@@ -1348,3 +1348,6 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   server, the host and scripts/ (generated files and tests left out). The one function over, `scripts/mutate.py`
   `main` (43), lost its argument parsing to `parse()`. A new module of a workstream with a longer function fails lint
   until it is split.
+- **Mutant IDs (process drift)**: round 6's P4, J6, C1 and C2 are M29–M32 (C1 and C2 named `platform/cdp.js`
+  invariants too); M33a/b (the release gate) and M34 (the tool goldens' new-form rule) are WS-C's; architecture.md
+  §4.7 lists every row. The mutants WS-A and WS-B name in round 7 take M35 on.
