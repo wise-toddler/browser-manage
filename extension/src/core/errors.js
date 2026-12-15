@@ -1,8 +1,8 @@
 // @ts-check
-// The extension's error model (spec §3.1): a handler signals failure only with fail() (a frozen, branded Failure whose
-// own keys are its wire keys, in order); anything thrown becomes one through classify(); toWire() gives what the
-// native caller reads. The error classes the platform layer throws live here too, so every layer can tell them apart
-// by class instead of by message text. Pure: no chrome.*, nothing runs at import.
+// The extension's error model (architecture.md §3.1): a handler signals failure only with fail() (a frozen, branded
+// Failure whose own keys are its wire keys, in order); anything thrown becomes one through classify(); toWire() gives
+// what the native caller reads. The error classes the platform layer throws live here too, so every layer can tell
+// them apart by class instead of by message text. Pure: no chrome.*, nothing runs at import.
 import { RULES } from '../gen/contract.js';
 
 /** @typedef {Readonly<{ error: string, [field: string]: unknown }>} Failure */
@@ -15,6 +15,9 @@ const FIELDS = new Set(RULES.failureFields);
 // the debugger session still gets dropped (platform/cdp.js)
 export class TimeoutError extends Error {}
 export const isTimeout = (/** @type {unknown} */ e) => e instanceof TimeoutError;
+// A caller's script that ran out of its own time (services/evaluate.js), told apart from the other timeouts on its way
+// (a debugger attach, a host check); still a TimeoutError, so the session is dropped
+export class ScriptTimeoutError extends TimeoutError {}
 
 // The debugger can't be had: none in this browser ('missing'), or this tab holds another extension's frame, which
 // makes Chrome refuse every attach ('foreign-frame'). Callers fall back to debugger-free APIs, or refuse

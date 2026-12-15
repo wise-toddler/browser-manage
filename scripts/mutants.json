@@ -511,7 +511,7 @@
    ]
   },
   {
-   "id": "P4",
+   "id": "M29",
    "row": "profiles: an exact key no longer beats a key holding it",
    "file": "mcp-server/browser_manage/core/profiles.py",
    "find": "    return exact or [e for e in active if needle in key(e).lower()]",
@@ -533,7 +533,7 @@
    ]
   },
   {
-   "id": "J6",
+   "id": "M30",
    "row": "closeTabs: a partly failed close unmarks every tab, closed ones too",
    "file": "extension/src/features/tabs.js",
    "find": "    closing.unmark(open ? ids.filter(id => open.has(id)) : ids);",
@@ -544,7 +544,7 @@
    ]
   },
   {
-   "id": "C1",
+   "id": "M31",
    "row": "page: an element in an open dialog is no longer preferred",
    "file": "extension/page-src/lib/dom.js",
    "find": " + (x.closest(DIALOG_SEL) ? 1 : 0)",
@@ -555,7 +555,7 @@
    ]
   },
   {
-   "id": "C2",
+   "id": "M32",
    "row": "page: a readonly input counts as editable (type would report success)",
    "file": "extension/page-src/lib/dom.js",
    "find": "&& !a.readOnly ",
@@ -563,6 +563,259 @@
    "target": "chrome",
    "tests": [
     "extension/test/chrome/page_fns.test.mjs"
+   ]
+  },
+  {
+   "id": "R7J1",
+   "row": "tracking: an activation during a failed load empties the tab's stored domain",
+   "file": "extension/src/features/tracking/listeners.js",
+   "find": "domain: live.domain || stored.domain",
+   "replace": "domain: live.domain",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-tracking.test.mjs"
+   ]
+  },
+  {
+   "id": "R7J2",
+   "row": "download: any timed-out text ends a page-mode download",
+   "file": "extension/src/features/download.js",
+   "find": "    if (isScriptTimeout(r)) return timedOut(url, budgetMs);",
+   "replace": "    if (/timed out/.test(r.error)) return timedOut(url, budgetMs);",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-download.test.mjs"
+   ]
+  },
+  {
+   "id": "R7J3",
+   "row": "tracking: reports answer from partial state while the load fails",
+   "file": "extension/src/features/tracking/reports.js",
+   "find": "  if (state.loaded) return null;",
+   "replace": "  return null;",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-tracking.test.mjs"
+   ]
+  },
+  {
+   "id": "R7J5",
+   "row": "handles: a name reads Object.prototype members",
+   "file": "extension/src/features/handles.js",
+   "find": "(Object.hasOwn(all, name) ? all[name] : undefined)",
+   "replace": "all[name]",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-handles.test.mjs"
+   ]
+  },
+  {
+   "id": "R7M3",
+   "row": "worker: every start re-creates the checkpoint alarm",
+   "file": "extension/src/worker.js",
+   "find": "    if ((await chrome.alarms.get('checkpoint'))?.periodInMinutes === CHECKPOINT_MINUTES) return;",
+   "replace": "    await chrome.alarms.get('checkpoint');",
+   "target": "js",
+   "tests": [
+    "extension/test/component/dispatch-worker.test.mjs"
+   ]
+  },
+  {
+   "id": "R7M6",
+   "row": "capture: two offscreen captures of a tab interleave their scroll save",
+   "file": "extension/src/features/capture.js",
+   "find": "await offscreenOf(tabId, () => captureOffscreen(cmd, shot, tileY))",
+   "replace": "await captureOffscreen(cmd, shot, tileY)",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-capture.test.mjs"
+   ]
+  },
+  {
+   "id": "R7M9",
+   "row": "download: an HTTP error body is read whole to quote it",
+   "file": "extension/src/features/download.js",
+   "find": "await readCapped(r, BODY_START_CHARS * UTF8_MAX_BYTES)",
+   "replace": "await readCapped(r, Infinity)",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-download.test.mjs"
+   ]
+  },
+  {
+   "id": "R7M10",
+   "row": "debug: a one-shot whose tab closed answers superseded",
+   "file": "extension/src/features/debug/session.js",
+   "find": "  if (!captures.has(tabId)) {",
+   "replace": "  if (false) {",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-debug.test.mjs"
+   ]
+  },
+  {
+   "id": "R7M11",
+   "row": "worker: any sender's runtime message runs as the popup",
+   "file": "extension/src/worker.js",
+   "find": " || !String(sender?.url ?? '').startsWith(OWN_PAGES)",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/dispatch-worker.test.mjs"
+   ]
+  },
+  {
+   "id": "R7M18",
+   "row": "store: a write caches over a change made meanwhile",
+   "file": "extension/src/platform/store.js",
+   "find": " && held[i].gen === gens[i]",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/platform-store.test.mjs"
+   ]
+  },
+  {
+   "id": "R7S5",
+   "row": "page.mjs: a helper named only on a // line passes silently",
+   "file": "scripts/gen/page.mjs",
+   "find": "    if (c >= 0) {",
+   "replace": "    if (false) {",
+   "target": "js",
+   "tests": [
+    "extension/test/unit/page_gen.test.mjs"
+   ]
+  },
+  {
+   "id": "R7T3",
+   "row": "page: a modified Enter submits the form on the DOM path",
+   "file": "extension/page-src/lib/input.js",
+   "find": "!Object.keys(k.flags).length && ",
+   "replace": "",
+   "target": "chrome",
+   "tests": [
+    "extension/test/chrome/page_fns.test.mjs"
+   ]
+  },
+  {
+   "id": "M33a",
+   "row": "release gate: a commit off main passes",
+   "file": "scripts/check_release.py",
+   "find": "    if rc == 0:\n        return 0\n    if rc == 1:",
+   "replace": "    if rc in (0, 1):\n        return 0\n    if rc == 1:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
+   "id": "M33b",
+   "row": "release gate: a completed CI run counts as passed whatever its conclusion",
+   "file": "scripts/check_release.py",
+   "find": "if any(r.get(\"conclusion\") == \"success\" for r in runs):",
+   "replace": "if any(r.get(\"status\") == \"completed\" for r in runs):",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
+   "id": "M33c",
+   "row": "release gate: a green pull_request run (the merge ref) passes the commit",
+   "file": "scripts/check_release.py",
+   "find": "    runs = [r for r in runs if r.get(\"event\") in OWN_TREE_EVENTS]\n",
+   "replace": "",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
+   "id": "M34",
+   "row": "tool goldens: a case CHANGES.md names may differ in any way",
+   "file": "mcp-server/tests/component/test_tool_goldens.py",
+   "find": "        form = forms.get(case[\"name\"])\n        diffs = form(case, got) if form else [\"CHANGES.md names it, and NEW_FORM has no form for it\"]\n        return (\"differs\", diffs) if diffs else (\"approved\", [])",
+   "replace": "        return (\"approved\", [])",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tool_goldens.py"
+   ]
+  },
+  {
+   "id": "M35a",
+   "row": "download: a server's code extension is kept in folder mode",
+   "file": "mcp-server/browser_manage/tools/download.py",
+   "find": "    if os.path.splitext(name)[1].casefold() in CODE_EXTS:",
+   "replace": "    if False:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tools.py"
+   ]
+  },
+  {
+   "id": "M35b",
+   "row": "download: a folder download may replace an existing file",
+   "file": "mcp-server/browser_manage/tools/download.py",
+   "find": "        if os.path.lexists(path):",
+   "replace": "        if False:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tools.py"
+   ]
+  },
+  {
+   "id": "M36",
+   "row": "context: a cancelled call's next extension call is still sent",
+   "file": "mcp-server/browser_manage/tools/context.py",
+   "find": "    if ctx.cancelled.is_set():",
+   "replace": "    if False:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tools.py"
+   ]
+  },
+  {
+   "id": "M37",
+   "row": "prs: a PR URL on any host makes a PR tab",
+   "file": "mcp-server/browser_manage/analysis/prs.py",
+   "find": "    return parts.path if parts.hostname in GITHUB_HOSTS else None",
+   "replace": "    return parts.path",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_cleanup.py"
+   ]
+  },
+  {
+   "id": "M38",
+   "row": "policy: __pycache__ is no code folder",
+   "file": "mcp-server/browser_manage/files/policy.py",
+   "find": "CODE_DIRS = (\"site-packages\", \"dist-packages\", \"node_modules\", \"__pycache__\")",
+   "replace": "CODE_DIRS = (\"site-packages\", \"dist-packages\", \"node_modules\")",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_policy.py"
+   ]
+  },
+  {
+   "id": "M39",
+   "row": "args: a shell's '1' no longer coerces to true",
+   "file": "mcp-server/browser_manage/tools/args.py",
+   "find": "BOOLS = {\"true\": True, \"1\": True, \"false\": False, \"0\": False}",
+   "replace": "BOOLS = {\"true\": True, \"false\": False, \"0\": False}",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_pipeline.py"
+   ]
+  },
+  {
+   "id": "M40",
+   "row": "actions: the import-time guard lets a payload key no schema property sends through",
+   "file": "mcp-server/browser_manage/tools/actions.py",
+   "find": "    if (unsent := unsent_keys(props)):",
+   "replace": "    if False:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_contract_calls.py"
    ]
   }
  ],

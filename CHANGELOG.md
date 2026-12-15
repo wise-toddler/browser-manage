@@ -4,6 +4,39 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (the release workflow checks
 the tag matches the manifest and the version has a section here).
 
+## 4.0.2 (2026-12-16)
+
+- Extension: the reports built on tab tracking (`browser_tab_report` activity, stale and predictions,
+  `browser_record_cleanup`; cleanup leaves its predictions out with a warning) answer a retryable error while the
+  stored history can't be loaded, after trying the load themselves, instead of answering as if every tab had just
+  opened; a tab activated meanwhile keeps its stored domain, so its close is logged on it. Survivals are counted every
+  30 min even when the worker restarts more often (the checkpoint alarm is no longer made again at every start).
+  `browser_download` in page mode falls back to the extension's fetch when a timeout other than the page script's own
+  comes on its way (a slow debugger attach), and reads a body without a Content-Length only up to the size cap; in
+  both modes an HTTP error's text is read only as far as the start it quotes. Two offscreen `browser_screenshot`
+  captures of one tab run one after the other (the page was left scrolled); one that waited 20 s for its turn is
+  refused as retryable. A `browser_debug` one-shot whose tab closed says so (it read as superseded); `constructor` is
+  a handle name like any other; only the extension's own pages run as the popup; a storage write no longer caches its
+  value over a change another extension page made meanwhile.
+- Server: `browser_download` into a folder appends `.download` to a server-given name with a code or script extension
+  (`json.py.download`) and never replaces a file there, `overwrite` or not (pass the full `out_path` and
+  `overwrite=true` to replace one). A cancelled call, or one still running when the session ends, sends no further
+  extension call (it answers a retryable `cancelled`), so Sheets writes, full-page screenshot tiles, report reads and
+  grouping stop too; Sheets still sends the Escape that closes an edit it opened. A cleanup report counts a tab as a PR
+  only on github.com and asks gh only about `/<owner>/<repo>/pull/<n>` pages (a page that merely mentions a merged PR
+  is no longer offered for closing). The path policy refuses `__pycache__` folders like the other code folders.
+  `bm seed-kept` skips browser pages by the contract's `browserPage` rule, as the extension does.
+- Process: the generated Python contract is two modules: `shared/contract.py` holds the data both processes read (the
+  native host imports its 1,200-line copy instead of 3,000 lines of the server's typing), and the server-only
+  `gen/contract_types.py` holds the typed boundary (payload and reply TypedDicts, the `Ask`/`AskRaw`/`ReplyFields`
+  overloads, `PAYLOAD_SCHEMAS`, `BUDGET_SAMPLES`). No behaviour change.
+- Release: the workflow publishes only a commit of main with a successful CI run (`scripts/check_release.py`, waiting
+  for a run still going), and runs `capture.test.mjs` on macOS before publishing.
+- Tests: coverage floors at the measure minus 2 (JS lines 96 and branches 90, Python 93); the page-src coverage helper
+  asks every page at once and folds late answers, at the end too, so a busy page's counts are no longer dropped. A tool
+  golden case a CHANGES.md row names must replay as the new form written for it. Python functions are held to 40
+  lines by the lint target (`scripts/lint/py_sizes.py`), and mutant IDs no longer reuse invariant IDs (M29-M32).
+
 ## 4.0.1 (2026-12-15)
 
 - Extension: an in-page call on a discarded or never-loaded tab whose turn in the one-at-a-time load queue comes after

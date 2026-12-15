@@ -6,9 +6,9 @@ from typing import Any
 from browser_manage.analysis.cleanup import find_duplicates
 from browser_manage.core.numbers import clamp
 from browser_manage.core.results import Args, Content, Failed, as_json, fail, text, text_of
+from browser_manage.gen.contract_types import CreateGroupPayload, OpenTabsPayload, TabHandlePayload
 from browser_manage.shared.contract import (HANDLE_TIMEOUT_MS, HANDLE_TIMEOUT_MS_MAX, HANDLE_TIMEOUT_MS_MIN,
-                                            OPEN_TIMEOUT_MS, OPEN_TIMEOUT_MS_MAX, OPEN_TIMEOUT_MS_MIN,
-                                            CreateGroupPayload, OpenTabsPayload, TabHandlePayload)
+                                            OPEN_TIMEOUT_MS, OPEN_TIMEOUT_MS_MAX, OPEN_TIMEOUT_MS_MIN)
 
 from .context import ToolContext, ask
 from .handles import HANDLE_RE
@@ -49,9 +49,10 @@ def create_group(args: Args, ctx: ToolContext) -> Content:
     if isinstance(tabs, Failed):
         return tabs
     for t in tabs:
-        gi = t["groupInfo"]
-        if gi and gi.get("title") == group_name:
-            added = ask(ctx, "addToGroup", {"groupId": t["groupId"], "tabIds": tab_ids}, args, expect=object)
+        gi, gid = t["groupInfo"], t.get("groupId")
+        # groupId is optional in a getTabs row (contract `int?`): a row without an int one can't be joined
+        if gi and gi.get("title") == group_name and isinstance(gid, int) and not isinstance(gid, bool):
+            added = ask(ctx, "addToGroup", {"groupId": gid, "tabIds": tab_ids}, args, expect=object)
             if isinstance(added, Failed):
                 return added
             return [text(f"Added {len(tab_ids)} tabs to existing group '{group_name}'")]

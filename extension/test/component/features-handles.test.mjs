@@ -1,5 +1,5 @@
 // Run: node extension/test/component/features-handles.test.mjs
-// features/handles.js (spec §2.1 L3) through dispatch on FakeChrome: tabHandle (browser_tab), resolveTab (a handle name
+// features/handles.js (architecture.md §2.1 L3) through dispatch on FakeChrome: tabHandle (browser_tab), resolveTab (a handle name
 // in another tool's tab_id) and the getTabs rows' `handle`. A handle's tab id counts only in the browser session that
 // bound it (HD1: the boot id in storage.session; a restart renumbers tabs, so an older id is found again by URL); the
 // default match is the URL's host + path without a trailing slash (HD2); a new url re-points a handle, keeping a match
@@ -154,6 +154,22 @@ await check('[HD4] ... the handles are written to storage (one tabHandles write 
   const writes = calls(fake, 'storage.local.set').filter(e => fake.log.indexOf(e) >= i);
   assert.deepStrictEqual(writes.map(e => e.args), [[['tabHandles']]]);
   assert.ok(!('fresh2' in fake.state.storage.local.tabHandles));
+});
+
+await check('[R7-J-5] a handle named like an Object.prototype key (`constructor`, a valid name) is no handle until made',
+  async () => {
+  const resolved = await call('resolveTab', { name: 'constructor' });
+  assert.match(String(resolved.error), /^no tab handle 'constructor' in profile /, text(resolved));
+  assert.strictEqual(resolved.handle, null, text(resolved));
+  assert.deepStrictEqual(await call('tabHandle', { op: 'forget', name: 'constructor' }),
+    { name: 'constructor', forgotten: false });
+  const got = await call('tabHandle', { op: 'get', name: 'constructor' });
+  assert.match(String(got.error), /^no tab handle 'constructor' yet: give url/, text(got));
+  const named = await call('tabHandle', { op: 'get', name: 'constructor', tabId: 9 });
+  assert.deepStrictEqual([named.tab_id, named.how], [9, 'named'], text(named));
+  assert.deepStrictEqual(await call('resolveTab', { name: 'constructor' }), { tabId: 9, how: 'bound' });
+  assert.deepStrictEqual(await call('tabHandle', { op: 'forget', name: 'constructor' }),
+    { name: 'constructor', forgotten: true });
 });
 
 finish('features-handles.test');
