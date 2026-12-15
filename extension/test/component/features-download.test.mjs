@@ -4,7 +4,8 @@
 // timeout_ms (clamped into the contract's DOWNLOAD_TIMEOUT_MS range) is one budget for finding the element and both
 // modes, so a slow find leaves the fetch only what is left and the call ends within it. DL2: the size cap is the
 // contract's DOWNLOAD_MAX_BYTES in both modes (the page function is handed it, the worker applies it), and the
-// extension never fetches a blob: URL, however the URL was given (it exists only inside the page that made it).
+// extension never fetches a blob: URL, however the URL was given (it exists only inside the page that made it); a body
+// without a Content-Length is read only up to the cap [R6-JS-4].
 import assert from 'node:assert';
 import {
   DOWNLOAD_MAX_BYTES, DOWNLOAD_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS_MIN, DOWNLOAD_TIMEOUT_MS_MAX,
@@ -113,6 +114,35 @@ await check('[DL2] extension mode: a Content-Length over the contract\'s cap is 
   } finally {
     delete world.page;
     delete world.fetch;
+  }
+});
+
+await check('[R6-JS-4] [DL2] extension mode: a body over the cap without a Content-Length is read only up to the cap', async () => {
+  const url = 'https://files.example/stream.bin';
+  const CHUNK = 1024 * 1024;
+  const chunk = new Uint8Array(CHUNK);
+  const total = DOWNLOAD_MAX_BYTES + 16 * CHUNK;
+  let pulled = 0;
+  const body = new ReadableStream({
+    pull(c) {
+      if (pulled >= total) { c.close(); return; }
+      pulled += CHUNK;
+      c.enqueue(chunk);
+    },
+  }, { highWaterMark: 0 });
+  const fakeFetch = globalThis.fetch;
+  world.page = PAGE_FAILS;
+  globalThis.fetch = async u => (String(u) === url
+    ? new Response(body, { status: 200, headers: { 'content-type': 'application/octet-stream' } }) : fakeFetch(u));
+  try {
+    const r = await call('download', { tabId: 9, url });
+    const read = Math.ceil((DOWNLOAD_MAX_BYTES + 1) / CHUNK) * CHUNK;
+    assert.strictEqual(text(r), text({ error: `${url} is over ${read} bytes (no Content-Length said so: the read stopped `
+      + `there), over the ${MB_CAP} MB limit; nothing written`, status: 200 }));
+    assert.ok(pulled <= read + CHUNK, `read ${pulled} bytes of a ${total}-byte body`);
+  } finally {
+    globalThis.fetch = fakeFetch;
+    delete world.page;
   }
 });
 

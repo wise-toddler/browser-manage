@@ -92,7 +92,9 @@ function finish(v, mode, url) {
   }
   if (v.tooBig) {
     const cap = Math.floor(DOWNLOAD_MAX_BYTES / (MIB / TENTHS)) / TENTHS;
-    return fail(`${url} is ${v.tooBig} bytes, over the ${cap} MB limit; nothing written`, { status: v.status });
+    const size = v.cut ? `over ${v.tooBig} bytes (no Content-Length said so: the read stopped there)`
+      : `${v.tooBig} bytes`;
+    return fail(`${url} is ${size}, over the ${cap} MB limit; nothing written`, { status: v.status });
   }
   return {
     status: v.status, mime: v.mime, url: v.url || url, disposition: v.disposition || null, bytes: v.bytes, b64: v.b64,
@@ -196,9 +198,39 @@ async function fetchBytes(url, ms) {
   }
   const len = Number(r.headers.get('content-length'));
   if (len > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: len }, 'extension', url);
-  const bytes = new Uint8Array(await r.arrayBuffer());
+  const bytes = await readCapped(r);
+  if (typeof bytes === 'number') return finish({ ...head, tooBig: bytes, cut: true }, 'extension', url);
   if (bytes.length > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: bytes.length }, 'extension', url);
   return finish({ ...head, bytes: bytes.length, b64: toBase64(bytes) }, 'extension', url);
+}
+
+/**
+ * A response's body, read as it arrives: the bytes, or how many were read when they passed DOWNLOAD_MAX_BYTES (the
+ * read stops there, so a big body without a Content-Length, or with a wrong one, is never held whole in the worker).
+ * @param {Response} r
+ * @returns {Promise<Uint8Array | number>}
+ */
+async function readCapped(r) {
+  if (!r.body) return new Uint8Array(await r.arrayBuffer()); // a body-less answer (204, 304)
+  const reader = r.body.getReader();
+  /** @type {Uint8Array[]} */
+  const chunks = [];
+  let n = 0;
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    n += next.value.length;
+    if (n > DOWNLOAD_MAX_BYTES) {
+      reader.cancel().catch(() => {}); // swallow: the answer is already decided; the connection just closes
+      return n;
+    }
+    chunks.push(next.value);
+  }
+  const bytes = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.length;
+  }
+  return bytes;
 }
 
 /**
