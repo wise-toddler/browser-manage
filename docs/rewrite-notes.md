@@ -1141,8 +1141,9 @@ Types only: every tool and extension golden replays as before. Choices where the
   wire boundary stays where it was: dispatch hands the payload as it came off the port (`Handler`'s `any`, documented)
   to that handler. Helpers several callers share take structural types derived from the contract (`services/report.js`
   `Call` is a `Pick` of the upload payload's change-report keys; `services/targets.js` `Query` a generic bound).
-  `features/action/validate.js` `Query` is the payload after `normalizeAction`. Two reads keep a narrowing cast for a
-  key validation already checked (`navigate`'s url, `type`'s text).
+  `features/action/validate.js` `Query` is the payload after `normalizeAction`. Three reads keep a narrowing cast for a
+  value already checked: `navigate`'s url and `type`'s text (validation), and dispatch's `payload.tabId` (`inPageCall`
+  checked it is a number).
 - **Python**: `ask`/`ask_raw`/`reply_fields` are the implementations bound to `Ask`/`AskRaw`/`ReplyFields`, so a payload
   built inline or as an annotated `<Action>Payload` is checked key by key. Replies are typed only half way: `ask`
   returns the extension's whole reply as it came (`dict[str, Any]`, or the `expect` type), and a typed `<Action>Reply`
