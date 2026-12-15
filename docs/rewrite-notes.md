@@ -1117,3 +1117,13 @@ Choices WS-C made where the round-6 findings left one open; v4.0.0's behaviour i
 - **Docs**: architecture.md's §0, §4.8, §5 and §6 are above ("Design history"), with stubs left under the same numbers
   because tests and CHANGES.md cite them; `features/debug.js`'s row (and mutants M14a–c) follow WS-A's split at
   integration. The ESLint owner rule for `popup/` (WS-A's text) was not received: the coordinator applies it.
+- **After the cross-review (xreview-r6-proc)**, kept as they are:
+  - R3: `--only-touched` picks a mutant by its own file, tests, entry, generator and harness, not by everything its
+    verdict depends on: a contract/limits.json edit that changes how a mutant's code behaves picks none. The PR job is
+    advisory; the weekly run and the release run every mutant, so such a survivor still stops the release.
+  - R4: when TMPDIR isn't under HOME, the Python tests' scratch dir is `$HOME/bm-test.XXXXXX`, removed by test.sh's
+    EXIT trap; a run killed with SIGKILL (mutate.py's subprocess timeout) leaves it behind, to delete by hand.
+  - Page coverage takes go over HTTP to one helper per Chrome (a second CDP client's coverage stop would stop it for
+    every client of a page), whose url the bridge passes to a test's child processes in BM_PAGE_COVERAGE_TAKE. A take
+    stops waiting for a page after 2 s, but folds the page's answer when it comes: Chrome resets the counts as it
+    answers, so a dropped late answer was that page's coverage lost (why parity's DOM key cases read "never run").
