@@ -3,6 +3,7 @@
 # BASE's ipc.send_extension_command, send_to_entry and _after_timeout, with the clock, the run dir and the socket
 # factory injected; every text and flag is BASE's. WS5's app.py builds one and hands it to the tools as ToolContext.ext
 import os
+import stat
 import uuid
 from typing import Any
 
@@ -49,6 +50,17 @@ def host_gone(what: str, action: str, payload: dict[str, Any]) -> dict[str, Any]
     safe = safe_to_resend(action, payload)
     advice = "retry in a few seconds" if safe else "check the page before retrying: the action may have run"
     return {"error": f"{what} (it restarts on an extension reload); {advice}", "retryable": safe}
+
+
+def folder_error(folder: str) -> str | None:
+    """Why a socket's folder can't be trusted (not this user's own real dir, or others may change it), else None."""
+    # Only this user may add, swap or remove the folder's entries, so the socket checked is the one connected to
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        return "its folder is not a directory owned by this user"
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return "its folder can be changed by other users"
+    return None
 
 
 def decode_reply(line: bytes) -> Any:
@@ -102,7 +114,10 @@ class ExtensionClient:
         if not sock:
             return host_down(entry)
         try:
-            # The request carries page scripts and the reply page data: only to a socket this user's host made (TR7)
+            # The request carries page scripts and the reply page data: only to a socket this user's host made (TR7), in
+            # a folder only this user can change (the host's 0700 run dir or /tmp fallback)
+            if (why := folder_error(os.path.dirname(sock) or ".")):
+                return {"error": f"refusing to connect to {sock}: {why}", "retryable": False}
             if os.stat(sock).st_uid != os.getuid():
                 return {"error": f"refusing to connect to {sock}: it belongs to another user", "retryable": False}
         except FileNotFoundError:

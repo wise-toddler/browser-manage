@@ -393,6 +393,36 @@ def check_socket_owner() -> None:
     print("PASS [TR7] another user's socket: refused with BASE's text, no connection made")
 
 
+def check_socket_folder() -> None:
+    """[TR7] [R6-PY-S2] a socket whose folder others may change, or that isn't this user's own real directory, is refused before connecting."""
+    def folder(mode: int) -> str:
+        """A new folder in the run dir with this mode."""
+        d = tempfile.mkdtemp(prefix="f", dir=RUN)
+        os.chmod(d, mode)
+        return d
+    real = folder(0o700)
+    link = os.path.join(RUN, "lnk")
+    os.symlink(real, link)
+    cases = [(folder(0o770), "its folder can be changed by other users"), (folder(0o702), "its folder can be changed by other users"),
+             (link, "its folder is not a directory owned by this user"), (real, "its folder is not a directory owned by this user")]
+    for i, (d, why) in enumerate(cases):
+        sock = sock_file(os.path.join(d, f"edge-f{i}.sock")) if d != link else os.path.join(link, f"edge-f{i}.sock")
+        if d == link:
+            sock_file(os.path.join(real, f"edge-f{i}.sock"))
+        work = entry(f"f{i}", "work", sock=sock)
+        clock, net, c = world([work])
+        net.host(sock, {"getTabs": [TABS]})
+        with foreign(real) if i == 3 else contextlib.nullcontext():
+            same(call(c, "getTabs"), failure(f"refusing to connect to {sock}: {why}", retryable=False))
+        assert net.exchanges == [] and net.sockets == 0, (d, net.exchanges, net.sockets)
+    # The same socket in its own 0700 folder of this user is used
+    work = entry("f3", "work", sock=os.path.join(real, "edge-f3.sock"))
+    clock, net, c = world([work])
+    net.host(work["sock"], {"getTabs": [TABS]})
+    same(call(c, "getTabs"), Ok(TABS))
+    print("PASS [TR7] [R6-PY-S2] a socket in a group/other-writable, symlinked or foreign folder is refused (no connection); in a 0700 one of ours it's used")
+
+
 def check_request_too_large() -> None:
     """[TR6] a request whose line passes 1 MiB is refused before connecting (the browser would drop the port); one under it goes."""
     work = entry("a1", "work")
@@ -717,7 +747,7 @@ def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
     checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_wrong_typed_entries, check_corrupt_registry, check_deep_registry,
-              check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner,
+              check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner, check_socket_folder,
               check_request_too_large, check_one_deadline, check_reply_still_arriving, check_newline_in_chunks, check_os_errors,
               check_bad_replies, check_wire_goldens, check_unsafe_never_resent, check_safe_unless_clear,
               check_resend_within_after_timeout, check_recovery_bounded, check_budget_used, check_skew_hint,
