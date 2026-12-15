@@ -19,6 +19,9 @@ from browser_manage.shared.contract import ActionName
 
 from .recordings import Recordings
 
+# What an extension call answers once its tool call was cancelled (nothing sent): retryable, nothing was done
+CANCELLED = "cancelled: the call was cancelled or the session ended"
+
 
 @dataclass
 class ToolContext:
@@ -29,8 +32,9 @@ class ToolContext:
     files: RunDirFiles
     prs: PrStatus = field(default_factory=PrStatus)
     recordings: Recordings = field(default_factory=Recordings)
-    # Set when the call was cancelled or the session ended (app.py gives each call its own): a handler that makes
-    # several extension calls checks it between them (browser_batch's steps, browser_wait_for's slices)
+    # Set when the call was cancelled or the session ended (app.py gives each call its own): ask/ask_raw then send
+    # nothing more, and a handler that makes several extension calls checks it between them (browser_batch's steps,
+    # browser_wait_for's slices)
     cancelled: threading.Event = field(default_factory=threading.Event)
 
 
@@ -47,7 +51,11 @@ def connected(ctx: ToolContext) -> list[ProfileInfo]:
 
 def _ask_raw(ctx: ToolContext, action: ActionName, payload: Mapping[str, Any], args: Mapping[str, Any], *,
              extra_s: float = 0) -> Reply:
-    """One extension call with the call's profile: Ok(value) or ExtFailure, as the port answered."""
+    """One extension call with the call's profile: Ok(value) or ExtFailure as the port answered (cancelled: none)."""
+    # The one funnel: a cancelled call (its client went away, or the session ended) makes no further extension call,
+    # so every handler that makes several (Sheets cells, tiles, learning reads, grouping) stops at its next one
+    if ctx.cancelled.is_set():
+        return ExtFailure(CANCELLED, {"retryable": True})
     return ctx.ext.call(action, payload, profile=profile_of(args), extra_s=extra_s)
 
 

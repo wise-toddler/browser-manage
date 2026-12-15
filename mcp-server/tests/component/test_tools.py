@@ -262,6 +262,38 @@ def check_sheets_read_back_rules() -> None:
     print("PASS [tool] Sheets read-back: formulas, ' text, numbers with commas, gviz error answers and quoted CSV as BASE")
 
 
+def check_cancelled_calls_stop() -> None:
+    """[R7-P-2] a call whose cancel flag is set makes no further extension call (retryable 'cancelled'): Sheets cells, a report's learning reads, grouping."""
+    sheet = Sheet()
+    ctx = kit.make_ctx(None)
+
+    def cancel_then(answer: Any) -> Any:
+        """An answer that cancels the call meanwhile (its client went away, or the session ended)."""
+        def reply(p: dict[str, Any]) -> Any:
+            ctx.cancelled.set()
+            return answer(p) if callable(answer) else answer
+        return reply
+    # Cancelled while the first cell's first step (Escape) runs: nothing more is typed, no cell lands
+    ext = kit.fake(("getTabs", [tab(5, "https://docs.google.com/spreadsheets/d/SHEET_1/edit#gid=7")]), ("action", cancel_then(sheet.action)),
+                   ("runScript", sheet.script))
+    ctx.ext = ext
+    out = kit.run_tool("browser_sheets_write", {"tab_id": 5, "cells": {f"A{i}": f"v{i}" for i in range(1, 21)}, "profile": "work"}, ctx)
+    assert [c.action for c in ext.calls].count("action") == 1 and sheet.cells == {} and isinstance(out, kit.Failed), ext.call_log
+    assert kit.golden.content_json(out) == ["Error: cancelled: the call was cancelled or the session ended"], out
+    for tool, args, first in (("browser_tab_report", {"kind": "cleanup"}, ("getTabs", [tab(1, "https://a.example.com/")])),
+                              ("browser_open_tabs", {"urls": ["https://a.example.com/"], "group": "g"}, ("openTabs", {"opened": 1, "tabIds": [21]}))):
+        ext = kit.fake((first[0], cancel_then(first[1])), *LEARNING, ("getTabs", []), ("createGroup", {"ok": True}))
+        ctx.ext = ext
+        ctx.cancelled.clear()
+        out = kit.run_tool(tool, {**args, "profile": "work"}, ctx)
+        assert [c.action for c in ext.calls] == [first[0]], (tool, ext.call_log, out)
+    assert kit.golden.content_json(out)[-1] == '{"retryable": false, "opened_tab_ids": [21]}', out
+    out = kit.run_tool("browser_get_tabs_ext", {"profile": "work"}, ctx)
+    assert kit.golden.content_json(out) == ["Error: cancelled: the call was cancelled or the session ended", '{"retryable": true}'], out
+    print("PASS [R7-P-2] once cancelled, Sheets types no further cell, a cleanup report reads no learning data and open_tabs groups nothing: "
+          "the next extension call answers a retryable 'cancelled' without being sent")
+
+
 def waiting(ms: int) -> dict[str, Any]:
     """A waitFor slice that timed out."""
     return {"error": f"timed out after {ms}ms waiting for selector #a", "last": {"found": 0}, "elapsedMs": ms}
@@ -359,7 +391,7 @@ def main() -> None:
                check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma,
-               check_download_folder_names)
+               check_download_folder_names, check_cancelled_calls_stop)
 
 
 if __name__ == "__main__":
