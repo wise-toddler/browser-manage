@@ -12,6 +12,12 @@ export const PROTOCOL = WIRE_PROTOCOL;
 // connectNative itself threw (no host manifest, a bad name): try again after this long
 const CONNECT_RETRY_MS = 5000;
 const MIB = 1024 * 1024;
+// UTF-8 bytes per UTF-16 code unit: at most 3 (a surrogate pair is 4 bytes for 2 units); 2 from U+0080, 3 from U+0800
+const UTF8_MAX_PER_UNIT = 3;
+const TWO_BYTES_FROM = 0x80;
+const THREE_BYTES_FROM = 0x800;
+const SURROGATE_FIRST = 0xd800;
+const SURROGATE_LAST = 0xdfff;
 
 /** @typedef {{ source: 'native' }} NativeCtx */
 /** @typedef {(action: string, payload: object, ctx: NativeCtx) => Promise<unknown>} OnCall */
@@ -45,7 +51,10 @@ let identifying = false;
 export function sizedReply(id, result, max = NATIVE_REPLY_MAX) {
   let size;
   try {
-    size = new Blob([JSON.stringify({ id, result })]).size;
+    // Encoded once here (postMessage encodes it again): no UTF-8 copy to measure it, and the bytes are counted only
+    // when 3 per code unit could pass the cap
+    const json = JSON.stringify({ id, result });
+    size = json.length * UTF8_MAX_PER_UNIT <= max ? json.length : utf8Bytes(json);
   } catch (e) {
     // swallow: answered as an error reply below. A BigInt or a cycle (TypeError) is not JSON at all, whatever its size;
     // only a RangeError means too big to encode
@@ -60,6 +69,21 @@ export function sizedReply(id, result, max = NATIVE_REPLY_MAX) {
   const error = `the answer is ${what}, over the 64 MB one native message can carry: narrow it (a smaller selection or `
     + 'filter) or split it';
   return { id, result: { error } };
+}
+
+/**
+ * How many bytes UTF-8 takes for s, counted without encoding it. JSON.stringify's output has no lone surrogate: a pair
+ * counts 2 + 2.
+ * @param {string} s
+ */
+function utf8Bytes(s) {
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < TWO_BYTES_FROM) continue;
+    n += c < THREE_BYTES_FROM || (c >= SURROGATE_FIRST && c <= SURROGATE_LAST) ? 1 : 2;
+  }
+  return n;
 }
 
 /**

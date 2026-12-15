@@ -164,6 +164,25 @@ await check('[N3] a reply up to the native cap goes as is; one byte over gets BA
   assert.deepStrictEqual(native.sizedReply('s1-2', small), { id: 's1-2', result: small });
 });
 
+await check('[R6-JS-13] [N3] a reply is sized without a second encoded copy of it (no Blob, no TextEncoder)', async () => {
+  const { native } = await setup();
+  const overhead = Buffer.byteLength(JSON.stringify({ id: 7, result: '' }));
+  const made = [];
+  const { Blob: RealBlob, TextEncoder: RealEncoder } = globalThis;
+  globalThis.Blob = class extends RealBlob { constructor(...a) { made.push('Blob'); super(...a); } };
+  globalThis.TextEncoder = class extends RealEncoder { constructor() { made.push('TextEncoder'); super(); } };
+  try {
+    assert.strictEqual(native.sizedReply(7, 'small').result, 'small');
+    // Near the cap, in two- and four-byte characters: still counted exactly, still no copy
+    const near = '€'.repeat(Math.floor((NATIVE_REPLY_MAX - overhead) / 3));
+    assert.strictEqual(native.sizedReply(7, near).result, near);
+    assert.ok(native.sizedReply(7, `${near}😀`).result.error?.startsWith('the answer is 64 MB'));
+  } finally {
+    Object.assign(globalThis, { Blob: RealBlob, TextEncoder: RealEncoder });
+  }
+  assert.deepStrictEqual(made, [], 'sizing a reply made an encoded copy of it');
+});
+
 await check('[N3] a reply that isn\'t JSON (BigInt, a cycle) gets BASE\'s encode error, also through the port', async () => {
   const { ports, native } = await setup();
   const cyclic = { a: 1 };
