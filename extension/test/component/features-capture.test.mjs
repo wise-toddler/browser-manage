@@ -7,7 +7,8 @@
 // extension captures one tile per call. CP2: an offscreen capture saves the page's scroll positions first and puts
 // them back on every path (success, crop missing or too big, a tile past the page, a failing layout read or capture),
 // warns when the restore itself failed, and leaves no emulation override behind; the on-screen path touches neither.
-// Two offscreen captures of one tab never interleave their save and restore (the page holds one saved set) [R7-J-md6].
+// Two offscreen captures of one tab never interleave their save and restore (the page holds one saved set) [R7-J-md6];
+// one that waited OFFSCREEN_SHOT_MS for its turn is refused (retryable) instead of capturing that late.
 import assert from 'node:assert';
 import {
   CDP_MS, FULL_PAGE_MAX_HEIGHT, MAX_AREA_PX, MAX_CLIP_OFFSET, MAX_SIDE_PX, OFFSCREEN_SHOT_MS,
@@ -378,6 +379,27 @@ await check('[CP2] [R7-J-md6] two offscreen captures of one tab at once run one 
   }
   assert.deepStrictEqual(answers.map(r => typeof r.data), ['string', 'string'], text(answers).slice(0, 300));
   assert.deepStrictEqual(saves(i), ['saveScroll', 'restoreScroll', 'saveScroll', 'restoreScroll']);
+});
+
+await check('[CP2] [R7-J-md6] a capture that waited OFFSCREEN_SHOT_MS for an earlier one of its tab is refused, '
+  + 'retryable, without touching the page', async () => {
+  const i = fake.log.length;
+  fake.hold('Page.captureScreenshot');
+  let first, second, took;
+  try {
+    first = call('screenshot', { tabId: 6 });
+    await sleep(50);
+    const t0 = Date.now();
+    second = await call('screenshot', { tabId: 6, selector: '#hero' });
+    took = Date.now() - t0;
+  } finally {
+    fake.release('Page.captureScreenshot');
+  }
+  await first;
+  assert.deepStrictEqual(second, { error: `another capture of this tab is running (waited ${OFFSCREEN_SHOT_MS}ms for `
+    + 'it); nothing captured: call it again', retryable: true });
+  assert.ok(took >= OFFSCREEN_SHOT_MS && took < OFFSCREEN_SHOT_MS + 1000, `answered after ${took}ms`);
+  assert.deepStrictEqual(saves(i), ['saveScroll', 'restoreScroll'], 'the refused capture touched the page\'s scroll');
 });
 
 finish('features-capture.test');
