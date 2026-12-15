@@ -1366,3 +1366,6 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   R1: the CT7 check also pins the data module's TypedDicts to the 11 shapes (and their `_<Name>Required` bases) and
   forbids `overload`, `Protocol` and `TypeVar` in it; proven on regenerated copies with an extra TypedDict and with a
   TypeVar plus `@overload` (both passed before).
+  R2: test_release_gate.py reads release.yml and fails when publish doesn't need provenance, checks and capture-macos,
+  or when provenance stops running both checks or capture-macos stops running capture.test (no YAML library: the
+  jobs are split at their two-space keys).

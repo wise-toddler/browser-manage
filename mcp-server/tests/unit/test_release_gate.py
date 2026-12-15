@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import traceback
 from collections.abc import Sequence
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import check_release  # noqa: E402
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
+RELEASE_YML = os.path.join(ROOT, ".github", "workflows", "release.yml")
 
 
 class Fake:
@@ -113,6 +115,42 @@ def check_ci_waits_for_a_run() -> None:
     print(f"PASS [R7-T-4] CI: a run of the commit still to appear is waited for, up to {check_release.APPEAR_S:g} s, then it fails")
 
 
+def jobs(text: str) -> dict[str, str]:
+    """A workflow's jobs: name -> the job's lines (the YAML under `jobs:` split at two-space keys; no YAML library here)."""
+    body = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([A-Za-z0-9_-]+):\s*$", body, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def needs(job: str) -> set[str]:
+    """The jobs a job's `needs:` names (one name, or a [flow list])."""
+    m = re.search(r"^    needs:\s*\[?([^\]\n]*)\]?\s*$", job, flags=re.M)
+    return {n.strip() for n in m[1].split(",") if n.strip()} if m else set()
+
+
+def wiring_problems(text: str) -> list[str]:
+    """What is missing from release.yml's wiring of the gate: publish after all three jobs, each running its check."""
+    js = jobs(text)
+    out = [f"no {j} job" for j in ("provenance", "checks", "capture-macos", "publish") if j not in js]
+    out += [f"publish doesn't need {j}" for j in ("provenance", "checks", "capture-macos") if j not in needs(js.get("publish", ""))]
+    for job, step in (("provenance", 'scripts/check_release.py on-main "$GITHUB_SHA"'), ("provenance", 'scripts/check_release.py ci "$GITHUB_SHA"'),
+                      ("capture-macos", "ONLY_TESTS: capture.test.mjs"), ("capture-macos", "run: scripts/test.sh chrome")):
+        if step not in js.get(job, ""):
+            out.append(f"{job} doesn't run `{step}`")
+    return out
+
+
+def check_release_wiring() -> None:
+    """[R7-T-4] release.yml publishes only after provenance, checks and capture-macos, and those run the gate and capture.test."""
+    with open(RELEASE_YML, encoding="utf-8") as f:
+        text = f.read()
+    assert not wiring_problems(text), wiring_problems(text)
+    assert wiring_problems(text.replace("needs: [provenance, checks, capture-macos]", "needs: [checks, capture-macos]"))
+    assert wiring_problems(text.replace('check_release.py ci "$GITHUB_SHA"', 'check_release.py on-main "$GITHUB_SHA"'))
+    print("PASS [R7-T-4] release.yml: publish needs provenance, checks and capture-macos; provenance runs on-main and ci; "
+          "capture-macos runs capture.test")
+
+
 def check_usage() -> None:
     """[R7-T-4] a wrong command line is a usage error (2), never a pass."""
     with contextlib.redirect_stderr(io.StringIO()):
@@ -124,7 +162,8 @@ def check_usage() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_on_main, check_ci_verdicts, check_ci_own_tree_only, check_ci_waits, check_ci_waits_for_a_run, check_usage):
+    for check in (check_on_main, check_ci_verdicts, check_ci_own_tree_only, check_ci_waits, check_ci_waits_for_a_run, check_release_wiring,
+                  check_usage):
         try:
             check()
         except Exception:
