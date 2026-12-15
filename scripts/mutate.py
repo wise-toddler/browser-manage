@@ -8,8 +8,8 @@
 #   `scripts/test.sh <target>` with ONLY_TESTS=<its tests>, restore. The worktree itself is never written. Exit 0 when
 #   every mutant was killed, 1 when one survived, its baseline was red or its text isn't in the code once, 2 on a usage
 #   error or an unreadable mutants.json.
-#   --check: only check mutants.json against the tree (each text found exactly once, ids unique, known targets); runs
-#   nothing (scripts/test.sh lint).
+#   --check: only check mutants.json against the tree (each text found exactly once, ids unique, known targets, every
+#   test file there); runs nothing (scripts/test.sh lint).
 #   --only-touched BASE (CI, on a pull request): only the mutants a change since BASE (a git ref; the diff from where
 #   the tree forked from it, uncommitted and new files included) touches: one whose file, `more` files or tests
 #   changed, whose mutants.json entry is new or changed, whose sources a changed generator writes from, or whose
@@ -62,13 +62,15 @@ def edits(m: dict[str, Any]) -> list[tuple[str, str, str]]:
 
 
 def problems(mutants: list[dict[str, Any]], root: str = ROOT) -> list[str]:
-    """What is wrong with the list against the tree at root: repeated ids, unknown targets, texts not found once."""
+    """What is wrong with the list against the tree at root: repeated ids, unknown targets, missing tests, texts."""
     out = []
     ids = [m["id"] for m in mutants]
     out += [f"{i}: id used twice" for i in sorted({i for i in ids if ids.count(i) > 1})]
     for m in mutants:
         if m["target"] not in TARGETS or not m["tests"]:
             out.append(f"{m['id']}: target must be one of {', '.join(TARGETS)}, with tests")
+        # A test renamed or moved away would leave the mutant's baseline red only when it runs (weekly, at release)
+        out += [f"{m['id']}: test {t} doesn't exist" for t in m["tests"] if not os.path.isfile(os.path.join(root, t))]
         for path, find, _ in edits(m):
             try:
                 with open(os.path.join(root, path), encoding="utf-8") as f:
@@ -194,16 +196,17 @@ def run_all(mutants: list[dict[str, Any]], copy: str) -> list[tuple[str, str, st
     return results
 
 
-def git(*args: str) -> str:
-    """A git command's output in the checkout."""
-    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+def git(*args: str, root: str = ROOT) -> str:
+    """A git command's output in the checkout at root."""
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
 
 
-def changed_since(base: str) -> set[str]:
+def changed_since(base: str, root: str = ROOT) -> set[str]:
     """The files changed since the tree forked from base: committed, uncommitted and new (untracked, not ignored)."""
-    fork = git("merge-base", base, "HEAD").strip()
-    new = git("ls-files", "-o", "--exclude-standard").splitlines()
-    return set(filter(None, git("diff", "--name-only", fork).splitlines() + new))
+    fork = git("merge-base", base, "HEAD", root=root).strip()
+    new = git("ls-files", "-o", "--exclude-standard", root=root).splitlines()
+    # --no-renames: a rename is its old path deleted and its new one added, so a mutant naming either is touched
+    return set(filter(None, git("diff", "--name-only", "--no-renames", fork, root=root).splitlines() + new))
 
 
 def base_mutants(base: str) -> dict[str, dict[str, Any]]:

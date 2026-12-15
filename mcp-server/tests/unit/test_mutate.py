@@ -4,8 +4,12 @@
 # one: a mutant is touched by a change to its file (or its `more` files), its tests, its mutants.json entry, the
 # generator that writes from its sources, or its target's harness; the selection is a pure function of the changed
 # paths and the base entries (why_touched), checked here on the real mutants.json.
+import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,10 +54,57 @@ def check_entry_generator_harness() -> None:
           "mutate.py and test.sh touch all")
 
 
+def run_git(root: str, *args: str) -> str:
+    """A git command in a throwaway repo (its own author, no hooks)."""
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", *args],
+                          cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+def check_rename_is_delete_and_add() -> None:
+    """[R6-B3] a renamed (or moved) file counts as its old path deleted and its new one added: a mutant naming either is touched."""
+    root = tempfile.mkdtemp(prefix="bm-mut-git-")
+    try:
+        run_git(root, "init", "-q")
+        os.makedirs(os.path.join(root, "t"))
+        with open(os.path.join(root, "t", "test_store.py"), "w", encoding="utf-8") as f:
+            f.write("print('a test with enough lines to be found as a rename')\n" * 20)
+        run_git(root, "add", "-A")
+        run_git(root, "commit", "-q", "-m", "base")
+        base = run_git(root, "rev-parse", "HEAD").strip()
+        run_git(root, "mv", "t/test_store.py", "t/test_store_x.py")
+        run_git(root, "commit", "-q", "-m", "rename")
+        changed = mutate.changed_since(base, root=root)
+        assert {"t/test_store.py", "t/test_store_x.py"} <= changed, changed
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    print("PASS [R6-B3] --only-touched sees a renamed file as its old path and its new one")
+
+
+def check_missing_test_is_a_problem() -> None:
+    """[R6-B3] mutate.py --check (problems) refuses a mutant whose test file doesn't exist, as after a rename."""
+    root = tempfile.mkdtemp(prefix="bm-mut-check-")
+    try:
+        m = {"id": "Z1", "row": "probe", "file": "src.py", "find": "x = 1", "replace": "x = 2", "target": "py",
+             "tests": ["tests/test_gone.py"]}
+        with open(os.path.join(root, "src.py"), "w", encoding="utf-8") as f:
+            f.write("x = 1\n")
+        found = mutate.problems([m], root)
+        assert any("tests/test_gone.py" in p for p in found), found
+        os.makedirs(os.path.join(root, "tests"))
+        with open(os.path.join(root, "tests", "test_gone.py"), "w", encoding="utf-8") as f:
+            f.write(json.dumps("a test") + "\n")
+        assert mutate.problems([m], root) == [], mutate.problems([m], root)
+        assert mutate.problems(MUTANTS, ROOT) == [], "mutants.json has a problem in the tree"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    print("PASS [R6-B3] a mutant whose test file is missing is a problem for --check; every mutant's tests exist here")
+
+
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_own_files_and_tests, check_entry_generator_harness):
+    for check in (check_own_files_and_tests, check_entry_generator_harness, check_rename_is_delete_and_add,
+                  check_missing_test_is_a_problem):
         try:
             check()
         except Exception:
