@@ -300,6 +300,23 @@ def check_corrupt_registry() -> None:
     print("PASS [TR1] missing, non-JSON or non-object registry: no profiles, 'not found' with none active")
 
 
+def check_deep_registry() -> None:
+    """[TR1] [R6-PY-E4] a registry nested past json's recursion limit means no profiles, not a RecursionError on every call."""
+    deep = b'{"edge-a1": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    try:
+        json.loads(deep)
+    except RecursionError:
+        pass
+    else:
+        print(f"PASS [TR1] [R6-PY-E4] Python {sys.version.split()[0]} decodes a 100000-deep registry: nothing to recover from")
+        return
+    clock, net, c = world(deep)
+    assert c.profiles() == [], c.profiles()
+    same(call(c, "getTabs", profile="work"), failure("Profile 'work' not found. Active: []"))
+    assert net.exchanges == []
+    print("PASS [TR1] [R6-PY-E4] a 100000-deep registry: no profiles, 'not found' with none active, no RecursionError")
+
+
 def check_stale_entries() -> None:
     """[TR1] a stale entry counts only while its host still runs and answers a ping now (after a sleep); else it is skipped."""
     old = NOW - C.STALE_ENTRY_S - 1
@@ -699,7 +716,7 @@ def check_skew_hint() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_wrong_typed_entries, check_corrupt_registry,
+    checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_wrong_typed_entries, check_corrupt_registry, check_deep_registry,
               check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner,
               check_request_too_large, check_one_deadline, check_reply_still_arriving, check_newline_in_chunks, check_os_errors,
               check_bad_replies, check_wire_goldens, check_unsafe_never_resent, check_safe_unless_clear,

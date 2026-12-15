@@ -451,6 +451,28 @@ def check_registry_concurrent() -> None:
     print("PASS [H10] 4 processes x 25 concurrent puts: all 100 entries kept")
 
 
+def check_registry_deep() -> None:
+    """[H10] [R6-PY-E4] a registry nested past json's recursion limit reads as corrupt ({}), and the next put rewrites it whole."""
+    d = tempfile.mkdtemp(prefix="g", dir=TMP)
+    path = os.path.join(d, "tab-manager-registry.json")
+    deep = b'{"e-a": ' + b"[" * DEEP + b"]" * DEEP + b"}"
+    try:
+        json.loads(deep)
+    except RecursionError:
+        pass
+    else:
+        print(f"PASS [H10] [R6-PY-E4] Python {sys.version.split()[0]} decodes a {DEEP}-deep registry: nothing to recover from")
+        return
+    with open(path, "wb") as f:
+        f.write(deep)
+    reg = RegistryFile(path)
+    a = {"browser": "e", "profile": "c", "name": None, "sock": "/s", "pid": 11, "last_seen": 1.0}
+    assert reg.read() == {} and reg.entries() == {}
+    reg.put("e-c", a)
+    assert reg.read() == {"e-c": a}
+    print(f"PASS [H10] [R6-PY-E4] a {DEEP}-deep registry reads as {{}} (no RecursionError) and the next put rewrites it")
+
+
 # ---------------------------------------------------------------- Listener
 
 def check_listener() -> None:
@@ -707,7 +729,7 @@ def main() -> None:
     cwd = os.getcwd()
     os.chdir(TMP)
     checks = (check_link_frames, check_link_deep_nesting, check_unrelayable_reply, check_link_corrupt_length, check_link_send_cap, check_link_epipe_eof, check_hub_bad_lines,
-              check_hub_long_line, check_hub_slow_reader, check_hub_accept_failure, check_pending, check_registry,
+              check_hub_long_line, check_hub_slow_reader, check_hub_accept_failure, check_pending, check_registry, check_registry_deep,
               check_registry_concurrent, check_listener, check_listener_device, check_log_no_forged_lines, check_host_identify, check_host_fallback, check_host_late_and_heartbeat,
               check_host_clocks,
               check_log)

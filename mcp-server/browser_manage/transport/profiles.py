@@ -25,7 +25,8 @@ def read_registry(path: str) -> list[ProfileEntry]:
             if os.fstat(f.fileno()).st_uid != os.getuid():
                 return []
             registry = json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # Missing, unreadable, not JSON, or nested past json's limit: no profiles (hosts rewrite it on their next pong)
         return []
     if not isinstance(registry, dict):
         return []
