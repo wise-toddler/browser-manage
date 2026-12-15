@@ -25,3 +25,8 @@ def match(profile: str, active: list[ProfileInfo]) -> list[ProfileInfo]:
         return named
     exact = [e for e in active if key(e).lower() == needle]
     return exact or [e for e in active if needle in key(e).lower()]
+
+
+def no_profile(active: list[ProfileInfo]) -> str:
+    """BASE's refusal of a call that names no profile, listing the live ones by label (no default: never a guess)."""
+    return f"no profile given: pass profile (--profile=...), one of {[label(e) for e in active]}"

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import cast
 
 from browser_manage.core.clock import Clock
-from browser_manage.core.profiles import key, label, match
+from browser_manage.core.profiles import key, label, match, no_profile
 from browser_manage.core.reply import ProfileInfo
 from browser_manage.shared import runtime
 from browser_manage.shared.contract import STALE_ENTRY_S
@@ -67,8 +67,7 @@ def resolve(profile: str | None, entries: list[ProfileEntry], clock: Clock, aliv
     # extension hangs slows the calls naming it, not every call. Errors list every live profile
     if not profile:
         # No default: with several profiles a guess acts on the wrong browser
-        live = active_profiles(entries, clock, alive, running)
-        return f"no profile given: pass profile (--profile=...), one of {[label(e) for e in live]}"
+        return no_profile(active_profiles(entries, clock, alive, running))
     candidates = named_by(profile, entries)
     matches = match(profile, active_profiles(candidates, clock, alive, running))
     if len(matches) > 1:

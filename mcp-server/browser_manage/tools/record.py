@@ -11,10 +11,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 from browser_manage.core.clock import local_time
 from browser_manage.core.numbers import KIB, MS_PER_S, clamp_float, is_number
+from browser_manage.core.profiles import no_profile
 from browser_manage.core.results import Args, Content, fail, text
 from browser_manage.files.store import REC_PREFIX
 
-from .context import ToolContext
+from .context import ToolContext, connected
 from .recordings import MAX_FRAMES, Frame, Recording, record_key
 from .registry import tool
 from .schemas import TAB_ID, schema
@@ -167,6 +168,9 @@ def _status(tab_id: int, state: Recording) -> Content:
       }, ["tab_id", "action"]), hidden=True)
 def browser_record(args: Args, ctx: ToolContext) -> Content:
     tab_id, profile, action = args["tab_id"], args.get("profile"), args.get("action")
+    if action == "start" and not profile:
+        # A recording is kept per profile: one started without it would never get the frames of screenshots naming one
+        return fail(f"Error: {no_profile(connected(ctx))}")
     key = record_key(ctx.ext, profile, tab_id)
     if action == "start":
         return _start(args, ctx, key)

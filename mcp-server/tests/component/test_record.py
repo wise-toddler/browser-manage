@@ -217,6 +217,19 @@ def check_keys_per_profile() -> None:
     print("PASS record keys: per profile + tab (edge-aaa and edge-aaab apart), no profile with two recordings of the tab is an error")
 
 
+def check_start_needs_profile() -> None:
+    """[R6-PY-C4] start without a profile is refused with the text the transport gives any call without one: no recording, folder or screenshot."""
+    ext = port(entry("aaa"), entry("54f24d93", "work"))
+    ctx = kit.make_ctx(ext)
+    folders = [n for n in os.listdir(kit.RUN) if n.startswith(record.REC_PREFIX)]
+    for none in ({}, {"profile": ""}):
+        content, failed = call(ctx, "browser_record", {"tab_id": 7, "action": "start", **none})
+        assert failed and content == ["Error: no profile given: pass profile (--profile=...), one of ['edge-aaa', 'work (edge-54f24d93)']"], content
+    assert ext.calls == [] and not ctx.recordings.records_tab(7), ext.call_log
+    assert [n for n in os.listdir(kit.RUN) if n.startswith(record.REC_PREFIX)] == folders, os.listdir(kit.RUN)
+    print("PASS [R6-PY-C4] record start without a profile: refused (the transport's no-profile text); no recording, frames folder or screenshot")
+
+
 def check_key_names_profile() -> None:
     """A profile argument names its connected entry (rewrite-notes WS5 decision 7): 'work' and edge-54f24d93 are one recording."""
     ext = port(entry("aaa"), entry("54f24d93", "work"))
@@ -264,7 +277,8 @@ def check_concurrent_frames() -> None:
 
 def main() -> None:
     """Run every check."""
-    kit.checks(check_frames_and_status, check_export_gif, check_fps, check_restart, check_keys_per_profile, check_key_names_profile,
+    kit.checks(check_frames_and_status, check_export_gif, check_fps, check_restart, check_keys_per_profile, check_start_needs_profile,
+               check_key_names_profile,
                check_concurrent_frames)
 
 
