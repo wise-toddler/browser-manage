@@ -720,6 +720,17 @@
    ]
   },
   {
+   "id": "M33c",
+   "row": "release gate: a green pull_request run (the merge ref) passes the commit",
+   "file": "scripts/check_release.py",
+   "find": "    runs = [r for r in runs if r.get(\"event\") in OWN_TREE_EVENTS]\n",
+   "replace": "",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
    "id": "M34",
    "row": "tool goldens: a case CHANGES.md names may differ in any way",
    "file": "mcp-server/tests/component/test_tool_goldens.py",

@@ -2,8 +2,8 @@
 """Refuse a release whose tagged commit is not on main, or has no successful CI run (release.yml's provenance job)."""
 
 # Usage: python3 scripts/check_release.py on-main <sha>   the commit is main's (reachable from origin/main)
-#        python3 scripts/check_release.py ci <sha>        a CI run (.github/workflows/ci.yml) of that commit succeeded;
-#                                                         one still going is waited for, up to CI_WAIT_S
+#        python3 scripts/check_release.py ci <sha>        a CI run (.github/workflows/ci.yml) of that commit's own tree
+#                                                         succeeded; one still going is waited for, up to CI_WAIT_S
 # Exit 0 when the commit passes, 1 when it doesn't, 2 when git or gh can't tell (fail closed: release.yml publishes only
 # on 0). gh reads GH_TOKEN and GH_REPO from the environment (the job's read-only token, `actions: read`).
 import json
@@ -20,6 +20,9 @@ CI_WAIT_S = 3600
 POLL_S = 60
 # A commit's CI runs read at once (a push run, re-runs keep their id; the weekly run may share the commit)
 RUN_LIMIT = 20
+# The runs that test the commit's own tree with its own ci.yml. A pull_request run lists the PR head's SHA but tests
+# refs/pull/N/merge (the head merged into its base, with the PR's ci.yml), so a green one says nothing of the commit
+OWN_TREE_EVENTS = ("push", "schedule", "workflow_dispatch")
 
 # (argv) -> (exit status, stdout)
 Runner = Callable[[Sequence[str]], tuple[int, str]]
@@ -44,7 +47,8 @@ def on_main(sha: str, runner: Runner = run) -> int:
 
 
 def verdict(runs: list[dict[str, object]]) -> str:
-    """A commit's CI state: "ok" when a run succeeded, "wait" while one is still going, else "fail"."""
+    """A commit's CI state from its own-tree runs: "ok" if one succeeded, "wait" while one is going, else "fail"."""
+    runs = [r for r in runs if r.get("event") in OWN_TREE_EVENTS]
     if any(r.get("conclusion") == "success" for r in runs):
         return "ok"
     if any(r.get("status") != "completed" for r in runs):

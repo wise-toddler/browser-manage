@@ -636,7 +636,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M13 | handle default match keeps `/`; repoint drops covering match | M27 | budget omits the load wait for inPage |
 | M14 | one-shot stop ends a newer capture; `clear` keeps dropped | M28 | keys: `Control+A` adds Shift |
 | M29 | profiles: an exact key no longer beats a key holding it | M32 | page: a readonly input counts as editable |
-| M30 | closeTabs: a partly failed close unmarks every tab | M33 | release gate: a commit off main, or a failed CI run, passes |
+| M30 | closeTabs: a partly failed close unmarks every tab | M33 | release gate: a commit off main, a failed CI run or a pull_request run passes |
 | M31 | page: an element in an open dialog no longer preferred | M34 | tool goldens: a CHANGES.md-named case may differ in any way |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as

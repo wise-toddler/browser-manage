@@ -27,7 +27,8 @@ jobs:
   provenance:
     # Only a commit of main that CI passed is released: a tag on a branch's commit, or on one whose CI failed (or never
     # ran, e.g. a commit inside a rebase-merge: tag the head), stops here. A CI run still going (the tag pushed right
-    # after the merge) is waited for. scripts/check_release.py, tested by tests/unit/test_release_gate.py
+    # after the merge) is waited for. Only push, weekly and dispatched runs count: a pull_request run tests the merge
+    # ref, not the commit. scripts/check_release.py, tested by tests/unit/test_release_gate.py
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:

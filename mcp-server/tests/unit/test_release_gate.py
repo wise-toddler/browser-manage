@@ -48,9 +48,10 @@ def ci(fake: Fake, wait_s: float = check_release.CI_WAIT_S) -> tuple[int, list[f
     return quiet(check_release.ci_passed, SHA, fake, slept.append, wait_s), slept
 
 
-def runs(*states: tuple[str, str]) -> list[dict[str, str]]:
-    """gh run list's JSON for runs of (status, conclusion)."""
-    return [{"databaseId": i, "status": s, "conclusion": c, "event": "push"} for i, (s, c) in enumerate(states, 1)]
+def runs(*states: tuple[str, ...]) -> list[dict[str, Any]]:
+    """gh run list's JSON for runs of (status, conclusion[, event]); push when no event is given."""
+    return [{"databaseId": i, "status": s[0], "conclusion": s[1], "event": s[2] if len(s) > 2 else "push"}
+            for i, s in enumerate(states, 1)]
 
 
 def check_on_main() -> None:
@@ -77,6 +78,20 @@ def check_ci_verdicts() -> None:
           "something else fails closed (2)")
 
 
+def check_ci_own_tree_only() -> None:
+    """[R7-T-4] only a run of the commit's own tree counts (push, schedule, dispatch): a green pull_request run tests the merge ref."""
+    pr_ok = ("completed", "success", "pull_request")
+    assert ci(Fake(gh=[runs(pr_ok, ("completed", "failure"))])) == (1, []), "a green PR run passed a commit whose push run failed"
+    assert ci(Fake(gh=[runs(("completed", "success", "pull_request_target"), ("completed", "failure"))]))[0] == 1
+    going, done = runs(pr_ok, ("in_progress", "")), runs(pr_ok, ("completed", "success"))
+    assert ci(Fake(gh=[going, done])) == (0, [check_release.POLL_S]), "a push run still going wasn't waited for"
+    status, slept = ci(Fake(gh=[going]), wait_s=2 * check_release.POLL_S)
+    assert status == 1 and slept == [check_release.POLL_S] * 2, (status, slept)
+    for event in ("schedule", "workflow_dispatch"):
+        assert ci(Fake(gh=[runs(("completed", "success", event))])) == (0, []), event
+    print("PASS [R7-T-4] CI: only push, schedule and dispatch runs of the commit count; a green pull_request run never does")
+
+
 def check_ci_waits() -> None:
     """[R7-T-4] a run still going is waited for until it ends (pass or fail), and no longer than the wait allows."""
     going, done = runs(("in_progress", "")), runs(("completed", "success"))
@@ -98,7 +113,7 @@ def check_usage() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_on_main, check_ci_verdicts, check_ci_waits, check_usage):
+    for check in (check_on_main, check_ci_verdicts, check_ci_own_tree_only, check_ci_waits, check_usage):
         try:
             check()
         except Exception:

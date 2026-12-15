@@ -1358,3 +1358,6 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   v5.0, "no test reads source text" names the checks that read it on purpose, open question 2 is marked settled, and
   CLAUDE.md's roadmap ticks what ships (activations and focus time, the cached domain on close, the two handlers,
   `browser_record_cleanup`, the popup's temperature badges).
+- **Review of WS-C (xreview-r7-proc)**: B1, the provenance gate counted a green `pull_request` run, which lists the
+  PR head's SHA but tests `refs/pull/N/merge` with the PR's ci.yml: only push, weekly and dispatched runs (the
+  commit's own tree) count now (`OWN_TREE_EVENTS`), pinned by a test and mutant M33c.
