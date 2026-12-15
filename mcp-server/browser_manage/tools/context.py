@@ -49,6 +49,12 @@ def connected(ctx: ToolContext) -> list[ProfileInfo]:
     return ctx.ext.profiles()
 
 
+def _send(ctx: ToolContext, action: ActionName, payload: Mapping[str, Any], args: Mapping[str, Any], *,
+          extra_s: float = 0) -> Reply:
+    """One extension call with the call's profile, whatever its cancel flag: Ok(value) or ExtFailure as answered."""
+    return ctx.ext.call(action, payload, profile=profile_of(args), extra_s=extra_s)
+
+
 def _ask_raw(ctx: ToolContext, action: ActionName, payload: Mapping[str, Any], args: Mapping[str, Any], *,
              extra_s: float = 0) -> Reply:
     """One extension call with the call's profile: Ok(value) or ExtFailure as the port answered (cancelled: none)."""
@@ -56,11 +62,14 @@ def _ask_raw(ctx: ToolContext, action: ActionName, payload: Mapping[str, Any], a
     # so every handler that makes several (Sheets cells, tiles, learning reads, grouping) stops at its next one
     if ctx.cancelled.is_set():
         return ExtFailure(CANCELLED, {"retryable": True})
-    return ctx.ext.call(action, payload, profile=profile_of(args), extra_s=extra_s)
+    return _send(ctx, action, payload, args, extra_s=extra_s)
 
 
 # Typed per action by the generated overloads (CT7): each action's payload must be its <Action>Payload TypedDict
 ask_raw: AskRaw[ToolContext, Reply] = _ask_raw
+# The one exception to the funnel: a step that undoes what the call itself started (Sheets' Escape out of the name box
+# or the cell editor it typed into) is sent even once the call was cancelled, so the page isn't left mid-edit
+cleanup_raw: AskRaw[ToolContext, Reply] = _send
 
 
 def checked(reply: Reply, expect: type[Any] | tuple[type[Any], ...] = dict) -> Any:

@@ -294,6 +294,28 @@ def check_cancelled_calls_stop() -> None:
           "the next extension call answers a retryable 'cancelled' without being sent")
 
 
+def check_cancelled_sheets_cleans_up() -> None:
+    """[R7-XR-B1] a Sheets call cancelled after it typed into the name box or opened a cell editor still sends the Escape that cancels that edit."""
+    for step in ("#t-name-box", "#waffle-rich-text-editor"):
+        sheet = Sheet()
+        ctx = kit.make_ctx(None)
+
+        def action(p: dict[str, Any], sheet: Sheet = sheet, ctx: Any = ctx, step: str = step) -> dict[str, Any]:
+            """The sheet's step; the client goes away while the typing step into `step` runs."""
+            answer = sheet.action(p)
+            if p["action"] == "type" and p.get("selector") == step:
+                ctx.cancelled.set()
+            return answer
+        ctx.ext = kit.fake(("getTabs", [tab(5, "https://docs.google.com/spreadsheets/d/SHEET_1/edit#gid=7")]), ("action", action),
+                           ("runScript", sheet.script))
+        out = kit.run_tool("browser_sheets_write", {"tab_id": 5, "cells": {"A1": "v1", "A2": "v2"}, "profile": "work"}, ctx)
+        sent = [(c.payload.get("key") or c.payload.get("text")) for c in ctx.ext.calls if c.action == "action"]
+        typed = sent.index("A1" if step == "#t-name-box" else "x")
+        assert sent[typed + 1:] == ["Escape"] and sheet.editor is None and sheet.cells == {}, (step, sent, sheet.editor)
+        assert isinstance(out, kit.Failed) and "A2" not in sent, (step, sent, out)
+    print("PASS [R7-XR-B1] cancelled mid-cell, Sheets still sends the Escape that closes its own edit (name box or cell editor), then nothing more")
+
+
 def check_create_group_odd_rows() -> None:
     """[R7-P-3] browser_create_group joins a group only through a row's int groupId: a titled row without one (or a non-int one) creates a group, never a KeyError."""
     work = {"title": "work", "color": "blue"}
@@ -437,7 +459,7 @@ def main() -> None:
                check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma,
-               check_download_folder_names, check_cancelled_calls_stop, check_create_group_odd_rows, check_sheets_dialog_without_text)
+               check_download_folder_names, check_cancelled_calls_stop, check_cancelled_sheets_cleans_up, check_create_group_odd_rows, check_sheets_dialog_without_text)
 
 
 if __name__ == "__main__":
