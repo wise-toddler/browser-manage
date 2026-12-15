@@ -2,17 +2,21 @@
 // the pages themselves (page.js's functions run inside tabs, where node's coverage can't see them). Report only.
 // - startPageCoverage(wsUrl, outFile) (chrome-bridge.mjs's launchChrome, when BM_PAGE_COVERAGE names a dir): a helper
 //   process of its own attaches to every page target of that Chrome (open now or later) and starts
-//   Profiler.startPreciseCoverage (block counts), and folds what ran into its totals: before each navigation the bridge
-//   makes (take(): a document's coverage is lost with it), every TAKE_EVERY_MS, and at the end. Its flush() is
-//   synchronous, so the bridge's close() can call it before killing Chrome: it signals the helper (SIGUSR2), which takes
-//   the coverage of every page, keeps what falls inside a page function (gen/page.js's exports and page-src/server's,
-//   found by name), and writes outFile.
-// - node extension/test/harness/page-coverage.mjs report DIR (scripts/test.sh chrome, COVERAGE=1): merges every file
-//   in DIR and prints, per page function, the bytes of its source that ran, and per page-src file the top-level
+//   Profiler.startPreciseCoverage (block counts), and folds what ran into its totals: before each navigation a test
+//   makes through the bridge (a document's coverage is lost with it), every TAKE_EVERY_MS, and at the end. The
+//   pre-navigation takes go over HTTP to the helper's `url` (takeAt), so a test's child processes on the same Chrome
+//   (parity.test's) ask the same helper: the bridge passes the url on in BM_PAGE_COVERAGE_TAKE. One helper per Chrome:
+//   a second CDP client stopping its coverage would stop it for every client of that page. flush() is synchronous, so
+//   the bridge's close() can call it before killing Chrome: it signals the helper (SIGUSR2), which takes the coverage of
+//   every page, keeps what falls inside a page function (gen/page.js's exports and page-src/server's, found by name),
+//   and writes outFile.
+// - node extension/test/harness/page-coverage.mjs report DIR (scripts/test.sh chrome, PAGE_COVERAGE=1): merges every
+//   file in DIR and prints, per page function, the bytes of its source that ran, and per page-src file the top-level
 //   functions that ran at least once.
 import console from 'node:console';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -34,39 +38,32 @@ const TAKE_MS = 2000;
 /** p, or a rejection once ms pass first */
 const within = (p, ms) => Promise.race([p, new Promise((_, rej) => { setTimeout(() => rej(new Error(`no answer in ${ms}ms`)), ms); })]);
 
+// Have the helper at url fold what ran so far into its totals (before a navigation: a page's coverage is lost with its
+// document); resolves once it has, or after TAKE_MS, or at once when the helper is gone (coverage is report-only)
+export const takeAt = url => globalThis.fetch(url, { signal: AbortSignal.timeout(TAKE_MS) }).then(r => r.text())
+  .catch(() => {}); // swallow: a take never fails or holds up a test
+
 // Start the helper on Chrome's DevTools endpoint; resolves once it has attached to the pages open now:
-// { take(), flush() }. take() (awaited before a navigation the bridge makes) has the helper fold what ran so far into its
-// totals, since a page's coverage is lost with its document; flush() is synchronous and waits at most FLUSH_MS for outFile
+// { url, take(), flush() }. url is where takeAt asks for a take; flush() is synchronous and waits at most FLUSH_MS for
+// outFile
 export async function startPageCoverage(wsUrl, outFile) {
   const helper = spawn(process.execPath, [SELF, 'helper', wsUrl, outFile, String(process.pid)],
-    { stdio: ['pipe', 'pipe', 'inherit'] });
-  const acks = new Map();
-  let ready, seq = 0;
+    { stdio: ['ignore', 'pipe', 'inherit'] });
+  let ready;
   helper.stdout.setEncoding('utf8');
   helper.stdout.on('data', d => {
-    for (const line of d.split('\n')) {
-      if (line === 'ready') ready?.();
-      else if (line.startsWith('took ')) acks.get(line.slice(5))?.();
-    }
+    for (const line of d.split('\n')) if (line.startsWith('ready ')) ready?.(line.slice('ready '.length));
   });
-  await new Promise((res, rej) => {
+  const url = await new Promise((res, rej) => {
     const timer = setTimeout(() => rej(new Error('page coverage helper never got ready')), READY_MS);
-    ready = () => { clearTimeout(timer); res(); };
+    ready = at => { clearTimeout(timer); res(at); };
     helper.on('exit', code => { clearTimeout(timer); rej(new Error(`page coverage helper exited ${code}`)); });
   });
-  for (const handle of [helper, helper.stdin, helper.stdout]) handle.unref();
+  for (const handle of [helper, helper.stdout]) handle.unref();
   let flushed = false;
   return {
-    take() {
-      if (flushed) return Promise.resolve();
-      const id = String(++seq);
-      return new Promise(res => {
-        const done = () => { acks.delete(id); clearTimeout(timer); res(); };
-        const timer = setTimeout(done, TAKE_MS);
-        acks.set(id, done);
-        helper.stdin.write(`take ${id}\n`);
-      });
-    },
+    url,
+    take: () => (flushed ? Promise.resolve() : takeAt(url)),
     flush() {
       if (flushed) return;
       flushed = true;
@@ -185,15 +182,13 @@ async function helper(wsUrl, outFile, parentPid) {
       try { fold((await within(send('Profiler.takePreciseCoverage', {}, s), TAKE_MS)).result, known, acc); } catch {} // swallow: page gone or busy
     }
   });
-  // On request (before a navigation the test makes: the document's coverage goes with it), and every TAKE_EVERY_MS for
-  // the navigations a page makes itself
-  let pending = '';
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', d => {
-    const lines = (pending + d).split('\n');
-    pending = lines.pop();
-    for (const line of lines) if (line.startsWith('take ')) void take().then(() => console.log(`took ${line.slice(5)}`));
+  // On request (GET /take, before a navigation a test makes: the document's coverage goes with it), and every
+  // TAKE_EVERY_MS for the navigations a page makes itself
+  const server = http.createServer((req, res) => {
+    if (req.url !== '/take') { res.statusCode = 404; res.end(); return; }
+    void take().then(() => res.end('took'));
   });
+  await new Promise(res => server.listen(0, '127.0.0.1', res));
   setInterval(() => { void tick(); }, TAKE_EVERY_MS);
   process.on('SIGUSR2', () => {
     void take().then(() => {
@@ -204,7 +199,7 @@ async function helper(wsUrl, outFile, parentPid) {
   });
   // The test process gone without a flush (killed): nothing to write for
   setInterval(() => { try { process.kill(parentPid, 0); } catch { process.exit(0); } }, PARENT_POLL_MS);
-  console.log('ready');
+  console.log(`ready http://127.0.0.1:${server.address().port}/take`);
 }
 
 // ---------- the report ----------

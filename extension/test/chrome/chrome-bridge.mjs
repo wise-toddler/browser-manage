@@ -17,8 +17,9 @@
 //   .focusCalls() every tabs.update({active}) / windows.update({focused}) and focus-taking CDP method.
 // Usage: CHROME=/path (else Google Chrome's default path). A test that finds no Chrome fails, so a misconfigured CI can't
 // pass without running it; ALLOW_SKIP_CHROME=1 (a local opt-out, as scripts/test.sh's) prints SKIP and exits 0 instead.
-// BM_PAGE_COVERAGE=DIR (scripts/test.sh chrome under COVERAGE=1): page-src's coverage in every page of the Chrome
-// launchChrome starts, written to DIR when it closes (test/harness/page-coverage.mjs).
+// BM_PAGE_COVERAGE=DIR (scripts/test.sh chrome under PAGE_COVERAGE=1): page-src's coverage in every page of the Chrome
+// launchChrome starts, written to DIR when it closes (test/harness/page-coverage.mjs); a test's child processes on that
+// Chrome (parity.test's) ask the same helper for a take before they navigate, through BM_PAGE_COVERAGE_TAKE.
 import console from 'node:console';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -27,11 +28,16 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createFakeChrome } from '../harness/fake-chrome.mjs';
-import { startPageCoverage } from '../harness/page-coverage.mjs';
+import { startPageCoverage, takeAt } from '../harness/page-coverage.mjs';
 
 export const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 // The page coverage of the Chrome this process launched (BM_PAGE_COVERAGE), taken before each navigation the bridge makes
 let coverage = null;
+// A take before a navigation: from this process's own helper, or (a child of the process that launched Chrome) from its
+// parent's, whose take URL launchChrome put in the environment the child inherited
+// (null without page coverage, so the bridge then sends its command without even a microtask's delay)
+const takeCoverage = () => (coverage ? coverage.take()
+  : process.env.BM_PAGE_COVERAGE_TAKE ? takeAt(process.env.BM_PAGE_COVERAGE_TAKE) : null);
 // CDP methods that replace the page's document: its coverage is taken first
 const NAVIGATES = /^Page\.(navigate|reload|navigateToHistoryEntry)$/;
 
@@ -89,7 +95,10 @@ export async function launchChrome({ dir, args = [] }) {
   }, START_MS, `Chrome never opened DevTools (CHROME=${CHROME})`);
   const wsUrl = `ws://127.0.0.1:${port}${path}`;
   const covDir = process.env.BM_PAGE_COVERAGE;
-  if (covDir) coverage = await startPageCoverage(wsUrl, join(covDir, `${process.pid}-${port}.json`));
+  if (covDir) {
+    coverage = await startPageCoverage(wsUrl, join(covDir, `${process.pid}-${port}.json`));
+    process.env.BM_PAGE_COVERAGE_TAKE = coverage.url;
+  }
   return { wsUrl, close };
 }
 
@@ -150,14 +159,14 @@ export async function openPage(cdp, url, { background = true } = {}) {
         .then(href => href && (!want || href === want)).catch(() => false), READY_MS, `page ${want || 'reload'} never loaded`);
     },
     async goto(to) {
-      await coverage?.take();
+      await takeCoverage();
       await cdp.send('Page.navigate', { url: to }, sessionId);
       await page.waitReady(to);
     },
     // A fresh copy of the same document (the test page's state from scratch)
     async reload() {
       await page.eval('window.__stale = 1');
-      await coverage?.take();
+      await takeCoverage();
       await cdp.send('Page.reload', { ignoreCache: true }, sessionId);
       await page.waitReady();
     },
@@ -205,7 +214,8 @@ export function bridgeChrome(cdp, page, {
       const sessionId = sessions.get(tabId);
       if (!sessionId) throw new Error(`Debugger is not attached to the tab with id: ${tabId}.`);
       cdpLog.push(method);
-      if (coverage && NAVIGATES.test(method)) await coverage.take();
+      const taking = NAVIGATES.test(method) && takeCoverage();
+      if (taking) await taking;
       return cdp.send(method, params, sessionId);
     };
     cdp.on((method, params, sessionId) => {
