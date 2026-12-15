@@ -1325,3 +1325,15 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   `fetch-depth: 0`); git or gh unable to answer fails closed. A commit inside a rebase-merge has no CI run of its own:
   tag the head (docs/releasing.md). The order inside `checks` (tag/CHANGELOG, sign-off, test.sh all, mutants, zip,
   smoke on the unzipped zip) and `publish` (draft, compare, publish) is unchanged.
+- **Floors and page coverage (T-5)**: the floors are 4.0.1's CI measure minus 2 (Linux, the job that enforces them:
+  JS lines 98.65 → 96, branches 92.34 → 90; Python 94.9 → 93), with JS branches gated for the first time. The page
+  coverage helper asks every page at once (it asked one after another, each up to 2 s), a take asked for before a
+  navigation waits up to 10 s for the answers (it gave up at 2 s and the test navigated, losing the page's counts),
+  and the end waits for every answer still out (up to 10 s; it waited 2 s), the test's flush waiting 25 s for the
+  file. A page that navigates by itself can still lose up to a second (the timer's take); a floor for page-src is
+  left until CI has measured with this helper (architecture.md §4.6; D14 asked for one after a measured run, and
+  every earlier measure dropped answers, so it stays report-only meanwhile).
+- **Mutants as required checks (T-5)**: decided yes. On PRs into main since the job got its matrix: 8 jobs, 7 green in
+  3–6.5 minutes, one red (C2 pointed at a test Linux skips: the gate catching a real misconfiguration), no flake; the
+  weekly run green. A PR that touches nothing a mutant uses runs none and passes, so the checks cost a PR little.
+  ci.yml says so; adding the two contexts to main's protection is the coordinator's (GitHub settings).

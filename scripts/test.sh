@@ -195,9 +195,9 @@ if want js; then
   n=0
   for t in $(picked js); do check run bounded 120 node "$t"; n=$((n + 1)); done
   none_run js "$n"
-  # Floor: architecture.md §4.6 (lines 85)
+  # Floors: architecture.md §4.6, the measure minus 2 (4.0.1's CI: lines 98.65, branches 92.34)
   unset NODE_V8_COVERAGE
-  node_coverage_report js "${EXT_SRC[@]}" --check-coverage --lines 85
+  node_coverage_report js "${EXT_SRC[@]}" --check-coverage --lines 96 --branches 90
 fi
 if want chrome; then
   # Real headless Chrome; each test cleans up its own Chrome and temp profile (also on SIGTERM)

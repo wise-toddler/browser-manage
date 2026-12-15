@@ -12,6 +12,8 @@ the tag matches the manifest and the version has a section here).
   overloads, `PAYLOAD_SCHEMAS`, `BUDGET_SAMPLES`). No behaviour change.
 - Release: the workflow publishes only a commit of main with a successful CI run (`scripts/check_release.py`, waiting
   for a run still going), and runs `capture.test.mjs` on macOS before publishing.
+- Tests: coverage floors at the measure minus 2 (JS lines 96 and branches 90, Python 93); the page-src coverage helper
+  asks every page at once and folds late answers, at the end too, so a busy page's counts are no longer dropped.
 
 ## 4.0.1 (2026-12-15)
 

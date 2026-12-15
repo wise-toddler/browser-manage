@@ -588,11 +588,16 @@ hidden + visible duplicates, `fetch().json()` on an HTML page that must run once
    that returns nothing, and must fail).
 
 ### 4.6 Floors
-Python branch coverage ≥ 90 (`mcp-server/.coveragerc` `fail_under`; BASE had 87); JS c8 lines ≥ 85 on `src/` minus
-`gen/` (`COVERAGE=1 scripts/test.sh js`). page-src runs inside the Chrome tests' pages, where node's coverage can't see
-it: `PAGE_COVERAGE=1 scripts/test.sh chrome` (CI job `page-coverage`, not required) reports V8's precise coverage there (`extension/test/harness/page-coverage.mjs`,
-started by `chrome-bridge.mjs`, taken before each navigation the bridge makes): the bytes of each page function's source
-that ran, and the page-src functions that never ran. Report only; a floor once CI has measured it.
+Each floor is the measure minus 2 points (raise it with the measure): Python coverage with branches ≥ 93
+(`mcp-server/.coveragerc` `fail_under`; 4.0.1 measured 95); JS c8 lines ≥ 96 and branches ≥ 90 on `src/` minus `gen/`
+(`COVERAGE=1 scripts/test.sh js`; 4.0.1 measured 98.6 and 92.3). page-src runs inside the Chrome tests' pages, where
+node's coverage can't see it: `PAGE_COVERAGE=1 scripts/test.sh chrome` (CI job `page-coverage`, not required) reports
+V8's precise coverage there (`extension/test/harness/page-coverage.mjs`, started by `chrome-bridge.mjs`): the bytes of
+each page function's source that ran, and the page-src functions that never ran. A take asks every page at once,
+before each navigation the bridge makes, every second and at the end, and folds every answer, a late one too (a page
+answers late while it loads), so the measure loses only what a page that navigates by itself ran in its last second.
+Report only: D14's page-src floor (the measure minus 2) waits for CI's first measures with this helper, since every
+earlier one dropped late answers.
 
 ### 4.7 Mutation targets (curated list `scripts/mutants.json`; `scripts/mutate.py` applies each, runs the named target, expects a failure)
 Each entry names its file, the exact text and its replacement, and the `scripts/test.sh` target with the test files
@@ -600,9 +605,10 @@ that must fail (`ONLY_TESTS`); several mutations of one row are entries `M3a`, `
 tracked tree to a throwaway dir, runs each named target there once unmutated (a red baseline is reported, never counted
 as a kill), then each mutant, and exits 1 on a survivor. CI's `mutants` job (Linux and macOS: a kill can depend on the
 OS) runs, on a PR into main, the mutants the PR touches (`--only-touched <base>`: their file or tests, their entry, a
-generator or harness they use; all of them when `mutate.py` or `test.sh` changed), and all of them weekly; the
-`python-macos` job runs the policy and store mutants (M19, M20) on every push; the release workflow runs every mutant
-before anything is published (D10).
+generator or harness they use; all of them when `mutate.py` or `test.sh` changed), and all of them weekly; its two
+checks, `mutants (ubuntu-24.04)` and `mutants (macos-15)`, are required on main (in 4.0.1's round, 7 of 8 PR runs
+passed in 3–6.5 minutes and the red one was a real misconfiguration). The `python-macos` job runs the policy and store
+mutants (M19, M20) on every push; the release workflow runs every mutant before anything is published (D10).
 | ID | Mutation | ID | Mutation |
 |---|---|---|---|
 | M1 | allowlist `'.'+d` → `d` | M15 | script: storage failure after run → error |
