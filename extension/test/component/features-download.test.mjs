@@ -225,6 +225,23 @@ await check('[R7-J-md9] extension mode: an HTTP error\'s text body is read only 
   }
 });
 
+await check('[R7-J-4] [DL2] the page\'s capped reader (page-src/lib/body.js) reads an answer with no body stream as the '
+  + 'worker\'s does: its bytes, whole', async () => {
+  const { readCapped } = await import('../../page-src/lib/body.js');
+  const url = 'https://files.example/bodyless.txt';
+  world.page = PAGE_FAILS;
+  world.fetch = { [url]: { status: 200, headers: { 'content-type': 'text/plain' }, b64: 'aGVsbG8=' } };
+  try {
+    const worker = await call('download', { tabId: 8, url });
+    const page = await readCapped(await fetch(url), DOWNLOAD_MAX_BYTES);
+    const b64 = Buffer.concat(page.chunks.map(c => Buffer.from(c))).toString('base64');
+    assert.deepStrictEqual([page.n, page.stopped, b64], [worker.bytes, false, worker.b64], text(worker));
+  } finally {
+    delete world.page;
+    delete world.fetch;
+  }
+});
+
 await check('[DL2] the extension never fetches a blob: URL, given as url or found on an element', async () => {
   const blob = 'blob:https://site9.example/0b1c';
   world.page = { ...PAGE_FAILS, linkTarget: { url: blob, tag: 'a' } };

@@ -1210,7 +1210,10 @@ export async function pageDownload(url, max) {
   // The body's chunks and their length, the read stopped once more than max bytes came: a big body is never held
   // whole in the page, whatever its Content-Length said (none, a wrong one, or the compressed size)
   const readCapped = async (r, max) => {
-    if (!r.body) return { chunks: [], n: 0, stopped: false };
+    if (!r.body) { // a body-less answer (204, 304): read whole, as the worker's reader does
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      return { chunks: [bytes], n: bytes.length, stopped: false };
+    }
     const reader = r.body.getReader();
     const chunks = [];
     let n = 0;

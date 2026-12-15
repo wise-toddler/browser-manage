@@ -1249,7 +1249,10 @@ rescore6-structure.md S-4/S-5 and rescore6-tests.md T-3/T-4. Choices where an it
   skipping it would lose those counts too).
 - **J-4/md9**: page mode reads through `page-src/lib/body.js` (`readCapped`, `textStart`), the same rule as the worker's
   reader; the page answer marks a stopped read `stopped` (not `cut`: a lib helper has that name, and the line grammar
-  would copy it into pageDownload). An HTTP error's quoted text reads at most 4 bytes per quoted character.
+  would copy it into pageDownload). An HTTP error's quoted text reads at most 4 bytes per quoted character. The
+  reader is written twice, `src/features/download.js` `readCapped` and `page-src/lib/body.js` (page code must be
+  self-contained); after the cross-review they agree on a body-less answer too (read whole), pinned by a component
+  test that runs the page's on the worker's fake answer.
 - **md3** (checkpoint alarm): kept in worker.js (the entry may use chrome.alarms, layers.test.mjs); made only when
   `chrome.alarms.get('checkpoint')` finds none with its period. A lookup that throws makes it again (as every start did
   before). FakeChrome has no `alarms.get`: the test (dispatch-alarms-child.mjs) gives its fake one.

@@ -203,7 +203,7 @@ async function fetchBytes(url, ms) {
 /**
  * A response's body, read as it arrives: its chunks and their length, the read stopped once more than max bytes
  * came, so a big body is never held whole in the worker, whatever its Content-Length said (none, a wrong one, or the
- * compressed size).
+ * compressed size). Page mode's reader (page-src/lib/body.js) follows the same rule.
  * @param {Response} r
  * @param {number} max
  * @returns {Promise<{ chunks: Uint8Array[], n: number, stopped: boolean }>}
