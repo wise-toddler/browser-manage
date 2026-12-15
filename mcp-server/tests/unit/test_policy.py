@@ -64,23 +64,28 @@ def check_hidden_parts() -> None:
 
 
 def check_code_dirs() -> None:
-    """[R6-PY-S1] a .pth file, or any path through site-packages, dist-packages or node_modules (any case), is refused; near names pass."""
+    """[R6-PY-S1] any path through site-packages, dist-packages or node_modules (any case) is refused; near names and a .pth elsewhere pass."""
     d = tempfile.mkdtemp()
     with env(**no_xdg()):
-        for p in (os.path.join(d, "lib", "python3.13", "site-packages", "zz.pth"), os.path.join(d, "x.PTH"), os.path.join(d, "Site-Packages", "m.py"),
+        for p in (os.path.join(d, "lib", "python3.13", "site-packages", "zz.pth"), os.path.join(d, "Site-Packages", "m.py"),
                   os.path.join(d, "dist-packages", "a", "b.txt"), os.path.join(d, "node_modules", "pkg", "index.js"),
                   "/opt/homebrew/lib/python3.11/site-packages/zz_bm_probe.pth"):
             assert why(p) == CODE_REFUSAL, (p, why(p))
-        for p in (os.path.join(d, "site-packages.txt"), os.path.join(d, "my_node_modules", "x"), os.path.join(d, "x.pth.txt"), os.path.join(d, "pth")):
+        # A .pth runs only from a site folder (refused above): elsewhere it is a file like any other (a PyTorch checkpoint)
+        for p in (os.path.join(d, "site-packages.txt"), os.path.join(d, "my_node_modules", "x"), os.path.join(d, "x.pth.txt"), os.path.join(d, "pth"),
+                  os.path.join(d, "resnet50.pth"), os.path.join(d, "x.PTH")):
             assert why(p) == "", (p, why(p))
         # run_script's out_path into a site dir: refused before the extension is asked, nothing written (rescore 5 B3's repro)
         site = os.path.join(d, "lib", "python3.13", "site-packages")
         os.makedirs(site)
-        for out in (os.path.join(site, "zz.pth"), os.path.join(d, "zz.pth")):
+        for out, refused in ((os.path.join(site, "zz.pth"), True), (os.path.join(d, "model.pth"), False)):
             ext = kit.fake(("runScript", {"result": "import sys; print('pth ran')", "type": "string"}))
             content, failed = kit.run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": out, "profile": "work"}, ext)
-            assert failed and content == [f"Error: refusing to write {out}: {CODE_REFUSAL}"] and ext.calls == [] and not os.path.exists(out), content
-    print("PASS [R6-PY-S1] .pth files and site-packages/dist-packages/node_modules paths refused (any case), before any extension call")
+            if refused:
+                assert failed and content == [f"Error: refusing to write {out}: {CODE_REFUSAL}"] and ext.calls == [] and not os.path.exists(out), content
+            else:
+                assert not failed and os.path.exists(out), content
+    print("PASS [R6-PY-S1] site-packages/dist-packages/node_modules paths refused (any case), before any extension call; a .pth elsewhere passes")
 
 
 def check_library_casefold() -> None:
