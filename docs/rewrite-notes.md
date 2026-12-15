@@ -1300,3 +1300,12 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   `RULES` are typed by stay in the data module (`transport/budget.py` and the host read those tables).
   `PAYLOAD_SCHEMAS` (the largest table, used only by the server's `browser_action` schema and `FakeExtension`) and
   `BUDGET_SAMPLES` (a test table) move with the types. The data module is 1,227 lines (3,091 before).
+- **architecture.md as a table of short invariants (S-3)**: a module row whose invariants ran past about 250
+  characters says `C1–C10 (below)`, and the invariants follow the table one a line, IDs still in bold where they are
+  defined (CT6 reads them; no test title changed). CP2 kept its one ID: its three offscreen steps are a sub-list, and
+  why each step exists (the scroll event for a pinned pane, the resize `captureBeyondViewport` fires, the settle frame)
+  stays in "Crop follow-up" above, which the row now points to. History taken out of the reference, kept here: the
+  envelope alternative D2-B was rejected because it buys nothing the dispatch invariant (DI2) doesn't and would put the
+  host and every reply on the rewrite's critical path; `scripts/gen/page.mjs` is BASE's gen-page.mjs, moved, with the
+  same grammar and errors; BASE's popup was 463 lines on module state; BASE's 52–65-line in-page functions were split
+  into page-src lib helpers to pass §3.8.
