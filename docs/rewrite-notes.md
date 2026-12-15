@@ -936,6 +936,44 @@ core/storage-keys.js, shared with the worker; the allowlist's read-modify-write 
 popup's own queue is gone) and focuses through platform/tabs.js `focusTab`: no `chrome.storage/tabs/windows` left in
 popup/. features/debug/{events,session,read}.js. browser_action's RUNS ∪ DRIVERS are checked against the contract's
 sub-actions at import (`checkRuns`). page-src's defaults that restated contract numbers are gone (callers pass them).
+
+## Crop follow-up (after 4.0.1's crop fix)
+
+**Report.** app.slack.com in a hidden Edge tab, after the caller's own `scrollIntoView({block:'start'})` twice: a
+mid-channel message cropped right; the last message of a DM came out shifted (its bottom edge, then empty space), a
+next-to-last one (~460 px) ~130 px down (its header cut, the next message's header at the bottom); a viewport shot
+looked right.
+
+**Root cause (headless Chrome 159).** A probe logged, in a hidden tab's page, what each kind of
+`Page.captureScreenshot` does: with `captureBeyondViewport: true` (Chromium re-emulates the view for it: 1x1, then
+back, scrollbars hidden) the page gets a `resize` and a visualViewport `resize` event in the frame the capture renders,
+innerWidth/innerHeight unchanged; with a clip alone, or no clip, none. In a hidden tab that frame is the first since
+the scroll, and it runs resize steps before the scroll events and requestAnimationFrame callbacks. A list that keeps
+its place on resize (pinned to the bottom, or back at the offset it last saw) from scroll state it updates a frame
+late (rAF-throttled, as chat and virtual lists commonly are; 4.0.1's synthetic scroll event only helps a handler that updates at once) jumps
+back after cropBox measured. Evidence: the same crop of a pinned pane's next-to-last message is right with the clip
+alone and wrong with captureBeyondViewport, by the 160 px the crop's own scroll moved it (the last message's colour at
+the bottom: the report's symptom); the viewport shot (also captureBeyondViewport) shows the moved list too, it only
+looks right. Not the cause in either fixture: the page's deferred scroll work itself (rAF, a virtual list rendering
+its items anew) once no resize runs first.
+
+**Fix (features/capture.js `offscreenShot`).** A crop whose box lies inside the viewport (after cropBox's scroll) is
+captured with its clip alone; a box past the viewport, a full-page tile and a hidden tab's viewport shot keep
+captureBeyondViewport. Same clip (page coordinates, scale 1), DPR, format, quality, scroll save/restore and pause,
+result keys and texts; no CDP call added or removed (the golden replay is unchanged; a CHANGES.md row for what the page
+sees). `[R6-SHOT2]`: capture.test tabs 4 and 5 (a pinned chat pane; a virtual list that renders its items anew a frame
+after each scroll), the last and next-to-last item, scrolled in by the crop or by the agent first, by selector and by
+clip: all 10 cases wrong on 4.0.1, right after; a features-capture check pins the capture params (Linux CI, where
+capture.test doesn't run); the ref crop in a scrolled window now checks a pixel (the clip is in page coordinates).
+
+**Left.** A crop past the viewport (taller than it; a window-level element below the fold) still takes
+captureBeyondViewport, so such a list can still move it: a re-measure can't fix that (the next capture's resize does
+it again), and a box inside a scroll pane is clipped by the pane whatever is rendered beyond the viewport. Only a live
+Slack check can confirm that Edge captures a hidden tab's clip without captureBeyondViewport (Chromium asks the page
+for frames on every CDP capture; headless did, no timeout) and that Slack's list is the kind modelled here: the
+fixtures' last-message case is a list that last saw itself 700 px up before the agent scrolled to the bottom, a guess
+at what moved Slack's last message.
+
 # Design history (moved from docs/architecture.md in round 6)
 
 architecture.md became a reference in round 6 (4.0.1): what follows is its history as it stood at 4.0.0, unchanged,

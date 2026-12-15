@@ -238,8 +238,8 @@ async function offscreenShot(cmd, shot, tileY) {
   if (isFailure(area)) return area;
   // A crop inside the viewport is rendered by its clip alone. captureBeyondViewport emulates the view for the capture,
   // which fires a resize event in the frame it renders, before the page's own scroll handling: a list that keeps its
-  // place on resize from scroll state it updates a frame late (Slack's) moved after cropBox measured, and the crop
-  // showed its neighbour (R6-SHOT2)
+  // place on resize from scroll state it updates a frame late (a chat or virtual list, as in the Slack report) moved
+  // after cropBox measured, and the crop showed its neighbour (R6-SHOT2)
   const beyond = area.inView ? {} : { captureBeyondViewport: true };
   // Offscreen capture renders the whole page even with a viewport clip, so long pages need more time
   const params = { format: shot.format, clip: area.clip, ...beyond, ...shot.q };

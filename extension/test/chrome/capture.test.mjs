@@ -10,7 +10,7 @@
 // fast, action=dialog, reload). A third tab (hidden) holds a chat-like page whose message pane keeps itself pinned to
 // the bottom on resize: a crop there, after the pane was scrolled (by the crop's own scroll into view, or by the agent),
 // shows its target's pixels, also inside an open shadow root [R6-SHOT]. Tabs 4 and 5 (hidden) hold a chat pane and a
-// virtual list that keep their place on a resize from scroll state they update a frame late, as Slack's list does: a
+// virtual list that keep their place on a resize from scroll state they update a frame late (the Slack report): a
 // crop of the last or next-to-last item, by selector or clip, shows that item [R6-SHOT2]. Never the user's browser.
 import assert from 'node:assert';
 import { Buffer } from 'node:buffer';
@@ -73,7 +73,7 @@ const CHAT = `<!doctype html><html><head><title>Chat</title></head><body style="
 </script></body></html>`;
 
 // Two lists that keep their place on a resize (pinned to the bottom, or back at the offset they last saw) and learn
-// where they are a frame after a scroll (requestAnimationFrame), as Slack's message list does: in a hidden tab, which
+// where they are a frame after a scroll (requestAnimationFrame), the Slack report's model: in a hidden tab, which
 // renders no frames, that lags until the capture renders one. settle() is that frame's work, for the test's setup.
 // The pane is 500px tall, so the next-to-last item (460px) never fits with the last one (200px)
 const KEEPS_PLACE = `const pane = document.getElementById('pane'), seen = { bottom: true, top: 0 };
