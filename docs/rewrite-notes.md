@@ -1337,3 +1337,8 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   3–6.5 minutes, one red (C2 pointed at a test Linux skips: the gate catching a real misconfiguration), no flake; the
   weekly run green. A PR that touches nothing a mutant uses runs none and passes, so the checks cost a PR little.
   ci.yml says so; adding the two contexts to main's protection is the coordinator's (GitHub settings).
+- **Tool goldens a CHANGES.md row names (T-5's weak oracle)**: such a case used to be let differ in any way; it now
+  replays as the new form written for it in `test_tool_goldens.py` `NEW_FORM` (a check of the replay), as the
+  extension side's `dispatch-goldens.test.mjs` already did. A named case without a form, a form no row names, or a
+  row naming a case that doesn't exist fails the replay. No row names a tool golden case today, so nothing replays
+  differently; mutant M34 keeps the harness strict.

@@ -554,7 +554,9 @@ order), mutating chrome calls in order}`; sources: the 83 `browser_action` scena
 ≥ 3 per action (happy, failure, odd input), every BASE dispatch guard. Comparison: byte-equal results and
 texts; equal mutating call sequences (tabs.update/create/remove/reload, debugger attach/detach/Input.*, scripting); reads and
 virtual elapsed time compared only where a scenario says `timing: exact`. A golden changes only with an owner-approved entry in
-`tests/golden/CHANGES.md` (the release workflow refuses to publish while a row there still says pending).
+`tests/golden/CHANGES.md` (the release workflow refuses to publish while a row there still says pending), and a case a
+row names replays as the new form written for it (`NEW_FORM` in `dispatch-goldens.test.mjs` and
+`test_tool_goldens.py`), never as anything else.
 
 ### 4.3 Contract tests
 **CT1** generated files are current (`gen/all --check`). **CT2** validator: BU1–BU6, every action has a budget and reply spec, every

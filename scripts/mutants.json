@@ -718,6 +718,17 @@
    "tests": [
     "mcp-server/tests/unit/test_release_gate.py"
    ]
+  },
+  {
+   "id": "M34",
+   "row": "tool goldens: a case CHANGES.md names may differ in any way",
+   "file": "mcp-server/tests/component/test_tool_goldens.py",
+   "find": "        form = forms.get(case[\"name\"])\n        diffs = form(case, got) if form else [\"CHANGES.md names it, and NEW_FORM has no form for it\"]\n        return (\"differs\", diffs) if diffs else (\"approved\", [])",
+   "replace": "        return (\"approved\", [])",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tool_goldens.py"
+   ]
   }
  ],
  "removed": [
