@@ -7,7 +7,7 @@
 // The worker here starts with storage.local reads held (fake.hold), so events can arrive "before the load"; the
 // other-session case starts a worker of its own in a child (features-tracking-child.mjs), and so do the loads that fail
 // or are slow (features-tracking-load-child.mjs): a failed load is tried again and never followed by a write that
-// would replace the stored history [R6-JS-1].
+// would replace the stored history [R6-JS-1], and a report asked for while the load runs waits for it [R6-JS-2].
 import assert from 'node:assert';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
@@ -194,6 +194,22 @@ await check('[R6-JS-1] [TK2] while every load fails, nothing writes the entries 
   const { stored } = loadScenario({ mode: 'failedLoad', activate: 2,
     world: historyWorld({ 'storage.local.get': 'IO error: storage busy' }) });
   sameJson(stored, HISTORY, 'a write after a failed load replaced the stored history');
+});
+
+await check('[R6-JS-2] [TK1] the reports asked for while the stored state loads wait for it (no answer from an empty state)', async () => {
+  const idle = { 1: entry('a.com', { createdAt: CLOCK_START - 5 * HOUR, lastVisitedAt: CLOCK_START - 3 * HOUR }) };
+  const { answers, later } = loadScenario({ mode: 'heldLoad',
+    world: { tabs: [tab(1, 'https://a.com/x')], storage: { session: { bootId: BOOT }, local: { tabTracking: idle, trackingBoot: BOOT } } },
+    calls: [['getStaleTabs', {}], ['getTabActivity', {}], ['getTabTracking', {}],
+      ['recordCleanupResult', { kept: [{ tabId: 1, domain: 'a.com' }] }]],
+    after: [['getDecisionLog', {}]] });
+  const [stale, activity, tracking, recorded] = answers;
+  assert.deepStrictEqual(stale.map(t => [t.id, t.idle_duration_mins]), [[1, 180]], text(stale));
+  assert.strictEqual(activity[0].open_duration_mins, 300, text(activity));
+  assert.strictEqual(tracking.data[1]?.createdAt, idle[1].createdAt, text(tracking));
+  assert.deepStrictEqual(recorded.data, { recorded: true, kept: 1, closed: 0 }, text(recorded));
+  const kept = later[0].data.filter(d => d.outcome === 'kept');
+  assert.deepStrictEqual(kept.map(d => [d.domain, d.source]), [['a.com', 'cleanup']], 'the kept decision was dropped');
 });
 
 finish('features-tracking.test');
