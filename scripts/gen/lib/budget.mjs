@@ -131,7 +131,8 @@ function termChoices(t, lim, add) {
 function budgetChoices(b, lim, add) {
   for (const t of b.plusMs || []) termChoices(t, lim, add);
   if (typeof b.transferIf === 'string') add(b.transferIf, [true]);
-  if (b.perItem) add(b.perItem.key, [[], Array(1000).fill(1)]);
+  // Lists short enough that the per-item rate shows (BUDGET_SAMPLES compares it), and one long enough for maxS
+  if (b.perItem) add(b.perItem.key, [[], [1], Array(7).fill(1), Array(1000).fill(1)]);
 }
 
 /**

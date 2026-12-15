@@ -2709,6 +2709,8 @@ BUDGET_SAMPLES: Final[tuple[tuple[str, dict[str, Any], float, float], ...]] = (
     ("getTabsWithMemory", {}, 500, 150),
     ("closeTabs", {}, 0, 10),
     ("closeTabs", {"tabIds": []}, 0, 10),
+    ("closeTabs", {"tabIds": [1]}, 0, 10.5),
+    ("closeTabs", {"tabIds": [1, 1, 1, 1, 1, 1, 1]}, 0, 13.5),
     ("closeTabs", {"tabIds": [1] * 1000}, 0, 120),
     ("closeTabs", {}, 2.5, 12.5),
     ("closeTabs", {}, 500, 150),
