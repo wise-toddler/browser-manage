@@ -9,7 +9,7 @@
 // codes, run_script's results and timeouts, paint, and a JS dialog (C7: the call that hits it, the next one failing
 // fast, action=dialog, reload). A third tab (hidden) holds a chat-like page whose message pane keeps itself pinned to
 // the bottom on resize: a crop there, after the pane was scrolled (by the crop's own scroll into view, or by the agent),
-// shows its target's pixels [R6-SHOT]. Never the user's browser.
+// shows its target's pixels, also inside an open shadow root [R6-SHOT]. Never the user's browser.
 import assert from 'node:assert';
 import { Buffer } from 'node:buffer';
 import console from 'node:console';
@@ -183,6 +183,35 @@ try {
     const y = await evaluate(3, 'Math.round(document.getElementById("m3").getBoundingClientRect().y)');
     const r = await shot(3, { clip: { x: 0, y: y + 100, width: 50, height: 300 } });
     for (const at of [5, 150, 295]) assert.deepStrictEqual(pngPixel(r.data, 5, at), MESSAGE_RGB[3], `clip at y=${at}`);
+  });
+  await check('[CP2] [R6-SHOT] ... also for a pinned pane inside an open shadow root; a selector crop tells only its '
+    + 'target\'s scroll ancestors (an idle scroller elsewhere hears nothing)', async () => {
+    // The chat's pane again, inside a shadow root (the light-DOM one hidden meanwhile), and an idle scroller beside it
+    await evaluate(3, `(() => { pane.style.display = 'none';
+      const idle = document.createElement('div'); idle.id = 'idle';
+      idle.style.cssText = 'position:fixed;top:0;right:0;width:40px;height:40px;overflow:auto';
+      idle.innerHTML = '<div style="height:400px"></div>'; document.body.append(idle);
+      window.idleHeard = 0; idle.addEventListener('scroll', () => window.idleHeard++);
+      const host = document.createElement('div'); host.id = 'host'; document.body.append(host);
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = '<div id="spane" style="position:fixed;top:50px;bottom:60px;left:0;right:0;overflow:auto">'
+        + ${JSON.stringify(MESSAGE_RGB)}.map((c, i) => '<div id="s' + i + '" style="height:450px;background:rgb(' + c + ')">'
+        + '</div>').join('') + '</div>';
+      const sp = root.getElementById('spane'); window.sp = sp; let atBottom = true;
+      sp.addEventListener('scroll', () => { atBottom = sp.scrollTop + sp.clientHeight >= sp.scrollHeight - 2; });
+      const pin = () => { if (atBottom) sp.scrollTop = sp.scrollHeight; };
+      addEventListener('resize', pin); new ResizeObserver(pin).observe(sp); })(), 1`);
+    try {
+      for (const i of [3, 4]) {
+        await evaluate(3, 'sp.scrollTop = sp.scrollHeight; sp.dispatchEvent(new Event("scroll"))');
+        const r = await shot(3, { selector: `#s${i}` });
+        for (const y of [5, 225, 445]) assert.deepStrictEqual(pngPixel(r.data, 5, y), MESSAGE_RGB[i], `#s${i} at y=${y}`);
+      }
+      assert.strictEqual(await evaluate(3, 'window.idleHeard'), 0, 'a scroller off the target\'s path heard the crop');
+    } finally {
+      await evaluate(3, `document.getElementById('host').remove(); document.getElementById('idle').remove();
+        pane.style.display = ''; 1`);
+    }
   });
   await check('screenshot full page: 20000px in 8000px tiles, the last one shorter, a tile past the end an error', async () => {
     let r = await shot(2, { fullPage: true });

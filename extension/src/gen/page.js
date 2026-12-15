@@ -36,10 +36,22 @@ export function cropBox(sel, clip, scroll) {
     }
     return null;
   };
-  // Whether a scrolling (or clipping) ancestor of e hides part of it
+  // The document and every open shadow root in it, breadth-first
+  const shadowRoots = () => {
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++) {
+      for (const e of roots[i].querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot);
+    }
+    return roots;
+  };
+  // e's parent, across an open shadow root to its host; null above <html>
+  const parentAcross = e => e.parentElement ?? e.getRootNode().host ?? null;
+  // Whether a box overflows (it can scroll)
+  const overflows = e => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
+  // Whether a scrolling (or clipping) ancestor of e hides part of it (across open shadow roots)
   const scrollClipped = e => {
     const b = e.getBoundingClientRect();
-    for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+    for (let p = parentAcross(e); p && p !== document.body && p !== document.documentElement; p = parentAcross(p)) {
       const cs = getComputedStyle(p);
       if (!/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) continue;
       const pb = p.getBoundingClientRect();
@@ -47,27 +59,29 @@ export function cropBox(sel, clip, scroll) {
     }
     return false;
   };
-  // Tell the page now where its boxes are scrolled: a scroll event on every scrollable box, and on the document for the
-  // window. A hidden tab renders no frames, so a scroll made since its last one (ours into view, or an agent's script)
-  // is not told to the page until the capture renders one, and there the resize event the capture itself causes runs
-  // first (resize steps come before scroll steps): a pane that keeps itself pinned to the bottom (a chat's message list)
-  // snaps back before it hears of the scroll, and the box measured here shows its neighbour
-  const scrollsTold = () => {
+  // Tell the page now where its boxes are scrolled: a scroll event on each box that can matter (e given: its
+  // overflowing ancestors, across open shadow roots; none: every overflowing box, open shadow roots included), and on the
+  // document for the window. A hidden tab renders no frames, so a scroll made since its last one (ours into view, or an
+  // agent's script) is not told to the page until the capture renders one, and there the resize event the capture itself
+  // causes runs first (resize steps come before scroll steps): a pane that keeps itself pinned to the bottom (a chat's
+  // message list) snaps back before it hears of the scroll, and the box measured here shows its neighbour. The page's
+  // own handlers hear these events (CHANGES.md)
+  const scrollsTold = e => {
     const { body, documentElement: root } = document;
-    for (const e of document.querySelectorAll('*')) {
-      const scrolls = e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
-      if (scrolls && e !== body && e !== root) e.dispatchEvent(new Event('scroll'));
-    }
+    const boxes = [];
+    if (e) for (let p = parentAcross(e); p; p = parentAcross(p)) boxes.push(p);
+    else for (const r of shadowRoots()) boxes.push(...r.querySelectorAll('*'));
+    for (const b of boxes) if (b !== body && b !== root && overflows(b)) b.dispatchEvent(new Event('scroll'));
     document.dispatchEvent(new Event('scroll', { bubbles: true }));
   };
   // The box of sel's element in viewport CSS px ({ error } when there is none). With scroll=true (an offscreen capture)
   // an element hidden by a scrolling ancestor (app-shell containers) is scrolled into view first, and the page told of
-  // every scroll; window-level offscreen positions don't need it, captureBeyondViewport reaches them
+  // its ancestors' scroll; window-level offscreen positions don't need it, captureBeyondViewport reaches them
   const elementBox = (sel, scroll) => {
     const e = deepQuery(sel);
     if (!e) return { error: 'not found' };
     if (scroll && scrollClipped(e)) e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    if (scroll) scrollsTold();
+    if (scroll) scrollsTold(e);
     const b = e.getBoundingClientRect();
     return { x: b.x, y: b.y, width: b.width, height: b.height };
   };
