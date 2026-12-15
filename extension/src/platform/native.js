@@ -34,12 +34,14 @@ let reconnectDelay = RECONNECT_MIN_MS;
 let onCall = null;
 /** @type {Identify | null} */
 let identify = null;
-// The port the host knows us on (identify went out on it), and whether an identify is on its way: one that failed (a
-// storage read at start) is sent again by the next startNative (the keepalive), or the host would never register this
-// profile while the port stays up
+// The port the host knows us on (identify went out on it), and the port an identify is on its way to: one that failed
+// (a storage read at start) is sent again by the next startNative (the keepalive), or the host would never register
+// this profile while the port stays up. Per port: a reconnect while an identify for the dropped port is pending
+// identifies the new one at once
 /** @type {chrome.runtime.Port | null} */
 let identified = null;
-let identifying = false;
+/** @type {chrome.runtime.Port | null} */
+let identifying = null;
 
 /**
  * One reply as the port carries it, or BASE's error for one that can't go: over the 64 MB message cap, or not JSON
@@ -142,8 +144,8 @@ function connect() {
  * @param {chrome.runtime.Port} p
  */
 function sendIdentify(p) {
-  if (!identify || identifying || identified === p) return;
-  identifying = true;
+  if (!identify || identifying === p || identified === p) return;
+  identifying = p;
   const version = chrome.runtime.getManifest().version;
   identify().then(info => {
     p.postMessage({ action: 'identify', payload: { ...info, version, protocol: PROTOCOL } });
@@ -151,7 +153,7 @@ function sendIdentify(p) {
   })
     // swallow: logged, as BASE did; the next startNative (the keepalive alarm) sends it again
     .catch(e => console.error('identify failed:', messageOf(e)))
-    .finally(() => { identifying = false; });
+    .finally(() => { if (identifying === p) identifying = null; });
 }
 
 /**

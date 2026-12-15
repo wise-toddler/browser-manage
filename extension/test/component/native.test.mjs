@@ -262,6 +262,25 @@ await check('[R6-JS-9] [N5] an identify that failed is sent again by the next st
     JSON.stringify(ports[0].sent));
 });
 
+await check('[R6-JS-9] [N5] a reconnect while the dropped port\'s identify is still pending identifies the new port at once',
+  async () => {
+    const { ports, native } = await setup();
+    let n = 0, release;
+    const slow = () => (++n === 1 ? new Promise(r => { release = () => r({ ...WHO }); }) : Promise.resolve({ ...WHO }));
+    native.startNative(handle, slow);
+    await flush();
+    ports[0].drop();
+    await until('the reconnect', () => ports.length === 2);
+    await flush();
+    const identifies = p => p.sent.filter(m => m.action === 'identify').length;
+    assert.strictEqual(identifies(ports[1]), 1, 'the new port waited for the dropped one\'s identify');
+    release();
+    await flush();
+    native.startNative(handle, slow);
+    await flush();
+    assert.deepStrictEqual([identifies(ports[0]), identifies(ports[1])], [0, 1]);
+  });
+
 await check('[N5] requests reach the handler as (action, payload, {source: native}); replies carry their id; postRename renames', async () => {
   const { ports, native } = await setup();
   native.postRename('early'); // no port yet: nothing to tell, nothing thrown
