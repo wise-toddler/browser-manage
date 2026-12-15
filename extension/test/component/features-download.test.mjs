@@ -150,14 +150,14 @@ await check('[DL2] extension mode: a Content-Length over the contract\'s cap is 
 
 // The worker's fetch answers url with a streamed body of these chunks (a function: made as they are pulled); other
 // URLs go to FakeChrome's offline fetch. Returns the restore
-function streamFetch(url, chunks, headers = {}) {
+function streamFetch(url, chunks, headers = {}, status = 200) {
   const fakeFetch = globalThis.fetch;
   globalThis.fetch = async u => {
     if (String(u) !== url) return fakeFetch(u);
     const next = typeof chunks === 'function' ? chunks : (list => () => list.shift())([...chunks]);
     const body = new ReadableStream({ pull(c) { const v = next(); if (v) c.enqueue(v); else c.close(); } },
       { highWaterMark: 0 });
-    return new Response(body, { status: 200, headers: { 'content-type': 'application/octet-stream', ...headers } });
+    return new Response(body, { status, headers: { 'content-type': 'application/octet-stream', ...headers } });
   };
   return () => { globalThis.fetch = fakeFetch; };
 }
@@ -199,6 +199,26 @@ await check('[R6-JS-4] [DL2] a body in chunks of odd sizes comes back as its byt
   try {
     const r = await call('download', { tabId: 9, url });
     assert.deepStrictEqual([r.bytes, r.b64, r.mode], [want.length, want.toString('base64'), 'extension'], text(r));
+  } finally {
+    restore();
+    delete world.page;
+  }
+});
+
+await check('[R7-J-md9] extension mode: an HTTP error\'s text body is read only as far as the start it quotes',
+  async () => {
+  const url = 'https://files.example/missing.html';
+  const total = 16 * MIB_CHUNK;
+  const page404 = new TextEncoder().encode(`<p>${'é'.repeat(MIB_CHUNK)}`).slice(0, MIB_CHUNK);
+  let pulled = 0;
+  world.page = PAGE_FAILS;
+  const restore = streamFetch(url, () => (pulled < total ? (pulled += MIB_CHUNK, page404) : null),
+    { 'content-type': 'text/html; charset=utf-8' }, 404);
+  try {
+    const r = await call('download', { tabId: 9, url });
+    assert.strictEqual(text(r), text({ error: `GET ${url} returned 404; nothing written`, status: 404,
+      bodyStart: `<p>${'é'.repeat(297)}` }));
+    assert.ok(pulled <= MIB_CHUNK, `read ${pulled} bytes of a ${total}-byte error page to quote 300 characters`);
   } finally {
     restore();
     delete world.page;

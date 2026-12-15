@@ -34,6 +34,8 @@ const PAGE_ANSWER_CAP = Math.ceil(DOWNLOAD_MAX_BYTES / B64_IN) * B64_OUT + FIELD
 const MARK_ID_CHARS = 8;
 const FALLBACK_QUOTE = 200;
 const BODY_START_CHARS = 300;
+// The most bytes those characters take in UTF-8 (a character is at most 4 bytes, and one of them is 2 UTF-16 units)
+const UTF8_MAX_BYTES = 4;
 // btoa's input is built this many bytes at a time
 const B64_CHUNK = 0x8000;
 const ISOLATED = Object.freeze({ ms: CDP_MS, world: /** @type {const} */ ('ISOLATED') });
@@ -193,28 +195,29 @@ async function fetchBytes(url, ms) {
   const mime = (r.headers.get('content-type') || '').split(';')[0].trim();
   const head = { status: r.status, mime, url: r.url || url, disposition: r.headers.get('content-disposition') };
   if (r.status >= HTTP_ERROR) {
-    const bodyStart = /^text\/|json|xml/.test(mime) ? (await r.text()).slice(0, BODY_START_CHARS) : '';
+    const bodyStart = /^text\/|json|xml/.test(mime) ? await textStart(r) : '';
     return finish({ ...head, bodyStart }, 'extension', url);
   }
   const len = Number(r.headers.get('content-length'));
   if (len > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: len }, 'extension', url);
-  const body = await readCapped(r);
-  if (typeof body === 'number') return finish({ ...head, tooBig: body, stopped: true }, 'extension', url);
+  const body = await readCapped(r, DOWNLOAD_MAX_BYTES);
+  if (body.stopped) return finish({ ...head, tooBig: body.n, stopped: true }, 'extension', url);
   if (body.n > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: body.n }, 'extension', url);
   return finish({ ...head, bytes: body.n, b64: base64Of(body.chunks) }, 'extension', url);
 }
 
 /**
- * A response's body, read as it arrives: its chunks and their length, or how many bytes were read when they passed
- * DOWNLOAD_MAX_BYTES (the read stops there, so a big body is never held whole in the worker, whatever its
- * Content-Length said: none, a wrong one, or the compressed size).
+ * A response's body, read as it arrives: its chunks and their length, the read stopped once more than max bytes
+ * came, so a big body is never held whole in the worker, whatever its Content-Length said (none, a wrong one, or the
+ * compressed size).
  * @param {Response} r
- * @returns {Promise<{ chunks: Uint8Array[], n: number } | number>}
+ * @param {number} max
+ * @returns {Promise<{ chunks: Uint8Array[], n: number, stopped: boolean }>}
  */
-async function readCapped(r) {
+async function readCapped(r, max) {
   if (!r.body) { // a body-less answer (204, 304)
     const bytes = new Uint8Array(await r.arrayBuffer());
-    return { chunks: [bytes], n: bytes.length };
+    return { chunks: [bytes], n: bytes.length, stopped: false };
   }
   const reader = r.body.getReader();
   /** @type {Uint8Array[]} */
@@ -222,13 +225,23 @@ async function readCapped(r) {
   let n = 0;
   for (let next = await reader.read(); !next.done; next = await reader.read()) {
     n += next.value.length;
-    if (n > DOWNLOAD_MAX_BYTES) {
-      reader.cancel().catch(() => {}); // swallow: the answer is already decided; the connection just closes
-      return n;
-    }
     chunks.push(next.value);
+    if (n > max) {
+      reader.cancel().catch(() => {}); // swallow: the answer is already decided; the connection just closes
+      return { chunks, n, stopped: true };
+    }
   }
-  return { chunks, n };
+  return { chunks, n, stopped: false };
+}
+
+/**
+ * The start of a text body (an HTTP error's, quoted): its first BODY_START_CHARS characters, read no further.
+ * @param {Response} r
+ */
+async function textStart(r) {
+  const { chunks } = await readCapped(r, BODY_START_CHARS * UTF8_MAX_BYTES);
+  const utf8 = new TextDecoder();
+  return (chunks.map(c => utf8.decode(c, { stream: true })).join('') + utf8.decode()).slice(0, BODY_START_CHARS);
 }
 
 /**
