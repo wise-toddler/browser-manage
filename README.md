@@ -186,15 +186,17 @@ browser-manage/
 │                              #   results recorded on 3.5.0, CHANGES.md: the approved differences)
 ├── scripts/
 │   ├── test.sh                # every check, by target; CI runs the same targets
-│   ├── gen/                   # dev-only generators, `scripts/gen/all [--check]`: contract.mjs, page.mjs, docs.py
+│   ├── gen/                   # dev-only generators, `scripts/gen/all [--check]`: contract.mjs (its parts in lib/),
+│   │                          #   page.mjs, docs.py
 │   ├── lint/                  # pinned ESLint and tsc (package-lock.json), their configs, and the repo's own checks:
 │   │                          #   tscheck.mjs (D5), invariants.mjs (CT6), py_numbers.py (§3.8)
 │   ├── mutants.json, mutate.py # the curated mutants (docs/architecture.md §4.7) and their runner
 │   └── e2e/                   # the live e2e (manual, merger-only): e2e.sh + site/
-├── docs/architecture.md       # the design: layers, modules and their invariants, testing, migration, decisions
+├── docs/architecture.md       # the reference: layers, modules and their invariants, cross-cutting rules, testing
+├── docs/rewrite-notes.md      # how the 4.0.0 rewrite was built: each workstream's notes, the design's history
 ├── docs/releasing.md          # release steps, and the evidence a release PR carries
 ├── CHANGELOG.md               # one section per release
-└── .github/workflows/         # ci.yml (every PR and push to main, weekly; mutants weekly), release.yml (on a v* tag:
+└── .github/workflows/         # ci.yml (every PR and push to main, weekly; mutants on PRs and weekly), release.yml (on a v* tag:
                                #   checks and mutants, the zip smoke-tested, then a draft release published last)
 ```
 
@@ -234,7 +236,8 @@ scripts/test.sh py         # mcp-server/tests/{unit,component,integration} (TAB_
 scripts/test.sh py39       # the host's classes and the shared codecs under Python 3.9, then the host under 3.9 on the
                            #   wire (PY39=/path, else python3.9 or /usr/bin/python3)
 scripts/test.sh list       # every test file and the target that runs it
-python3 scripts/mutate.py  # the curated mutants: each must make its named tests fail (CI: weekly, and on release)
+python3 scripts/mutate.py  # the curated mutants: each must make its named tests fail (CI: the ones a PR touches,
+                           #   --only-touched <base>; all of them weekly and on release)
 ```
 
 Test files are found by glob, one layer per directory, and CI calls these same targets, so a new test file runs in CI
@@ -247,8 +250,8 @@ with a perl watchdog.
 Tests wait on conditions, not time: browserless JS tests run on a virtual clock (`extension/test/harness/virtual-clock.mjs`:
 timers and `Date` advance 1ms per event-loop turn, so a 1s wait is measured exactly and takes no real time), Python tests on
 `tests/fakes.FakeClock` through the injected `Clock`; only the integration and Chrome tests see real time, with ceilings far
-from the failure. No test patches a module global or reads source text: handlers get a `ToolContext` (Python) or run
-through `dispatch` on FakeChrome (JS). The goldens (`mcp-server/tests/golden/`, `extension/test/golden/`) were recorded on
+from the failure. No test patches a project module global or reads source text: handlers get a `ToolContext` (Python)
+or run through `dispatch` on FakeChrome (JS). The goldens (`mcp-server/tests/golden/`, `extension/test/golden/`) were recorded on
 3.5.0 and pin every tool result and extension answer; a golden changes only with an approved row in
 `mcp-server/tests/golden/CHANGES.md`.
 
@@ -260,7 +263,8 @@ node-unit job).
 Generated files are checked in, so the unpacked extension and `uv run` need no build step: `scripts/gen/all` writes them
 (`contract/*.json` → `src/gen/contract.js`, `browser_manage/shared/contract.py` and the host copies; `page-src/` →
 `src/gen/page.js` and `browser_manage/gen/page_fns.py`, each in-page function with the helpers it uses copied in; the tool
-registry and the test tree → the tables in this README), and `--check` says what is stale. Read and measure the sources:
+registry and the test tree → the tables in this README and `tests/component/tools_list.golden.json`), and `--check`
+says what is stale. Read and measure the sources:
 the generated files repeat the helpers on purpose.
 
 Style gates (fail the lint target; none is suppressed): 120 columns, functions of at most 40 lines, complexity 10, at most 6

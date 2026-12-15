@@ -16,7 +16,8 @@
    - `scripts/test.sh all` on the tagged commit (lint, browserless JS, headless Chrome, the smoke test, Python, the host
      under Python 3.9), skipping `capture.test.mjs` (`SKIP_TESTS`: headless Chrome on Linux never paints a hidden tab; CI's macOS job runs it);
    - the mutation gate (D10): `python3 scripts/mutate.py` applies every curated mutant of `scripts/mutants.json` in a
-     throwaway copy and fails the release if one survives (CI's `mutants` job runs the same weekly);
+     throwaway copy and fails the release if one survives (CI's `mutants` job runs the ones a PR touches, and all of
+     them weekly, on Linux and macOS);
    - the extension zip is built, unzipped, and loaded into Chrome for Testing with the real native host
      (`EXT_DIR=<unzipped>/extension scripts/test.sh smoke`): the files a user installs, not the source tree;
    - the tested zip and the release notes (that version's CHANGELOG.md section) go to the run as an artifact.
