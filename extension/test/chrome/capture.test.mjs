@@ -37,6 +37,7 @@ const FIXTURE = `<!doctype html><html><head><title>Capture</title><style>
 <button id="realbtn" style="position:absolute;top:800px;left:10px;width:120px;height:40px">real</button>
 <button id="covered" style="position:absolute;top:900px;left:10px;width:100px;height:30px">covered</button>
 <div id="overlay" style="position:absolute;top:890px;left:0;width:200px;height:60px;background:rgba(0,0,0,.1)"></div>
+<input id="ro" readonly value="fixed" style="position:absolute;top:1000px">
 <script>
   window.twinClicks = []; document.querySelectorAll('.twin').forEach(t => t.addEventListener('click', () => twinClicks.push(t.textContent)));
   // Like X's Draft.js composer: Enter is a newline that re-renders the editor, dropping focus for a moment
@@ -271,6 +272,12 @@ try {
     const late = await act(2, { action: 'type', selector: '#late2', text: 'ok' });
     assert.ok(!late.error && !late.warning, JSON.stringify(late));
     assert.strictEqual(await evaluate(2, 'document.getElementById("late2").value'), 'ok');
+  });
+  await check('[R6-C2] type into a focused read-only field fails (no silent ok), and the field keeps its value', async () => {
+    await evaluate(2, 'document.getElementById("ro").focus(), 1');
+    const r = await act(2, { action: 'type', text: 'x' });
+    assert.match(r.error ?? '', /no editable field has focus.*Nothing was typed/, JSON.stringify(r));
+    assert.strictEqual(await evaluate(2, 'document.getElementById("ro").value'), 'fixed');
   });
   await check('with no editable field focused, type refuses instead of pressing keys on the page (single-key site shortcuts)', async () => {
     await evaluate(2, 'window.pageKeys = 0; document.addEventListener("keydown", () => window.pageKeys++); document.activeElement.blur(), 1');
