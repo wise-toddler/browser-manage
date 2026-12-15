@@ -109,6 +109,9 @@ export function budgetS(contract, limits, action, p = {}, extraS = 0) {
   return Math.min(ownSeconds(a.budget, p, limits) + extraS + load, limits.MAX_TIMEOUT_S.value);
 }
 
+// Values of a numeric key that aren't a plain number, or are a fraction: a bool and a numeric string count as absent
+const ODD_NUMBERS = [true, '5', 2.5];
+
 /**
  * The values worth trying for one plusMs term's key (and the keys its `when` reads)
  * @param {string | Obj} t
@@ -116,14 +119,14 @@ export function budgetS(contract, limits, action, p = {}, extraS = 0) {
  * @param {(key: string, values: unknown[]) => void} add
  */
 function termChoices(t, lim, add) {
-  if (typeof t === 'string') { add(t, [0, -1, 1e9]); return; }
+  if (typeof t === 'string') { add(t, [0, -1, 1e9, ...ODD_NUMBERS]); return; }
   const ref = lim[t.limit || t.upTo];
-  add(t.key, [0, -1, 1e9, ...(ref ? [ref.value, ref.max ?? ref.value] : [])]);
+  add(t.key, [0, -1, 1e9, ...ODD_NUMBERS, ...(ref ? [ref.value, ref.max ?? ref.value] : [])]);
   for (const [k, v] of Object.entries(t.when || {})) add(k, [v, `not-${v}`]);
 }
 
 /**
- * The values worth trying for each payload key one budget reads: absent (undefined), 0, the range ends, huge
+ * The values worth trying for each payload key one budget reads: absent (undefined), 0, the range ends, huge, odd
  * @param {Obj} b a budget or worst case
  * @param {Limits} lim
  * @param {(key: string, values: unknown[]) => void} add
