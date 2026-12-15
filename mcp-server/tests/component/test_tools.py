@@ -77,6 +77,26 @@ def check_pr_status_via_gh() -> None:
     print("PASS [AN] gh is called with an argv list, once per ungrouped PR; check_prs=false calls nothing")
 
 
+def check_unknown_prs_warned() -> None:
+    """[R6-PY-E2] PR tabs gh couldn't tell (missing, logged out, timed out) stay open_prs and the report warns how many; none: no warning."""
+    unknown = "PR status unknown for 2 tab(s): gh missing, logged out or timed out"
+    kit.gh_states({"o/r/pull/1": "merged"})
+    tabs = [tab(1, "https://github.com/o/r/pull/1"), tab(2, "https://github.com/o/r/pull/2"), tab(3, "https://github.com/o/r/pull/3/files")]
+    report = cleanup(tabs, check_prs=True)
+    assert report.get("warnings") == [unknown] and ids(report, "merged_prs") == [1] and report.get("open_prs_count") == 2, report
+    assert list(report)[:2] == ["total", "warnings"], list(report)
+    kit.gh_states({"o/r/pull/1": "merged", "o/r/pull/2": "open", "o/r/pull/3": "closed"})
+    assert "warnings" not in cleanup(tabs, check_prs=True)
+    kit.gh_states({})
+    assert "warnings" not in cleanup(tabs, check_prs=False)
+    # After the learning data's own warning when that read failed too
+    kit.gh_states({"o/r/pull/1": "merged"})
+    ext = kit.fake(("getTabs", tabs), ("getDecisionLog", {"error": "boom"}))
+    content, failed = kit.run("browser_tab_report", {"kind": "cleanup", "check_prs": True, "profile": "work"}, ext)
+    assert not failed and json.loads(content[0])["warnings"] == ["no predictions: Error: boom", unknown], content
+    print("PASS [R6-PY-E2] the cleanup report warns how many PR states gh couldn't tell (after a learning-data warning); none: no warning")
+
+
 def check_search_names_failed_profiles() -> None:
     """[tool] search_all_tabs names each profile that didn't answer (errors), and fails only when none did (r5, M22)."""
     work = {"browser": "edge", "profile": "a1", "name": "work", "sock": None, "pid": 1, "last_seen": kit.CLOCK_TIME}
@@ -282,7 +302,7 @@ def check_data_url_without_comma() -> None:
 
 def main() -> None:
     """Run every check."""
-    kit.checks(check_grouped_kept, check_signin_by_segment, check_pr_status_via_gh, check_search_names_failed_profiles,
+    kit.checks(check_grouped_kept, check_signin_by_segment, check_pr_status_via_gh, check_unknown_prs_warned, check_search_names_failed_profiles,
                check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma)
