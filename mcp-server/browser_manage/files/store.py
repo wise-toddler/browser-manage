@@ -192,8 +192,11 @@ def _finish(at: Target, data: bytes, existed: bool, quarantine_at: float | None)
 
 def read_in(path: str, run_dir: str, max_bytes: int) -> bytes:
     """A caller-given file's bytes, opened in its checked folder with no link at its end; OSError past max_bytes."""
-    # The real path, as the policy checked it: a link the caller named is followed once, here, and nothing after
+    # The real path, checked again by the whole policy: a link the caller named is followed once, here (it may point
+    # elsewhere than when the caller's path was checked), and nothing after
     real = os.path.realpath(path)
+    if (why := path_policy_error(real, run_dir)):
+        raise PathRefused(why)
     folder = open_folder(real, run_dir)
     try:
         fd = os.open(os.path.basename(real), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)

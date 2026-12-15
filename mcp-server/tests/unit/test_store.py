@@ -87,7 +87,8 @@ def link_planted_after_check(path: str) -> Iterator[None]:
 
 def race_hook(event: str, args: tuple[Any, ...]) -> None:
     """Audit hook: once armed, link the path when its new file is fdopen'ed, make it just before an O_EXCL os.open (by path or,
-    in its held folder, by name), or swap the folder path for a link to RACE['to'] at the first open of it or of RACE['file']."""
+    in its held folder, by name), swap the folder path for a link to RACE['to'] at the first open of it or of RACE['file'], or
+    re-point the link at path to RACE['to'] at its first open."""
     if event != "open" or RACE["kind"] is None or RACE["fired"]:
         return
     path, target = RACE["path"], args[0]
@@ -102,6 +103,10 @@ def race_hook(event: str, args: tuple[Any, ...]) -> None:
     elif RACE["kind"] == "swap" and target in (path, RACE["file"]):
         RACE["fired"] = True
         os.rename(path, path + ".moved")
+        os.symlink(RACE["to"], path)
+    elif RACE["kind"] == "repoint" and target == path:
+        RACE["fired"] = True
+        os.unlink(path)
         os.symlink(RACE["to"], path)
 
 
@@ -322,6 +327,24 @@ def check_upload_parent_swapped() -> None:
     print("PASS [F4] an upload whose folder is swapped for a link to a guarded dir after the check: refused, nothing sent")
 
 
+def check_upload_link_repointed() -> None:
+    """[F1] [R6-BUG4] browser_upload: a link checked while it named a plain file, re-pointed at a hidden one before the read, is refused (the
+    read runs the whole policy again on the real path it opens), nothing sent."""
+    d = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, ".ssh"))
+    benign, key, link = os.path.join(d, "benign.txt"), os.path.join(d, ".ssh", "id_rsa"), os.path.join(d, "pick.txt")
+    for f, data in ((benign, b"fine"), (key, b"PRIVATE-KEY")):
+        with open(f, "wb") as out:
+            out.write(data)
+    os.symlink(benign, link)
+    ext = kit.fake(("uploadFiles", {"ok": True}))
+    with raced("repoint", link, to=key):
+        content, failed = kit.run("browser_upload", {"tab_id": 5, "paths": [link], "ref": 1, "profile": "work"}, ext)
+    assert failed and content == [f"Error: refusing to read {link}: it is hidden or inside a hidden folder (a path part starts with '.')"], content
+    assert ext.calls == [], ext.call_log
+    print("PASS [F1] [R6-BUG4] a link re-pointed at a hidden file after the upload's check: refused when read, nothing sent")
+
+
 def xattr(path: str) -> bool:
     """Whether the file carries com.apple.quarantine."""
     return subprocess.run(["/usr/bin/xattr", "-p", QUARANTINE, path], capture_output=True, check=False).returncode == 0
@@ -432,7 +455,7 @@ def main() -> None:
     """Run every check."""
     kit.checks(check_symlink_never_followed, check_link_planted_after_check, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
                check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing,
-               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_write_only_folder, check_upload_parent_swapped, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
+               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_write_only_folder, check_upload_parent_swapped, check_upload_link_repointed, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
 
 
 if __name__ == "__main__":
