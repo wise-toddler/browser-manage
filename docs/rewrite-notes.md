@@ -865,8 +865,9 @@ before it; behaviour an agent can see has a `mcp-server/tests/golden/CHANGES.md`
     has it, so a write-only drop box still works; a part swapped for a link since the realpath is refused), runs the
     name checks (`named_error`: hidden, code folders, guarded dirs by name) on that real path and the inode walk up
     through `..` (`held_folder_error`, F4 on what is open), then opens, replaces (random temp name + rename, both
-    relative to that fd) and unlinks only through it. A path ending in `/` keeps v4.0.0's texts (the slash stays on the
-    name opened). Upload bytes the server reads for the in-page fallback go through `RunDirFiles.read`: the whole
+    relative to that fd) and unlinks only through it. A path ending in `/` is answered before any open, from the path as
+    given, with v4.0.0's macOS texts on every OS (the open's errno differs: EEXIST on macOS, EISDIR on Linux; v4.0.0's
+    tools, which check `out_path_error` first, already answered so everywhere). Upload bytes the server reads for the in-page fallback go through `RunDirFiles.read`: the whole
     policy again on the real path read (a link re-pointed after the check), the same folder open, `O_NOFOLLOW`. Left as
     is: the paths `browser_upload` sends for CDP's `DOM.setFileInputFiles` are opened by the browser by name. Risk 3
     (no change): the quarantine tag (`xattr`) is set by path after the write through the fd, so a folder swapped in that

@@ -87,15 +87,9 @@ def _open_real(folder: str) -> tuple[int, str]:
     return fd, real
 
 
-def split(path: str) -> tuple[str, str]:
-    """(folder, name) of a path; a trailing '/' stays on the name, so its open fails as v4.0.0's did (a directory)."""
-    head, tail = os.path.split(path.rstrip(os.sep) or os.sep)
-    return head, tail + (os.sep if path.endswith(os.sep) else "")
-
-
 def open_folder(path: str, run_dir: str, own: bool = False) -> int:
     """path's folder, opened from / following no link; PathRefused when the policy refuses the folder held."""
-    head, name = split(path)
+    head, name = os.path.split(path)
     folder, real = _open_real(head)
     try:
         # The policy again, on the folder actually held: the names of its real path (hidden, code folders, guarded dirs)
@@ -182,6 +176,8 @@ def write_out(path: str, data: bytes, run_dir: str, *, overwrite: bool = False, 
     """Write data to path (left 0600): 'Error: ...' or None. own: the server's run-dir file; quarantine_at: F8."""
     if (why := _refusal(path, run_dir, own)):
         return f"Error: refusing to write {path}: {why}"
+    if path.endswith(os.sep):
+        return _folder_path_error(path, overwrite or own)
     try:
         folder = open_folder(path, run_dir, own)
     except PathRefused as e:
@@ -189,9 +185,20 @@ def write_out(path: str, data: bytes, run_dir: str, *, overwrite: bool = False, 
     except OSError as e:
         return f"Error: could not write {path}: {e.strerror or e}"
     try:
-        return _write_at(Target(folder, split(path)[1], path), data, overwrite or own, quarantine_at)
+        return _write_at(Target(folder, os.path.basename(path), path), data, overwrite or own, quarantine_at)
     finally:
         os.close(folder)
+
+
+def _folder_path_error(path: str, replace: bool) -> str:
+    """write_out's answer for a path ending in '/' (a folder, never written): v4.0.0's texts, the same on every OS."""
+    # Decided on the path as given: the open's errno for it differs by OS (an existing folder: EEXIST on macOS, EISDIR
+    # on Linux). As v4.0.0 answered on macOS, and its tools (out_path_error checks first) on every OS
+    if os.path.isdir(path):
+        return f"Error: could not write {path}: {os.strerror(errno.EISDIR)}" if replace else \
+            f"Error: {path} already exists; pass overwrite=true to replace it"
+    gone = not os.path.lexists(path.rstrip(os.sep))
+    return f"Error: could not write {path}: {os.strerror(errno.ENOENT if gone else errno.ENOTDIR)}"
 
 
 def _write_at(at: Target, data: bytes, replace: bool, quarantine_at: float | None) -> str | None:

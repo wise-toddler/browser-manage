@@ -246,14 +246,18 @@ def check_failures_leave_nothing() -> None:
 
 
 def check_trailing_slash() -> None:
-    """[F7] [R6-SLASH] a path ending in '/' gets v4.0.0's texts: an existing folder 'already exists' / 'Is a directory', a missing one 'No such file'."""
+    """[F7] [R6-SLASH] a path ending in '/' gets v4.0.0's (macOS) texts on every OS: an existing folder 'already exists' / 'Is a directory', a
+    missing one 'No such file', a file 'Not a directory'."""
     d = tempfile.mkdtemp()
     os.mkdir(os.path.join(d, "sub"))
-    have, missing = os.path.join(d, "sub") + "/", os.path.join(d, "new") + "/"
+    with open(os.path.join(d, "f.txt"), "wb") as f:
+        f.write(b"keep")
+    have, missing, file = os.path.join(d, "sub") + "/", os.path.join(d, "new") + "/", os.path.join(d, "f.txt") + "/"
     assert write_out(have, b"x") == f"Error: {have} already exists; pass overwrite=true to replace it", write_out(have, b"x")
     assert write_out(have, b"x", overwrite=True) == f"Error: could not write {have}: Is a directory", write_out(have, b"x", overwrite=True)
     assert write_out(missing, b"x") == f"Error: could not write {missing}: No such file or directory", write_out(missing, b"x")
-    assert sorted(os.listdir(d)) == ["sub"] and os.listdir(os.path.join(d, "sub")) == [], os.listdir(d)
+    assert write_out(file, b"x", overwrite=True) == f"Error: could not write {file}: Not a directory", write_out(file, b"x", overwrite=True)
+    assert sorted(os.listdir(d)) == ["f.txt", "sub"] and os.listdir(os.path.join(d, "sub")) == [] and read(os.path.join(d, "f.txt")) == b"keep", os.listdir(d)
     print("PASS [F7] [R6-SLASH] a path ending in '/': v4.0.0's 'already exists' / 'Is a directory' / 'No such file' texts, nothing written")
 
 
