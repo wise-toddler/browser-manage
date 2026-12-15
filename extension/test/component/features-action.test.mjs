@@ -192,6 +192,15 @@ for (const [name, world, subs] of [
   });
 }
 
+await check('[R6-JS-12] [AC2] a DOM fallback that gets no answer from the page fails as not scriptable, never ": undefined"',
+  async () => {
+    const world = { ...worldOf('none'), page: { domAction: null } };
+    const { results } = steps(world, [{ action: 'click', selector: '#a' }, { action: 'type', selector: '#a', text: 'x' }]);
+    for (const r of results) {
+      assert.strictEqual(text(r), text({ error: 'page returned nothing (not scriptable: browser/extension page?)' }));
+    }
+  });
+
 const debuggerOnly = Object.keys(SUB_ACTIONS).filter(s => SUB_ACTIONS[s].honors.dom === null);
 const ONLY_SAMPLES = { reload: { hard: true }, paint: { ms: 120 }, visible: { ms: 1000 }, dialog: { accept: true } };
 
