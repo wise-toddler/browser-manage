@@ -92,7 +92,7 @@ function finish(v, mode, url) {
   }
   if (v.tooBig) {
     const cap = Math.floor(DOWNLOAD_MAX_BYTES / (MIB / TENTHS)) / TENTHS;
-    const size = v.cut ? `at least ${v.tooBig} bytes (the read stopped there)` : `${v.tooBig} bytes`;
+    const size = v.stopped ? `at least ${v.tooBig} bytes (the read stopped there)` : `${v.tooBig} bytes`;
     return fail(`${url} is ${size}, over the ${cap} MB limit; nothing written`, { status: v.status });
   }
   return {
@@ -199,7 +199,7 @@ async function fetchBytes(url, ms) {
   const len = Number(r.headers.get('content-length'));
   if (len > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: len }, 'extension', url);
   const body = await readCapped(r);
-  if (typeof body === 'number') return finish({ ...head, tooBig: body, cut: true }, 'extension', url);
+  if (typeof body === 'number') return finish({ ...head, tooBig: body, stopped: true }, 'extension', url);
   if (body.n > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: body.n }, 'extension', url);
   return finish({ ...head, bytes: body.n, b64: base64Of(body.chunks) }, 'extension', url);
 }
