@@ -1,9 +1,7 @@
-"""analysis/prs.py: a PR tab's state through gh (the argv), cached per PR (final states for good, open for the TTL, unknown never). Run: cd mcp-server && uv run python3 tests/unit/test_prs.py"""
+"""analysis/prs.py: a PR tab's state through gh (the argv), cached per PR (final states for good, open for the TTL, unknown for a minute). Run: cd mcp-server && uv run python3 tests/unit/test_prs.py"""
 
 # PrStatus with an injected runner (a fake gh answering by PR number, logging each argv) on a FakeClock; the real runner
-# once with no gh on PATH. tests/component/test_tools.py checks the cleanup report's gh calls through the fake gh on PATH.
-# Since round 6 (PY-C1) an unknown state is kept UNKNOWN_TTL_S, not never: the summary line above changes with README's
-# next regeneration (scripts/gen/docs.py writes it into README's test table)
+# once with no gh on PATH. tests/component/test_tools.py checks the cleanup report's gh calls through the fake gh on PATH
 import os
 import subprocess
 import sys
