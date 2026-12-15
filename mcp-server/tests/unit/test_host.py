@@ -113,18 +113,50 @@ def deep_frame(rid: str) -> bytes:
 
 
 def check_link_deep_nesting() -> None:
-    """[H3] a reply nested deeper than json can recurse never ends the drain: skipped and logged (3.9-3.13), or decoded whole (3.14+)."""
+    """[H3] a reply nested deeper than json can recurse never ends the drain: logged and answered as an error (3.9-3.13), or decoded whole (3.14+)."""
     lk, r, w = link()
     before = len(log_text().splitlines())
     lk.feed(deep_frame("s1-1") + frame({"id": "s1-2", "result": "after"}))
+    got = drain(lk)
     # Ids only: comparing a 100000-deep value would itself recurse
-    ids = [m.get("id") for m in drain(lk)]
-    assert ids in (["s1-2"], ["s1-1", "s1-2"]), ids
-    assert ids == ["s1-1", "s1-2"] or len(log_text().splitlines()) > before, "a skipped frame is logged"
+    assert [m.get("id") for m in got] == ["s1-1", "s1-2"], [m.get("id") for m in got]
+    skipped = isinstance(got[0]["result"], dict)
+    assert not skipped or len(log_text().splitlines()) > before, "a skipped frame is logged"
     os.close(r)
     os.close(w)
-    how = "decoded" if ids[0] == "s1-1" else "logged and skipped"
+    how = "logged, its client answered with an error" if skipped else "decoded"
     print(f"PASS [H3] a reply nested {DEEP} deep is {how} under Python {sys.version.split()[0]}; the frame behind it still comes out")
+
+
+def check_unrelayable_reply() -> None:
+    """[H3] [R6-PY-E3] a reply the host can't decode (its id still readable) or can't encode again answers its client with an error at once."""
+    lk, r, w = link()
+    lk.feed(frame(b'{"id": "s1-7", "result": {SECRET-BAD-77') + frame(b'{"result": 1, "id": "s1-8"') + frame({"id": "s1-9", "result": 9}))
+    got = drain(lk)
+    os.close(r)
+    os.close(w)
+    why = "reply could not be relayed: the host couldn't decode the extension's answer (39 bytes)"
+    assert got == [{"id": "s1-7", "result": {"error": why, "retryable": False}}, {"id": "s1-9", "result": 9}], got
+    assert "SECRET-BAD-77" not in log_text()
+    # Decoded, but it can't be encoded again (nested one level past the limit): the client still hears at once
+    run = runtime.private_dir(os.path.join(TMP, "r4"))
+    h, out, r, w = host(run)
+    replies: list[Any] = []
+
+    def reply(conn: Any, client_id: object, result: object) -> None:
+        """ClientHub.reply, its first call failing as json.dumps does on a value nested too deep."""
+        replies.append((conn, client_id, result))
+        if len(replies) == 1:
+            raise RecursionError("maximum recursion depth exceeded while encoding a JSON object")
+    h.clients.reply = reply
+    rid = h.pending.add("client", 41)
+    h.handle({"id": rid, "result": [[["deep"]]]})
+    os.close(r)
+    os.close(w)
+    assert replies[1:] == [("client", 41, {"error": "reply could not be relayed: maximum recursion depth exceeded while encoding a JSON object",
+                                           "retryable": False})], replies
+    assert rid not in h.pending and "Couldn't relay a reply: RecursionError" in log_text()
+    print("PASS [H3] [R6-PY-E3] an undecodable reply with a readable id, or one that can't be encoded again: its client gets an error at once")
 
 
 def check_link_corrupt_length() -> None:
@@ -674,7 +706,7 @@ def main() -> None:
     print(f"host classes under Python {sys.version.split()[0]}")
     cwd = os.getcwd()
     os.chdir(TMP)
-    checks = (check_link_frames, check_link_deep_nesting, check_link_corrupt_length, check_link_send_cap, check_link_epipe_eof, check_hub_bad_lines,
+    checks = (check_link_frames, check_link_deep_nesting, check_unrelayable_reply, check_link_corrupt_length, check_link_send_cap, check_link_epipe_eof, check_hub_bad_lines,
               check_hub_long_line, check_hub_slow_reader, check_hub_accept_failure, check_pending, check_registry,
               check_registry_concurrent, check_listener, check_listener_device, check_log_no_forged_lines, check_host_identify, check_host_fallback, check_host_late_and_heartbeat,
               check_host_clocks,

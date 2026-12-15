@@ -17,7 +17,7 @@ from bm_shared import runtime, wire
 from bm_shared.contract import HEARTBEAT_S, MAX_TO_EXTENSION_BYTES
 
 from .clients import ClientHub
-from .link import ExtensionLink
+from .link import UNRELAYED, ExtensionLink
 from .listener import Listener
 from .log import Log, shown
 from .pending import Pending
@@ -77,7 +77,16 @@ class Host:
                 # A late answer: its client timed out and left, or the entry expired; nobody waits for it
                 self.log.line(f"Dropped reply for unknown id {shown(mid)}")
                 return
-            self.clients.reply(waiting[0], waiting[1], message.get("result"))
+            self.relay(waiting[0], waiting[1], message.get("result"))
+
+    def relay(self, conn: socket.socket, client_id: object, result: object) -> None:
+        """Send a reply to the client waiting for it; one that can't be encoded again answers with an error instead."""
+        try:
+            self.clients.reply(conn, client_id, result)
+        except (ValueError, RecursionError) as e:
+            # Decoded, but nested one level too deep to encode again: the client hears it now, not after its budget
+            self.log.line(f"Couldn't relay a reply: {type(e).__name__}")
+            self.clients.reply(conn, client_id, {"error": UNRELAYED.format(e), "retryable": False})
 
     def identify(self, payload: dict[str, Any]) -> None:
         """The extension said which browser and profile it is: listen on that profile's socket and register it."""
