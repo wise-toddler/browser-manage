@@ -13,7 +13,7 @@ import { MIB, clampNumber } from '../core/numbers.js';
 import { evalValue, pageCall, withDebugger } from '../platform/cdp.js';
 import { runInPageMaybe } from '../platform/scripting.js';
 import { captureVisibleTab, getWindow, requireTab } from '../platform/tabs.js';
-import { pumpFrameAt } from '../services/paint.js';
+import { flaglessCapture, pumpFrameAt } from '../services/paint.js';
 import { getViewportOverride, setViewport as emulate } from '../services/viewport.js';
 import { isVisibleMode } from '../services/visible.js';
 import { notFound, targetSelector } from '../services/targets.js';
@@ -26,9 +26,10 @@ import { cropBox, restoreScroll, saveScroll } from '../gen/page.js';
 /** @typedef {{ x: number, y: number, width: number, height: number, sx: number, sy: number, inView?: boolean }} Box */
 /** @typedef {{ selector: string | null | undefined, clip: Record<string, any> | null, notFound: string }} Target */
 /**
- * noFrames: not taken on screen first (onScreenFirst), so for a crop a tab that renders no frames of its own
+ * noFrames: not taken on screen first (onScreenFirst), so for a crop a tab that renders no frames of its own; frames
+ * and mode: the settle frames made and how the offscreen capture was taken (the worker log's note)
  * @typedef {Target & { fullPage: boolean | null, format: string, q: { quality?: number }, crop: boolean,
- *   dpr?: number, noFrames?: boolean }} Shot
+ *   dpr?: number, noFrames?: boolean, frames?: number, mode?: string }} Shot
  */
 
 const FORMATS = ['jpeg', 'png'];
@@ -39,6 +40,9 @@ const QUALITY = Object.freeze({ min: 1, max: 100, value: 85 });
 const RESTORE_PAUSE_MS = 150;
 // A hidden tab's element crop is measured again after each frame rendered for it, at most this many frames
 const SETTLE_FRAMES = 2;
+// A capture without captureBeyondViewport that doesn't answer this soon is taken again with it (paint.js
+// flaglessCapture: a browser that renders no frame of a hidden tab for it costs this once, never a failure)
+const FLAGLESS_MS = CDP_MS / 2;
 // The page's own measures: visibility, dpr (image px per CSS px) and the viewport
 const VIEWPORT_INFO = '({ vis: document.visibilityState, dpr: devicePixelRatio, iw: innerWidth, ih: innerHeight })';
 
@@ -150,6 +154,8 @@ async function captureWith(tabId, cmd, shot, { tileY, viewport }) {
   shot.noFrames = !(await onScreenFirst(tabId, vis, shot));
   const onScreen = shot.noFrames ? null : await captureOnScreen(cmd, shot);
   const out = onScreen || await captureOffscreen(cmd, shot, tileY);
+  // The path taken, for a live check in the worker's log (never in the reply)
+  if (!isFailure(out)) console.debug(`screenshot tab ${tabId}: ${onScreen ? 'on screen' : shot.mode}`);
   return isFailure(out) ? out : { ...out, format: shot.format, dpr, ...(viewport ? { viewport } : {}) };
 }
 
@@ -209,10 +215,11 @@ async function captureOnScreen(cmd, shot) {
 }
 
 /**
- * Hidden tab (it never produces a frame, so a plain capture hangs), full page, or an off-screen crop: render
- * offscreen. That temporarily resizes the viewport, which clamps 100vh app-shell scrollers (Grafana, GCP) to the top,
- * so every scroll position is saved first and put back afterwards, on every path (CP2). A crop that lies inside the
- * viewport (after cropBox scrolled it in) is captured by its clip without that resize (offscreenShot).
+ * Hidden tab (it renders no frames of its own: a plain capture hung in Edge, bb2397a; a clip makes the browser render
+ * one), full page, or an off-screen crop: render offscreen. captureBeyondViewport temporarily resizes the viewport,
+ * which clamps 100vh app-shell scrollers (Grafana, GCP) to the top, so every scroll position is saved first and put
+ * back afterwards, on every path (CP2). A box that lies inside the viewport (a crop after cropBox scrolled it in, the
+ * view itself) is captured by its clip without that resize (offscreenShot).
  * @param {Cmd} cmd
  * @param {Shot} shot
  * @param {unknown} tileY
@@ -241,20 +248,23 @@ async function captureOffscreen(cmd, shot, tileY) {
 async function offscreenShot(cmd, shot, tileY) {
   const area = await offscreenClip(cmd, shot, tileY);
   if (isFailure(area)) return area;
-  // A crop inside the viewport is rendered by its clip alone. captureBeyondViewport emulates the view for the capture,
+  // A box inside the viewport is rendered by its clip alone. captureBeyondViewport emulates the view for the capture,
   // which fires a resize event in the frame it renders, before the page's own scroll handling: a list that keeps its
   // place on resize from scroll state it updates a frame late (a chat or virtual list, as in the Slack report) moved
-  // after cropBox measured, and the crop showed its neighbour (R6-SHOT2)
-  const beyond = area.inView ? {} : { captureBeyondViewport: true };
-  // Offscreen capture renders the whole page even with a viewport clip, so long pages need more time
-  const params = { format: shot.format, clip: area.clip, ...beyond, ...shot.q };
-  const { data } = await cmd('Page.captureScreenshot', params, OFFSCREEN_SHOT_MS);
+  // after cropBox measured, and the crop showed its neighbour (R6-SHOT2); a viewport shot showed it moved
+  const params = { format: shot.format, clip: area.clip, ...shot.q };
+  const quick = area.inView ? await flaglessCapture(cmd, params, FLAGLESS_MS, 'screenshot') : null;
+  const how = quick ? 'clip only' : `captureBeyondViewport${area.inView ? ' (clip only off)' : ''}`;
+  shot.mode = `offscreen, ${how}, ${shot.frames ?? 0} settle frame(s)`;
+  // captureBeyondViewport renders the whole page even with a viewport clip, so long pages need more time
+  const { data } = quick ?? await cmd('Page.captureScreenshot', { ...params, captureBeyondViewport: true },
+    OFFSCREEN_SHOT_MS);
   return { data, fullPage: shot.fullPage, ...area.extra };
 }
 
 /**
  * Where the offscreen capture goes: { clip, extra (the result's crop or tile keys), inView (a crop inside the
- * viewport) }, or a Failure.
+ * viewport, or the view itself at page scale 1) }, or a Failure.
  * @param {Cmd} cmd
  * @param {Shot} shot
  * @param {unknown} tileY
@@ -269,7 +279,7 @@ async function offscreenClip(cmd, shot, tileY) {
   if (shot.fullPage) return fullPageTile(c, tileY, shot.dpr);
   const clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale: 1 };
   const big = oversize(clip.width, clip.height, shot.dpr);
-  return big ? fail(big) : { clip, extra: {} };
+  return big ? fail(big) : { clip, extra: {}, inView: (v.scale ?? 1) === 1 };
 }
 
 /**
@@ -289,6 +299,7 @@ async function settledCropArea(cmd, shot) {
   let b = first;
   for (let i = 0; i < SETTLE_FRAMES; i++) {
     await pumpFrameAt(cmd, b.sx, b.sy);
+    shot.frames = i + 1;
     const again = await cropArea(cmd, shot, false);
     if (isFailure(again)) return b;
     const moved = JSON.stringify(pageClip(again)) !== JSON.stringify(pageClip(b));

@@ -9,8 +9,9 @@
 // warns when the restore itself failed, and leaves no emulation override behind; the on-screen path touches neither.
 import assert from 'node:assert';
 import {
-  FULL_PAGE_MAX_HEIGHT, MAX_AREA_PX, MAX_CLIP_OFFSET, MAX_SIDE_PX,
+  CDP_MS, FULL_PAGE_MAX_HEIGHT, MAX_AREA_PX, MAX_CLIP_OFFSET, MAX_SIDE_PX,
 } from '../../src/gen/contract.js';
+import { TINY_JPEG } from '../harness/fake-chrome.mjs';
 import { startWorker, check, finish, text, someTabs } from './dispatch-kit.mjs';
 
 // Tab 5: the user's, painting (active, window focused): the on-screen path. Tab 6: a background tab: offscreen
@@ -224,6 +225,16 @@ await check('[CP2] [R6-SHOT2] an offscreen crop inside the viewport is captured 
       });
     }
   }
+  // A hidden tab's view is in view by itself: by its clip alone too, unless the page is zoomed (scale not 1)
+  for (const [scale, beyond] of [[undefined, undefined], [1, undefined], [0.5, true]]) {
+    const metrics = { ...layout(1280, 2000), cssVisualViewport: { pageX: 0, pageY: 300, clientWidth: 1280,
+      clientHeight: 800, ...(scale === undefined ? {} : { scale }) } };
+    await withPage({}, async () => {
+      assert.strictEqual(typeof (await call('screenshot', { tabId: 6 })).data, 'string');
+      assert.deepStrictEqual(shots.at(-1).clip, { x: 0, y: 300, width: 1280, height: 800, scale: 1 });
+      assert.strictEqual(shots.at(-1).captureBeyondViewport, beyond, `scale ${scale}`);
+    }, { 'Page.getLayoutMetrics': metrics });
+  }
 });
 
 await check('[CP2] [R6-SHOT3] a hidden tab\'s element crop is measured again (no scrolling) after a frame is rendered for '
@@ -235,27 +246,38 @@ await check('[CP2] [R6-SHOT3] a hidden tab\'s element crop is measured again (no
   // cap); a re-measure that fails (the box before it)
   const rows = [[[box(20), box(150), box(150)], 2, clipAt(150)], [[box(20), box(150), box(280)], 2, clipAt(280)],
     [[box(20), { error: 'not found' }], 1, clipAt(20)]];
-  await withPage({ cropBox: { $seq: rows.flatMap(([answers]) => answers) } }, async () => {
-    for (const [answers, frames, clip] of rows) {
+  // Then the tab that paints, its crop out of view on screen and scrolled into view offscreen: by its clip alone, no
+  // frame made (the tab makes its own)
+  const outOfView = { ...box(20), inView: false };
+  const notes = [], { debug } = console;
+  console.debug = (...a) => notes.push(a.join(' '));
+  try {
+    await withPage({ cropBox: { $seq: [...rows.flatMap(([answers]) => answers), outOfView, box(20)] } }, async () => {
+      for (const [answers, frames, clip] of rows) {
+        const i = fake.log.length, s = shots.length;
+        const r = await call('screenshot', { tabId: 6, selector: '#hero' });
+        assert.deepStrictEqual(r.crop, { x: 10, y: clip.y - 300, width: 100, height: 50 }, text(r).slice(0, 300));
+        const scrolls = fake.log.slice(i).filter(e => e.fn === 'cropBox').map(e => e.args[2]);
+        assert.deepStrictEqual(scrolls, [true, ...answers.slice(1).map(() => false)], 'measured, then again unscrolled');
+        assert.deepStrictEqual(shots.slice(s), [...Array(frames).fill(pump), { format: 'jpeg', quality: 85, clip }]);
+        assert.strictEqual(notes.at(-1), `screenshot tab 6: offscreen, clip only, ${frames} settle frame(s)`);
+      }
       const i = fake.log.length, s = shots.length;
-      const r = await call('screenshot', { tabId: 6, selector: '#hero' });
-      assert.deepStrictEqual(r.crop, { x: 10, y: clip.y - 300, width: 100, height: 50 }, text(r).slice(0, 300));
-      const scrolls = fake.log.slice(i).filter(e => e.fn === 'cropBox').map(e => e.args[2]);
-      assert.deepStrictEqual(scrolls, [true, ...answers.slice(1).map(() => false)], 'measured, then again unscrolled');
-      assert.deepStrictEqual(shots.slice(s), [...Array(frames).fill(pump), { format: 'jpeg', quality: 85, clip }]);
-    }
-  });
-  // A clip (nothing to follow), and an off-screen crop on the tab that paints: measured once, no frame made
-  const below = { x: 0, y: 900, width: 100, height: 50, sx: 0, sy: 0, inView: false };
-  for (const [tabId, p, measures] of [[6, { clip: { x: 10, y: 20, width: 100, height: 50 } }, [true]],
-    [5, { selector: '#below' }, [false, true]]]) {
-    await withPage({ cropBox: tabId === 5 ? below : box(20) }, async () => {
-      const i = fake.log.length, s = shots.length;
-      assert.strictEqual(typeof (await call('screenshot', { tabId, ...p })).data, 'string');
-      assert.deepStrictEqual(fake.log.slice(i).filter(e => e.fn === 'cropBox').map(e => e.args[2]), measures, text(p));
-      assert.strictEqual(shots.length - s, 1, `${text(p)}: one capture, no frame`);
+      assert.strictEqual(typeof (await call('screenshot', { tabId: 5, selector: '#below' })).data, 'string');
+      assert.deepStrictEqual(fake.log.slice(i).filter(e => e.fn === 'cropBox').map(e => e.args[2]), [false, true]);
+      assert.deepStrictEqual(shots.slice(s), [{ format: 'jpeg', quality: 85, clip: clipAt(20) }]);
     });
+  } finally {
+    console.debug = debug;
   }
+  // A clip (nothing to follow): measured once, no frame made
+  await withPage({ cropBox: box(20) }, async () => {
+    const i = fake.log.length, s = shots.length;
+    assert.strictEqual(typeof (await call('screenshot', { tabId: 6, clip: { x: 10, y: 20, width: 100, height: 50 } })).data,
+      'string');
+    assert.deepStrictEqual(fake.log.slice(i).filter(e => e.fn === 'cropBox').map(e => e.args[2]), [true]);
+    assert.strictEqual(shots.length - s, 1, 'one capture, no frame');
+  });
 });
 
 await check('[CP2] a restore that fails warns on a capture that worked; a failed capture keeps its own error', async () => {
@@ -276,6 +298,28 @@ await check('[CP2] the on-screen path (the painting tab, its view or a crop in v
     assert.strictEqual(typeof r.data, 'string', `${text(p)}: ${text(r).slice(0, 200)}`);
     assert.strictEqual(shots.at(-1).captureBeyondViewport, undefined, `${text(p)} went offscreen`);
     assert.deepStrictEqual(fake.log.slice(i).filter(e => e.fn === 'saveScroll' || e.fn === 'restoreScroll'), [], text(p));
+  }
+});
+
+// Last: a capture without captureBeyondViewport that doesn't answer turns them off for the rest of this worker
+await check('[CP2] [R6-SHOT3] a capture without captureBeyondViewport that doesn\'t answer within CDP_MS / 2 is taken '
+  + 'again with it (no failure), said in the worker\'s log; from then on every capture and frame pump uses the flag', async () => {
+  const notes = [], { debug } = console;
+  console.debug = (...a) => notes.push(a.join(' '));
+  try {
+    await withPage({}, async () => {
+      let s = shots.length;
+      const r = await call('screenshot', { tabId: 6 });
+      assert.strictEqual(r.data, TINY_JPEG, text(r).slice(0, 300));
+      assert.deepStrictEqual(shots.slice(s).map(p => p.captureBeyondViewport), [undefined, true]);
+      assert.deepStrictEqual(notes, [`screenshot: no answer without captureBeyondViewport in ${CDP_MS / 2}ms; captures use `
+        + 'the flag from now on', 'screenshot tab 6: offscreen, captureBeyondViewport (clip only off), 0 settle frame(s)']);
+      s = shots.length;
+      assert.strictEqual(typeof (await call('screenshot', { tabId: 6, selector: '#hero' })).data, 'string');
+      assert.deepStrictEqual(shots.slice(s).map(p => [p.clip.width, p.captureBeyondViewport]), [[1, true], [100, true]]);
+    }, { 'Page.captureScreenshot': { $seq: [{ $hang: true }, { data: TINY_JPEG }] } });
+  } finally {
+    console.debug = debug;
   }
 });
 

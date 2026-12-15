@@ -85,6 +85,10 @@ export function cropBox(sel, clip, scroll) {
     const b = e.getBoundingClientRect();
     return { x: b.x, y: b.y, width: b.width, height: b.height };
   };
+  // Whether a box (viewport CSS px) lies inside the viewport, at page scale 1 only: zoomed out (an emulated mobile view
+  // without a viewport meta) a box in CSS px can be larger than the view's surface, and a clip alone cuts it
+  const inViewport = r => r.x >= 0 && r.y >= 0 && r.x + r.width <= innerWidth && r.y + r.height <= innerHeight
+    && (window.visualViewport?.scale ?? 1) === 1;
   // A caller's clip as a box, x and y defaulting to 0
   const clipBox = clip => ({ x: +clip.x || 0, y: +clip.y || 0, width: +clip.width, height: +clip.height });
   // end of shared helpers
@@ -92,7 +96,7 @@ export function cropBox(sel, clip, scroll) {
   const r = sel ? elementBox(sel, scroll) : clipBox(clip);
   if (r.error) return r;
   if (!(r.width > 0 && r.height > 0)) return { error: 'empty box' };
-  const inView = r.x >= 0 && r.y >= 0 && r.x + r.width <= innerWidth && r.y + r.height <= innerHeight;
+  const inView = inViewport(r);
   return { ...r, sx: scrollX, sy: scrollY, inView };
 }
 
