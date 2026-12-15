@@ -6,7 +6,7 @@
 // (a Failure as {error, ...fields} with the gone-tab rewrite; `loaded` after an object result's fields; anything thrown
 // through classify). It never rejects (DI1), and a success with a top-level error key is a contract violation (DI2).
 import {
-  classify, fail, goneFields, isFailure, setStrictFailures, toFailure, toWire, withFields,
+  classify, fail, goneFields, isFailure, isStrictFailures, toFailure, toWire, withFields,
 } from './core/errors.js';
 import { focusBlocked, inPageCall } from './core/traits.js';
 import { currentUrl, isBrowserPage } from './core/urls.js';
@@ -22,15 +22,6 @@ import { ACTIONS } from './registry.js';
 const FOCUS_LABELS = Object.freeze({ openTabs: 'open_tabs active=true' });
 // How much of a browser page's url the refusal quotes
 const URL_QUOTE = 80;
-
-/**
- * Whether core/errors.js is strict (tests: a contract slip must fail visibly), read without changing it.
- */
-function strictFailures() {
-  const was = setStrictFailures(true);
-  setStrictFailures(was);
-  return was;
-}
 
 /**
  * The refusal for an in-page call on a page the browser keeps extensions out of, or null.
@@ -90,7 +81,7 @@ function normalize(action, out, loaded) {
 function violation(action, out) {
   const what = `contract violation: ${action} answered a success with an error key (handlers fail() instead)`;
   console.error(what);
-  return strictFailures() ? fail(what) : toFailure(out);
+  return isStrictFailures() ? fail(what) : toFailure(out);
 }
 
 /**
