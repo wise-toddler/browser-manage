@@ -7,6 +7,7 @@
 // extension captures one tile per call. CP2: an offscreen capture saves the page's scroll positions first and puts
 // them back on every path (success, crop missing or too big, a tile past the page, a failing layout read or capture),
 // warns when the restore itself failed, and leaves no emulation override behind; the on-screen path touches neither.
+// Two offscreen captures of one tab never interleave their save and restore (the page holds one saved set) [R7-J-md6].
 import assert from 'node:assert';
 import {
   CDP_MS, FULL_PAGE_MAX_HEIGHT, MAX_AREA_PX, MAX_CLIP_OFFSET, MAX_SIDE_PX, OFFSCREEN_SHOT_MS,
@@ -358,6 +359,25 @@ await check('[CP2] [R6-SHOT3] one that never answers (none by OFFSCREEN_SHOT_MS)
   } finally {
     console.debug = debug;
   }
+});
+
+const saves = i => scrollSteps(i).steps.filter(st => st !== 'capture');
+await check('[CP2] [R7-J-md6] two offscreen captures of one tab at once run one after the other: the second saves the '
+  + 'scroll positions only once the first put them back', async () => {
+  const i = fake.log.length;
+  fake.hold('Page.captureScreenshot');
+  let answers;
+  try {
+    const both = [call('screenshot', { tabId: 6 }), call('screenshot', { tabId: 6, selector: '#hero' })];
+    await sleep(100);
+    assert.deepStrictEqual(saves(i), ['saveScroll'], 'the second capture saved over the first one\'s set');
+    fake.release('Page.captureScreenshot');
+    answers = await Promise.all(both);
+  } finally {
+    fake.release('Page.captureScreenshot');
+  }
+  assert.deepStrictEqual(answers.map(r => typeof r.data), ['string', 'string'], text(answers).slice(0, 300));
+  assert.deepStrictEqual(saves(i), ['saveScroll', 'restoreScroll', 'saveScroll', 'restoreScroll']);
 });
 
 finish('features-capture.test');

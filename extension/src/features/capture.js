@@ -5,7 +5,7 @@
 import {
   CDP_MS, FULL_PAGE_MAX_HEIGHT, MAX_AREA_PX, MAX_CLIP_OFFSET, MAX_SIDE_PX, OFFSCREEN_SHOT_MS,
 } from '../gen/contract.js';
-import { sleep, withTimeout } from '../core/async.js';
+import { serialByKey, sleep, withTimeout } from '../core/async.js';
 import {
   DebuggerUnavailableError, fail, isDebuggerUnavailable, isFailure, messageOf, unavailableReason,
 } from '../core/errors.js';
@@ -48,6 +48,9 @@ const SETTLE_FRAMES = 2;
 const FLAGLESS_MS = CDP_MS / 2;
 // The page's own measures: visibility, dpr (image px per CSS px) and the viewport
 const VIEWPORT_INFO = '({ vis: document.visibilityState, dpr: devicePixelRatio, iw: innerWidth, ih: innerHeight })';
+// One offscreen capture of a tab at a time: each saves the page's scroll positions in the page's one slot and puts them
+// back, so two at once (two agents, or a resend after a timeout) would leave the page scrolled
+const offscreenOf = serialByKey();
 
 /**
  * What's wrong with capturing w x h CSS px at dpr in one image, or null (CP1): a capture renders its whole area at
@@ -156,7 +159,7 @@ async function captureWith(tabId, cmd, shot, { tileY, viewport }) {
   if (big) return fail(big);
   shot.noFrames = !(await onScreenFirst(tabId, vis, shot));
   const onScreen = shot.noFrames ? null : await captureOnScreen(cmd, shot);
-  const out = onScreen || await captureOffscreen(cmd, shot, tileY);
+  const out = onScreen || await offscreenOf(tabId, () => captureOffscreen(cmd, shot, tileY));
   // The path taken, for a live check in the worker's log (never in the reply)
   if (!isFailure(out)) console.debug(`screenshot tab ${tabId}: ${onScreen ? 'on screen' : shot.mode}`);
   return isFailure(out) ? out : { ...out, format: shot.format, dpr, ...(viewport ? { viewport } : {}) };
