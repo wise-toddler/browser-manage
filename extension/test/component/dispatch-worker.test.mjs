@@ -4,7 +4,8 @@
 // on connect, carries browser (PF1: Edg/ → edge, else chrome), profile, name, version and protocol (N5). The popup:
 // runtime.onMessage takes BASE's message shape {action, ...payload} (popup/api.js sends it), runs the same dispatch with
 // source popup and answers through sendResponse, returning true; an unknown action gets no reply. Alarms: keepalive
-// reconnects a dropped port (never a second one), checkpoint runs with its failure caught.
+// reconnects a dropped port (never a second one), checkpoint runs with its failure caught; a worker start keeps the
+// checkpoint alarm a worker before it made (creating it again would restart its period) [R7-J-md3].
 import assert from 'node:assert';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
@@ -55,6 +56,20 @@ await check('[PF1] [N5] identify carries browser, profile, name, version and pro
   assert.strictEqual(payload.name, null);
   assert.strictEqual(payload.version, '4.0.0');
   assert.strictEqual(payload.protocol, WIRE_PROTOCOL);
+});
+
+const ALARMS_CHILD = fileURLToPath(new URL('./dispatch-alarms-child.mjs', import.meta.url));
+await check('[R7-J-md3] a worker start keeps the checkpoint alarm an earlier worker made (its period goes on), and makes '
+  + 'one when there is none or its period differs', async () => {
+  const created = existing => {
+    const out = spawnSync(process.execPath, [ALARMS_CHILD, JSON.stringify(existing)], { encoding: 'utf8', timeout: 60_000 });
+    const last = (out.stdout || '').trim().split('\n').pop();
+    try { return JSON.parse(last).created; } catch { throw new Error(`child failed: ${(out.stderr || '').trim().slice(-300)}`); }
+  };
+  const alarm = periodInMinutes => ({ name: 'checkpoint', periodInMinutes, scheduledTime: Date.now() + 60_000 });
+  assert.deepStrictEqual(created(alarm(30)), ['keepalive'], 'the checkpoint alarm was made again: its period restarted');
+  assert.deepStrictEqual(created(null), ['checkpoint', 'keepalive']);
+  assert.deepStrictEqual(created(alarm(5)), ['checkpoint', 'keepalive']);
 });
 
 const CHILD = fileURLToPath(new URL('./dispatch-identify-child.mjs', import.meta.url));

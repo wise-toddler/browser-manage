@@ -25,7 +25,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.alarms.create('keepalive', { periodInMinutes: KEEPALIVE_S / SECONDS_PER_MINUTE });
-chrome.alarms.create('checkpoint', { periodInMinutes: CHECKPOINT_MINUTES });
+
+/**
+ * The checkpoint alarm, made only when there is none with its period: create replaces an alarm of that name and
+ * restarts its period, so a worker started more often than that (no host, frequent wakes) would never reach one.
+ */
+async function checkpointAlarm() {
+  try {
+    if ((await chrome.alarms.get('checkpoint'))?.periodInMinutes === CHECKPOINT_MINUTES) return;
+  } catch {
+    // swallow: an alarm that can't be looked up is made again (its period restarts, as on every start before)
+  }
+  chrome.alarms.create('checkpoint', { periodInMinutes: CHECKPOINT_MINUTES });
+}
+checkpointAlarm();
 chrome.alarms.onAlarm.addListener(async alarm => {
   // Reconnect the native port if it dropped (the alarm itself is what keeps the worker awake)
   if (alarm.name === 'keepalive') startNative(dispatch, identify);
