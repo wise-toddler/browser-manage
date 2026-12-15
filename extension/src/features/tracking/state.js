@@ -20,8 +20,9 @@ const PERSIST_MS = 5000;
 // reply
 const FLUSH_DELAY_MS = 250;
 const FLUSH_EAGER_AT = 200;
-// While writes keep failing (quota), the queued ops wait for the next flush, up to this many (a decision is at most two
-// ops: its log entry and its domain's stats); past it the oldest are dropped, with a logged count
+// While writes keep failing (quota), the queued ops wait for the next flush, up to this many (one per decision: its log
+// entry and its domain's stats together, so a dropped decision leaves no half behind; one per survived count); past it
+// the oldest are dropped, with a logged count
 const PENDING_OPS_CAP = 2 * DECISION_LOG_CAP;
 const TENTHS = 10;
 
@@ -185,9 +186,9 @@ export function extractFeatures(tabId) {
  */
 export function recordDecision(features, outcome, source, domain) {
   const entry = { features, outcome, source, domain, timestamp: Date.now() };
-  enqueue(log => { log.push(entry); });
-  if (!domain) return;
-  enqueue((_, stats) => {
+  enqueue((log, stats) => {
+    log.push(entry);
+    if (!domain) return;
     const s = domainStats(stats, domain);
     if (outcome === 'closed') s.totalClosed++;
     else s.totalKept++;

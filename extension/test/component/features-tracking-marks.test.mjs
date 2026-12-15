@@ -102,9 +102,9 @@ await check('[TB2] [R6-J6] a close that fails midway keeps the mark of the tab i
   assert.deepStrictEqual([sourceOf('midway-closed.com'), sourceOf('midway-open.com')], [['extension'], ['manual']]);
 });
 
-await check(`[R6-JS-11] while writes keep failing, the queue keeps the newest ${2 * DECISION_LOG_CAP} changes, `
-  + 'and says how many it dropped', async () => {
-  const n = DECISION_LOG_CAP + 200;
+await check(`[R6-JS-11] while writes keep failing, the queue keeps the newest ${2 * DECISION_LOG_CAP} decisions, each `
+  + 'whole (its log entry with its stats), and says how many it dropped', async () => {
+  const n = 2 * DECISION_LOG_CAP + 200;
   for (let i = 0; i < n; i++) await opened(9000 + i, `https://quota.com/${i}`);
   const errors = [];
   const logError = console.error;
@@ -117,9 +117,12 @@ await check(`[R6-JS-11] while writes keep failing, the queue keeps the newest ${
     delete world.errors;
     console.error = logError;
   }
-  // Each close is two changes (its log entry, then its domain's stats): the oldest 200 closes' were dropped
+  // The oldest 200 closes were dropped whole: every kept one counted in the stats, and the log ends with the newest
   const stats = (await call('getDomainStats')).data;
-  assert.strictEqual(stats['quota.com'].totalClosed, DECISION_LOG_CAP, text(stats['quota.com']));
+  assert.strictEqual(stats['quota.com'].totalClosed, 2 * DECISION_LOG_CAP, text(stats['quota.com']));
+  const log = (await decisions()).filter(d => d.domain === 'quota.com');
+  assert.strictEqual(log.length, DECISION_LOG_CAP);
+  assert.strictEqual(log.at(-1).features.domainTabCount, 1, 'the newest close is not the log\'s last');
   const dropped = errors.filter(e => /dropped the \d+ oldest queued changes/.test(e));
   assert.ok(dropped.length >= 1, `no count logged: ${errors.slice(-2).join(' | ')}`);
 });
