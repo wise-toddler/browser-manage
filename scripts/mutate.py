@@ -33,7 +33,7 @@ GENERATORS = (("extension/page-src/", "scripts/gen/page.mjs"), ("contract/", "sc
 GENERATED_DIRS = ("extension/src/gen", "mcp-server/browser_manage/gen", "mcp-server/browser_manage/shared",
                   "native-host/bm_shared")
 # A run's environment: the mutant's tests only, nothing skipped or measured, no stale bytecode from a mutated module
-DROPPED_ENV = ("COVERAGE", "SKIP_TESTS", "ALLOW_SKIP_CHROME", "NODE_V8_COVERAGE", "ONLY_TESTS")
+DROPPED_ENV = ("COVERAGE", "SKIP_TESTS", "ALLOW_SKIP_CHROME", "NODE_V8_COVERAGE", "BM_PAGE_COVERAGE", "ONLY_TESTS")
 RUN_TIMEOUT_S = 1800
 FAIL_LINE = re.compile(r"^(FAIL|FAILED:|not ok)\b")
 
