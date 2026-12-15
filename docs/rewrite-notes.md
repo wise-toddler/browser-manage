@@ -1243,8 +1243,11 @@ rescore6-structure.md S-4/S-5 and rescore6-tests.md T-3/T-4. Choices where an it
   (`services/evaluate.js` `isScriptTimeout`), on both paths: the debugger's `script timed out ...` and the no-debugger
   `pageEval`'s own `executeScript` timeout. Any other timeout on the way (the 8 s attach, a host check) falls back to
   extension mode with what is left of the budget. run_script's own answers are unchanged.
+- **J-1**: a merged entry takes its tab's domain at the load (about:blank's `''`, as a navigation there gives it);
+  only a tab with no URL yet keeps the domain the events knew, else the stored one.
 - **J-3** (tracking reports while the load keeps failing): `getTabTracking`, `getTabActivity`, `getStaleTabs` and
-  `recordCleanupResult` refuse (`retryable: true`); `getDecisionLog`/`getDomainStats` read their own storage keys and
+  `recordCleanupResult` first try the load themselves when the last one failed (its retry may be waiting out up to
+  60 s of back-off while storage is back: cross-review risk 1), and refuse (`retryable: true`) only when that fails; `getDecisionLog`/`getDomainStats` read their own storage keys and
   answer as before; the checkpoint alarm still counts survivals from the provisional entries (it answers nobody, and
   skipping it would lose those counts too).
 - **J-4/md9**: page mode reads through `page-src/lib/body.js` (`readCapped`, `textStart`), the same rule as the worker's
@@ -1257,7 +1260,9 @@ rescore6-structure.md S-4/S-5 and rescore6-tests.md T-3/T-4. Choices where an it
   `chrome.alarms.get('checkpoint')` finds none with its period. A lookup that throws makes it again (as every start did
   before). FakeChrome has no `alarms.get`: the test (dispatch-alarms-child.mjs) gives its fake one.
 - **md6**: the offscreen path (save scroll … restore) runs one at a time per tab; the on-screen path doesn't touch the
-  saved slot and isn't queued.
+  saved slot and isn't queued. A capture that waited `OFFSCREEN_SHOT_MS` (one capture's budget) for its turn is
+  refused (retryable) without touching the page (cross-review risk 2): its own capture after that wait could outlive
+  the server's IPC wait (SHOT_S + LOAD_WAIT_S), whose resend would queue a third.
 - **md11**: runtime messages run as the popup only when `sender.url` is under `chrome.runtime.getURL('/')` (the popup,
   also opened in a tab as the smoke test does); anything else gets no reply, like an unknown action.
 - **md18**: a write caches a key only when no change to it was reported while storage took it; in Chrome (and
