@@ -17,12 +17,9 @@ from .shots import ShotRequest, screenshot
 # Arguments that are the tool's, not the extension's action payload (observe options go in camelCase)
 NOT_PAYLOAD = ("tab_id", "profile", "screenshot", "allow_focus", "wait_until", *OBSERVE_PROPS)
 LABEL_CHARS = 80
-# The schema's enum: the contract's sub-actions in BASE's listing order (a schema error names them in this order)
-SUB_ACTION_ENUM = ["click", "type", "key", "scroll", "navigate", "back", "forward", "reload", "dialog", "paint",
-                   "visible", "activate"]
-if sorted(SUB_ACTION_ENUM) != sorted(SUB_ACTIONS):
-    raise RuntimeError(f"browser_action's enum {SUB_ACTION_ENUM} differs from contract/sub_actions.json "
-                       f"{list(SUB_ACTIONS)}")
+# The schema's enum: the contract's sub-actions, in its order (contract/sub_actions.json keeps BASE's listing order: a
+# schema error names them in this order)
+SUB_ACTION_ENUM = list(SUB_ACTIONS)
 
 
 def is_action_payload(p: Mapping[str, Any]) -> TypeGuard[ActionPayload]:
@@ -35,6 +32,17 @@ def is_action_payload(p: Mapping[str, Any]) -> TypeGuard[ActionPayload]:
 def stray_props(props: Iterable[str]) -> list[str]:
     """The schema properties that would go into the action payload (not NOT_PAYLOAD) but aren't its contract keys."""
     return sorted(set(props) - set(NOT_PAYLOAD) - set(PAYLOAD_SCHEMAS["action"]["properties"]))
+
+
+def _camel(name: str) -> str:
+    """A snake_case argument name as its camelCase payload key (tab_id: tabId); one without _ as is."""
+    head, *rest = name.split("_")
+    return head + "".join(word.capitalize() for word in rest)
+
+
+def unsent_keys(props: Iterable[str]) -> list[str]:
+    """The contract's action payload keys no schema property sends, as is or camelCased (tabId, allowFocus, observe)."""
+    return sorted(set(PAYLOAD_SCHEMAS["action"]["properties"]) - {_camel(p) for p in props})
 
 
 ACTION_SCHEMA = schema({
@@ -68,6 +76,10 @@ ACTION_SCHEMA = schema({
 if stray_props(ACTION_SCHEMA["properties"]):
     raise RuntimeError(f"browser_action's schema has properties the action payload doesn't: "
                        f"{stray_props(ACTION_SCHEMA['properties'])}")
+# And the other way: a payload key added to the contract with no schema property could never be sent by an agent
+if unsent_keys(ACTION_SCHEMA["properties"]):
+    raise RuntimeError(f"the action payload has keys browser_action's schema can't send: "
+                       f"{unsent_keys(ACTION_SCHEMA['properties'])}")
 
 
 @tool("browser_action", "Act in a tab (background tabs too, no focus change). click by ref, selector, text (any case) "

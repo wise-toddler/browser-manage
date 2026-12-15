@@ -17,6 +17,7 @@ import kit
 import fakes  # noqa: E402
 
 from browser_manage.shared.contract import ACTIONS, ActionName  # noqa: E402
+from browser_manage.shared.contract import SUB_ACTIONS  # noqa: E402
 from browser_manage.tools import actions, context  # noqa: E402
 
 MARK = "SECRET-7f3a"
@@ -178,10 +179,22 @@ def check_action_schema_props() -> None:
     print(f"PASS [R6-ST-E3] browser_action's {len(props)} schema properties: each is the tool's own or an action payload key")
 
 
+def check_action_schema_from_contract() -> None:
+    """[R7-S-2] browser_action's enum is the contract's sub-actions in its order, and every action payload key has a schema property that sends it."""
+    schema = kit.input_schema("browser_action")
+    assert schema["properties"]["action"]["enum"] == list(SUB_ACTIONS), (schema["properties"]["action"]["enum"], list(SUB_ACTIONS))
+    props = list(schema["properties"])
+    assert actions.unsent_keys(props) == [], actions.unsent_keys(props)
+    # A payload key added to contract/actions.json without a schema property: agents could never send it
+    assert actions.unsent_keys([p for p in props if p not in ("deltaX", "timeout_ms")]) == ["deltaX", "timeoutMs"]
+    print(f"PASS [R7-S-2] browser_action's enum is contract/sub_actions.json's {len(SUB_ACTIONS)} names in order; each action payload key is "
+          "sent by a schema property (as is or camelCased)")
+
+
 def main() -> None:
     """Run every check."""
     kit.checks(check_ask_takes_action_names, check_named_actions_in_contract, check_fake_refuses_undeclared, check_odd_answers_sweep,
-               check_action_schema_props)
+               check_action_schema_props, check_action_schema_from_contract)
 
 
 if __name__ == "__main__":
