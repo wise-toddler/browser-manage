@@ -14,8 +14,8 @@ import { pageCall } from '../platform/cdp.js';
 import { runInPageMaybe } from '../platform/scripting.js';
 import { requireTab } from '../platform/tabs.js';
 import { allowlist, isScriptTimeout, runScriptCapped } from '../services/evaluate.js';
-import { notFound, targetSelector } from '../services/targets.js';
-import { linkTarget, markByText, pageDownload, unmarkText } from '../gen/page.js';
+import { notFound, targetSelector, textMark } from '../services/targets.js';
+import { linkTarget, markByText, pageDownload } from '../gen/page.js';
 
 /** @typedef {import('../core/errors.js').Failure} Failure */
 /** @typedef {import('../gen/contract.js').DownloadPayload} DownloadPayload */
@@ -29,9 +29,7 @@ const TENTHS = 10;
 const B64_IN = 3, B64_OUT = 4;
 // The page's answer: the file's base64 plus a few short fields
 const PAGE_ANSWER_CAP = Math.ceil(DOWNLOAD_MAX_BYTES / B64_IN) * B64_OUT + FIELDS_ROOM_BYTES;
-// The random part of a text mark's attribute name; how much of an error a fallback quotes; how much of a text body an
-// HTTP error quotes
-const MARK_ID_CHARS = 8;
+// How much of an error a fallback quotes; how much of a text body an HTTP error quotes
 const FALLBACK_QUOTE = 200;
 const BODY_START_CHARS = 300;
 // The most bytes those characters take in UTF-8 (a character is at most 4 bytes, and one of them is 2 UTF-16 units)
@@ -48,13 +46,13 @@ const ISOLATED = Object.freeze({ ms: CDP_MS, world: /** @type {const} */ ('ISOLA
  */
 async function elementUrl(tabId, p) {
   if (p.text != null) {
-    const mark = `data-bm-text-${crypto.randomUUID().slice(0, MARK_ID_CHARS)}`;
+    const { mark, release } = textMark(tabId);
     const m = await runInPageMaybe(tabId, markByText, [String(p.text), mark]);
     if (!m || m.error) return fail(m?.error || `no element with text "${p.text}"`);
     try {
       return await linkOf(tabId, m.selector, p, `the element with text "${p.text}"`);
     } finally {
-      runInPageMaybe(tabId, unmarkText, [mark]).catch(() => {}); // swallow: best effort, the page may be gone
+      release();
     }
   }
   const sel = targetSelector(p);
