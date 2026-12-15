@@ -39,6 +39,7 @@ EXEC_BITS = 0o111
 REPLACE_PREFIX = ".tab-manager-"
 REPLACE_SUFFIX = ".tmp"
 REPLACE_NAME_BYTES = 8
+REPLACE_RE = re.compile(rf"{re.escape(REPLACE_PREFIX)}[0-9a-f]{{{2 * REPLACE_NAME_BYTES}}}{re.escape(REPLACE_SUFFIX)}")
 
 
 class PathRefused(Exception):
@@ -330,6 +331,10 @@ class RunDirFiles:
             kept = set(self._kept)
         for name in names:
             full = os.path.join(self.run_dir, name)
+            if REPLACE_RE.fullmatch(name):
+                # An overwrite's temp file that a crash left behind (its rename never came): old ones go too
+                self._remove_if_older(full, cutoff)
+                continue
             prefix = next((p for p in self.prefixes if name.startswith(p)), None)
             if prefix is None or full in kept or _other_server_owns(name[len(prefix):], self.pid):
                 continue

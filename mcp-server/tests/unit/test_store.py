@@ -514,6 +514,26 @@ def check_prune() -> None:
     print("PASS [F9] prune: old shots/GIFs and dead or own old frame dirs go; fresh files, other files and a live server's frames stay")
 
 
+def check_prune_replace_leftovers() -> None:
+    """[R7-PY-E4] prune deletes an overwrite's temp file a crash left in the run dir once old; a fresh one (a write in progress) and near names stay."""
+    kit.golden.clear_dir(kit.RUN)
+    clock = fakes.FakeClock()
+    fresh_at = max(clock.time(), os.stat(kit.RUN).st_mtime) + 60
+    names = {".tab-manager-0123456789abcdef.tmp": 0, ".tab-manager-fedcba9876543210.tmp": fresh_at, ".tab-manager-notes.tmp": 0,
+             ".tab-manager-0123456789abcdef.tmp.bak": 0}
+    for name, at in names.items():
+        path = os.path.join(kit.RUN, name)
+        with open(path, "wb") as f:
+            f.write(b"x")
+        os.utime(path, (at, at))
+    RunDirFiles(kit.RUN, clock=clock).prune()
+    left = set(os.listdir(kit.RUN))
+    assert left == set(names) - {".tab-manager-0123456789abcdef.tmp"}, sorted(left)
+    # The shape of the temp name an overwrite makes (prefix, REPLACE_NAME_BYTES as hex, suffix) is the one prune matches
+    assert store.REPLACE_RE.fullmatch(f"{store.REPLACE_PREFIX}{'ab' * store.REPLACE_NAME_BYTES}{store.REPLACE_SUFFIX}")
+    print("PASS [R7-PY-E4] prune removes an old overwrite temp file (.tab-manager-<hex>.tmp), keeps a fresh one and other names")
+
+
 def check_failed_walk_closes_folders() -> None:
     """[R7-PY-E3] a folder walk whose check of a folder it just opened fails (fstat: EIO) answers an error and leaves no descriptor open."""
     d = tempfile.mkdtemp()
@@ -541,7 +561,7 @@ def main() -> None:
     """Run every check."""
     kit.checks(check_symlink_never_followed, check_link_planted_after_check, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
                check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing, check_trailing_slash,
-               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_parent_swapped_during_walk, check_write_only_folder, check_upload_parent_swapped, check_upload_link_repointed, check_quarantine, check_xattr_stdin, check_prune, check_failed_walk_closes_folders, check_new_tmp_file)
+               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_parent_swapped_during_walk, check_write_only_folder, check_upload_parent_swapped, check_upload_link_repointed, check_quarantine, check_xattr_stdin, check_prune, check_prune_replace_leftovers, check_failed_walk_closes_folders, check_new_tmp_file)
 
 
 if __name__ == "__main__":
