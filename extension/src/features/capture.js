@@ -302,7 +302,8 @@ async function captureVisibleWindow(tabId, shot, refusal) {
   }
   const opts = /** @type {chrome.extensionTypes.ImageDetails} */ ({ format: shot.format, ...shot.q });
   const url = await withTimeout(captureVisibleTab(tab.windowId, opts), CDP_MS, 'captureVisibleTab');
-  // swallow: dpr is a nicety here
+  // swallow: dpr is a nicety here. (Inline, not from page-src: the extension goldens record this call as the unnamed
+  // function it is, and a page-src one has a name)
   const dpr = await runInPageMaybe(tabId, () => devicePixelRatio).catch(() => undefined);
   const unsupported = shot.fullPage ? ' (full_page unsupported here, viewport only)'
     : shot.crop ? ' (crop unsupported here, whole viewport)' : '';

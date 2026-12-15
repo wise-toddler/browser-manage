@@ -181,7 +181,8 @@ async function evaluateIn(tabId, code, run) {
 async function evalInPage(tabId, code, { timeoutMs, allowed, cap, away }) {
   const mode = 'page-eval';
   try {
-    // Same re-check as the debugger path: the tab may have navigated since the URL check
+    // Same re-check as the debugger path: the tab may have navigated since the URL check. (Inline, not from page-src:
+    // the extension goldens record this call as the unnamed function it is, and a page-src one has a name)
     if (!allowed((await runInPageMaybe(tabId, () => location.hostname)) || '') || away()) {
       return fail(NAVIGATED, { mode });
     }

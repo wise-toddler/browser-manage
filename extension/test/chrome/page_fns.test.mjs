@@ -322,6 +322,20 @@ try {
     assert.strictEqual(gvizAsks.at(-1).gid, null, 'no gid parameter without a gid');
   });
 
+  await check('[R6-JS-15] spoof says visible and swallows the page\'s visibilitychange until unspoof deletes it all', async () => {
+    await page.eval('window.__heard = 0; document.addEventListener("visibilitychange", () => window.__heard++)');
+    assert.strictEqual(await call('spoof'), 'on');
+    assert.strictEqual(await call('spoof'), 'already');
+    const own = 'Object.getOwnPropertyDescriptor(document, "hidden") !== undefined';
+    assert.deepStrictEqual(await page.eval(`[document.visibilityState, document.hidden, ${own}]`), ['visible', false, true]);
+    // The wake on spoof is the one event let through; one the browser would send later is swallowed
+    const heard = await page.eval('window.__heard');
+    await page.eval('document.dispatchEvent(new Event("visibilitychange"))');
+    assert.strictEqual(await page.eval('window.__heard'), heard, 'a visibilitychange reached the page');
+    assert.strictEqual(await call('unspoof'), 'off');
+    assert.deepStrictEqual(await page.eval(`[${own}, !!window.__bmVisible]`), [false, false]);
+    assert.strictEqual(await call('unspoof'), 'none');
+  });
   await check('[PV3] no page function wrote to the page\'s console', () => {
     assert.deepStrictEqual(consoleCalls, []);
   });
