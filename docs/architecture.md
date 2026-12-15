@@ -377,7 +377,9 @@ BASE's files until the swap are not measured by the size gates. §3.1's `scripts
 
 As built (`scripts/test.sh`): BASE's suite (`extension/*.test.*`, `extension/*.smoke.mjs`, `mcp-server/tests/test_*.py`)
 runs beside these layers until the swap deletes it. py39 runs `tests/unit/test_{host,shared}*.py` in-process under 3.9
-and `tests/integration/test_host*.py` with the host under 3.9.
+and `tests/integration/test_host*.py` with the host under 3.9. **TL1** running a target fails when one of its layer
+globs matches no file (a moved or renamed test dir can't drop a layer silently), unless the glob is written `?glob`
+(optional); `scripts/test.sh list` prints what there is.
 
 No test patches a module global; no test reads source text; no test sleeps or compares wall-clock time except integration and
 Chrome tests, whose bounds are ceilings ≥ 3× the expected time and far from the failure mode (r5 pattern).

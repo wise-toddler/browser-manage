@@ -353,6 +353,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 | `mcp-server/tests/unit/test_prs.py` | py | analysis/prs.py: a PR tab's state through gh (the argv), cached per PR (final states for good, open for the TTL, unknown for a minute). |
 | `mcp-server/tests/unit/test_shared.py` | py, py39 | shared/runtime.py and shared/wire.py, both copies (the server's and native-host/bm_shared/), stdlib only: runs on Python 3.9 too. |
 | `mcp-server/tests/unit/test_store.py` | py | files/store.py: safe writes (F5-F8) and the run dir's own files (F9). |
+| `mcp-server/tests/unit/test_test_sh.py` | py | [TL1] scripts/test.sh fails a target whose test-layer glob matches no file, naming the glob. |
 | `mcp-server/tests/unit/test_tool_helpers.py` | py | Pure tool helpers: download file names (Content-Disposition, unsafe names, URL, MIME extension) and Sheets read-back (_first_cell, _landed). |
 | `mcp-server/tests/unit/test_transport.py` | py | transport/ (profiles, sock, client) on a FakeClock and a fake AF_UNIX world (TR1, TR2, TR4-TR7), BASE's after-timeout goldens. |
 | `mcp-server/tests/unit/test_version.py` | py | One version: extension/manifest.json; pyproject reads it, the installed package carries it, CHANGELOG.md has its section. |

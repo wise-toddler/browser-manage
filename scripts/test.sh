@@ -40,7 +40,9 @@ check() { "$@" || { echo "FAILED: $*" >&2; failed="$failed"$'\n'"  $*"; }; }
 case "$what" in all|lint|js|chrome|smoke|py|py39|list) ;; *) fail "unknown target '$what' (all|lint|js|chrome|smoke|py|py39|list)" ;; esac
 want() { [[ $what == all || $what == "$1" ]]; }
 
-# The test layers (above). Globs, expanded where they are used; one that matches nothing is skipped
+# The test layers (above). Globs, expanded where they are used. TL1: running a target fails when one of its layer globs
+# matches no file (a moved or renamed test dir must not drop a whole layer silently), unless the glob is written
+# `?glob` (optional: none is now); `list` prints what there is and checks nothing
 JS_TESTS="extension/test/unit/*.test.mjs extension/test/component/*.test.mjs"
 CHROME_TESTS="extension/test/chrome/*.test.mjs"
 SMOKE_TESTS="extension/test/smoke/*.smoke.mjs"
@@ -48,8 +50,34 @@ PY_TESTS="mcp-server/tests/unit/test_*.py mcp-server/tests/component/test_*.py m
 PY39_TESTS="mcp-server/tests/unit/test_host*.py mcp-server/tests/unit/test_shared*.py"
 PY39_HOST_TESTS="mcp-server/tests/integration/test_host*.py"
 
-# files GLOBS...: the existing files the globs (each arg: space-separated globs) match, one per line
-files() { local g f; for g in "$@"; do for f in $g; do [[ -e $f ]] && echo "$f"; done; done; return 0; }
+# files GLOBS...: the existing files the globs (each arg: space-separated globs, `?` marking an optional one) match, one
+# per line
+files() {
+  local g p f ps
+  for g in "$@"; do
+    read -ra ps <<< "$g"
+    for p in "${ps[@]}"; do for f in ${p#\?}; do [[ -e $f ]] && echo "$f"; done; done
+  done
+  return 0
+}
+# layers_found TARGET: fail naming each of the target's layer globs (not the optional ones) that matches no file (TL1)
+layers_found() {
+  local globs g f missing=""
+  case $1 in
+    js) globs=$JS_TESTS ;;
+    chrome) globs=$CHROME_TESTS ;;
+    smoke) globs=$SMOKE_TESTS ;;
+    py) globs=$PY_TESTS ;;
+    py39) globs="$PY39_TESTS $PY39_HOST_TESTS" ;;
+  esac
+  read -ra globs <<< "$globs"
+  for g in "${globs[@]}"; do
+    [[ $g == \?* ]] && continue
+    for f in $g; do [[ -e $f ]] && continue 2; done
+    missing="$missing $g"
+  done
+  [[ -z $missing ]] || fail "$1: no test file matches$missing (a test dir moved or renamed? an optional glob is written ?glob)"
+}
 # tests_of TARGET: every test file of a target (py39-host: the ones run with the host under 3.9)
 tests_of() {
   case $1 in
@@ -159,6 +187,7 @@ if want lint; then
   # and on release: scripts/mutate.py)
   check run python3 scripts/mutate.py --check
 fi
+for t in js chrome smoke py py39; do want "$t" && layers_found "$t"; done
 if want js; then
   node_coverage js
   n=0
