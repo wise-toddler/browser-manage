@@ -16,9 +16,12 @@ const SECONDS_PER_MINUTE = 60;
 const CHECKPOINT_MINUTES = 30;
 
 // Messages from the popup and other extension pages, through the same dispatch as native calls (same guards; a failing
-// action replies { error }, so the popup can tell a failure from an empty result). Unknown actions get no reply
+// action replies { error }, so the popup can tell a failure from an empty result). Unknown actions get no reply, nor
+// does a sender that isn't one of this extension's own pages (a script in a web page's tab): only the human at the
+// popup runs as the popup
+const OWN_PAGES = chrome.runtime.getURL('/');
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!isAction(message?.action)) return undefined;
+  if (!isAction(message?.action) || !String(sender?.url ?? '').startsWith(OWN_PAGES)) return undefined;
   const { action, ...payload } = message;
   dispatch(action, payload, { source: 'popup', sender }).then(sendResponse);
   return true;

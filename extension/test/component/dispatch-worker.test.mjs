@@ -3,7 +3,8 @@
 // message {id, action, payload} runs dispatch with source native and answers {id, result} (sizedReply); identify, sent
 // on connect, carries browser (PF1: Edg/ → edge, else chrome), profile, name, version and protocol (N5). The popup:
 // runtime.onMessage takes BASE's message shape {action, ...payload} (popup/api.js sends it), runs the same dispatch with
-// source popup and answers through sendResponse, returning true; an unknown action gets no reply. Alarms: keepalive
+// source popup and answers through sendResponse, returning true; an unknown action gets no reply, and so does a sender
+// that isn't one of the extension's own pages (a script in a web page's tab) [R7-J-md11]. Alarms: keepalive
 // reconnects a dropped port (never a second one), checkpoint runs with its failure caught; a worker start keeps the
 // checkpoint alarm a worker before it made (creating it again would restart its period) [R7-J-md3].
 import assert from 'node:assert';
@@ -30,10 +31,12 @@ async function reply(id, ms = 60_000) {
   }
   throw new Error(`no reply to request ${id}`);
 }
-// The popup's message through runtime.onMessage: { returned, replies } once the reply came (or ms passed)
-async function popupSend(message, ms = 60_000) {
+// The popup page as runtime.onMessage names its sender
+const POPUP_PAGE = { id: 'fakeextensionid', url: 'chrome-extension://fakeextensionid/popup/popup.html' };
+// The popup's message through runtime.onMessage (or sender's): { returned, replies } once the reply came (or ms passed)
+async function popupSend(message, ms = 60_000, sender = POPUP_PAGE) {
   const replies = [];
-  const returned = fake.events.runtimeMessage.fire(message, { id: 'fakeextensionid' }, r => { replies.push(json(r)); });
+  const returned = fake.events.runtimeMessage.fire(message, sender, r => { replies.push(json(r)); });
   for (let t = 0; t < ms && !replies.length && returned.some(v => v === true); t += 10) await sleep(10);
   await flush(5);
   return { returned, replies };
@@ -127,6 +130,21 @@ await check('[popup] the message\'s other keys are the payload: closeTabs closes
   const { replies } = await popupSend({ action: 'closeTabs', tabIds: [8] });
   assert.strictEqual(text(replies[0]), text({ closed: 1, alreadyClosed: [] }));
   assert.strictEqual(fake.tab(8), null);
+});
+
+await check('[popup] [R7-J-md11] only the extension\'s own pages are the popup: a script in a web page\'s tab, or a '
+  + 'sender with no page, gets no reply and runs nothing', async () => {
+  const strangers = [{ id: 'fakeextensionid', url: 'https://site7.example/', tab: { id: 7 } }, { id: 'fakeextensionid' },
+    { id: 'otherextension', url: 'chrome-extension://otherextension/page.html' }];
+  for (const sender of strangers) {
+    const { returned, replies } = await popupSend({ action: 'closeTabs', tabIds: [7] }, 1000, sender);
+    assert.ok(!returned.includes(true), `${text(sender)}: the listener kept the channel open`);
+    assert.deepStrictEqual(replies, [], `${text(sender)}: replied`);
+    assert.ok(fake.tab(7), `${text(sender)}: the tab was closed`);
+  }
+  // The popup page opened in a tab of its own is still the extension's page
+  const { replies } = await popupSend({ action: 'getTabs' }, 60_000, { ...POPUP_PAGE, tab: { id: 5 } });
+  assert.ok(Array.isArray(replies[0]), text(replies[0]));
 });
 
 await check('[popup] source popup: a popup-only action runs, and its rename reaches the host', async () => {
