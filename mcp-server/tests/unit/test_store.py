@@ -245,6 +245,18 @@ def check_failures_leave_nothing() -> None:
     print("PASS [F7] a failed write (EFBIG) keeps the old file whole and leaves no new or temp file; a missing folder is an error text")
 
 
+def check_trailing_slash() -> None:
+    """[F7] [R6-SLASH] a path ending in '/' gets v4.0.0's texts: an existing folder 'already exists' / 'Is a directory', a missing one 'No such file'."""
+    d = tempfile.mkdtemp()
+    os.mkdir(os.path.join(d, "sub"))
+    have, missing = os.path.join(d, "sub") + "/", os.path.join(d, "new") + "/"
+    assert write_out(have, b"x") == f"Error: {have} already exists; pass overwrite=true to replace it", write_out(have, b"x")
+    assert write_out(have, b"x", overwrite=True) == f"Error: could not write {have}: Is a directory", write_out(have, b"x", overwrite=True)
+    assert write_out(missing, b"x") == f"Error: could not write {missing}: No such file or directory", write_out(missing, b"x")
+    assert sorted(os.listdir(d)) == ["sub"] and os.listdir(os.path.join(d, "sub")) == [], os.listdir(d)
+    print("PASS [F7] [R6-SLASH] a path ending in '/': v4.0.0's 'already exists' / 'Is a directory' / 'No such file' texts, nothing written")
+
+
 def check_hard_link_raced_in() -> None:
     """[F6] [F7] a hard link made just after the open (before its check) is refused, and the file this call created doesn't stay."""
     d = tempfile.mkdtemp()
@@ -491,7 +503,7 @@ def check_new_tmp_file() -> None:
 def main() -> None:
     """Run every check."""
     kit.checks(check_symlink_never_followed, check_link_planted_after_check, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
-               check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing,
+               check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing, check_trailing_slash,
                check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_parent_swapped_during_walk, check_write_only_folder, check_upload_parent_swapped, check_upload_link_repointed, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
 
 

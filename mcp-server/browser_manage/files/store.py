@@ -87,14 +87,21 @@ def _open_real(folder: str) -> tuple[int, str]:
     return fd, real
 
 
+def split(path: str) -> tuple[str, str]:
+    """(folder, name) of a path; a trailing '/' stays on the name, so its open fails as v4.0.0's did (a directory)."""
+    head, tail = os.path.split(path.rstrip(os.sep) or os.sep)
+    return head, tail + (os.sep if path.endswith(os.sep) else "")
+
+
 def open_folder(path: str, run_dir: str, own: bool = False) -> int:
     """path's folder, opened from / following no link; PathRefused when the policy refuses the folder held."""
-    folder, real = _open_real(os.path.dirname(path))
+    head, name = split(path)
+    folder, real = _open_real(head)
     try:
         # The policy again, on the folder actually held: the names of its real path (hidden, code folders, guarded dirs)
         # and the inodes up from it, not the names the caller's path had when it was checked. A parent swapped since for
         # a link is refused here, and what follows goes through this fd, so a later swap can't move it either
-        if not own and (why := named_error(os.path.join(real, os.path.basename(path)), run_dir)):
+        if not own and (why := named_error(os.path.join(real, name), run_dir)):
             raise PathRefused(why)
         if not own and (why := held_folder_error(folder, run_dir)):
             raise PathRefused(why)
@@ -182,7 +189,7 @@ def write_out(path: str, data: bytes, run_dir: str, *, overwrite: bool = False, 
     except OSError as e:
         return f"Error: could not write {path}: {e.strerror or e}"
     try:
-        return _write_at(Target(folder, os.path.basename(path), path), data, overwrite or own, quarantine_at)
+        return _write_at(Target(folder, split(path)[1], path), data, overwrite or own, quarantine_at)
     finally:
         os.close(folder)
 
