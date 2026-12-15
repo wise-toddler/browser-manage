@@ -1,4 +1,4 @@
-"""The 661 tool goldens recorded on BASE (spec §4.2a) replayed through the new pipeline: run_tool on FakeExtension, FakeClock, a fake gh. Run: cd mcp-server && uv run python3 tests/component/test_tool_goldens.py"""
+"""The 661 tool goldens recorded on BASE (architecture.md §4.2a) replayed through the new pipeline: run_tool on FakeExtension, FakeClock, a fake gh. Run: cd mcp-server && uv run python3 tests/component/test_tool_goldens.py"""
 
 # Each case: the BASE call's args through browser_manage.tools.pipeline.run_tool, the port-level replies BASE was served
 # scripted on FakeExtension (it checks every payload against the contract: CT4), the case's clock, files and gh answers.

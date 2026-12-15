@@ -1309,3 +1309,10 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   host and every reply on the rewrite's critical path; `scripts/gen/page.mjs` is BASE's gen-page.mjs, moved, with the
   same grammar and errors; BASE's popup was 463 lines on module state; BASE's 52–65-line in-page functions were split
   into page-src lib helpers to pass §3.8.
+- **Insider vocabulary (S-5)**: architecture.md now says once, in its Basis paragraph, what BASE, "(r5)", "(r6)" and
+  D1–D14 are, and its §5–6 stub names every decision the code's comments cite (D4 and D8 added). "spec §" became
+  "architecture.md §" in WS-C's files (the generators and their outputs, test.sh, the lint config, the harnesses,
+  fakes.py, the golden harness, ci.yml). The other files that say "spec §" (extension/src, page-src, the server, the
+  host and most test headers, which README's test table copies) are WS-A's and WS-B's: the coordinator runs the same
+  sed over them at integration, then `scripts/gen/all` (README's table). This file keeps "the spec": its sections
+  are history, written against the rewrite spec architecture.md grew out of.

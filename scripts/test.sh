@@ -145,7 +145,7 @@ node_coverage() {
   scratch "v8-$1"
   export NODE_V8_COVERAGE="$tmp_root/v8-$1"
 }
-# The extension's code (spec §4.6: src/ minus gen/)
+# The extension's code (architecture.md §4.6: src/ minus gen/)
 EXT_SRC=(--include 'extension/src/core/**' --include 'extension/src/platform/**' --include 'extension/src/services/**'
   --include 'extension/src/features/**' --include extension/src/registry.js --include extension/src/dispatch.js
   --include extension/src/worker.js)
@@ -195,7 +195,7 @@ if want js; then
   n=0
   for t in $(picked js); do check run bounded 120 node "$t"; n=$((n + 1)); done
   none_run js "$n"
-  # Floor: spec §4.6 (lines 85)
+  # Floor: architecture.md §4.6 (lines 85)
   unset NODE_V8_COVERAGE
   node_coverage_report js "${EXT_SRC[@]}" --check-coverage --lines 85
 fi
@@ -211,7 +211,7 @@ if want chrome; then
     run "$CHROME" --version
     node_coverage chrome
     # page-src runs inside the tests' pages, where node can't see it: chrome-bridge.mjs takes V8's precise coverage there
-    # (report only, spec §4.6)
+    # (report only, architecture.md §4.6)
     if [[ ${PAGE_COVERAGE:-} == 1 ]]; then scratch page-cov; export BM_PAGE_COVERAGE="$tmp_root/page-cov"; fi
     n=0
     for t in $(picked chrome); do check run bounded 180 node "$t"; n=$((n + 1)); done

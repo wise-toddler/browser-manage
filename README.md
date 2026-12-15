@@ -373,7 +373,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 | `mcp-server/tests/component/test_contract_calls.py` | py | What Python sends the extension is the contract's (CT3, CT4), and every tool survives odd answers without leaking page data to stderr (PV3). |
 | `mcp-server/tests/component/test_pipeline.py` | py | tools/pipeline.run_tool (PL1, PL2) and tools/args coercion (AR1), through FakeExtension's call log. |
 | `mcp-server/tests/component/test_record.py` | py | browser_record through tool calls in one ToolContext: frames, labels, click ring, status, stop, export, restart, keys per profile + tab. |
-| `mcp-server/tests/component/test_tool_goldens.py` | py | The 661 tool goldens recorded on BASE (spec §4.2a) replayed through the new pipeline: run_tool on FakeExtension, FakeClock, a fake gh. |
+| `mcp-server/tests/component/test_tool_goldens.py` | py | The 661 tool goldens recorded on BASE (architecture.md §4.2a) replayed through the new pipeline: run_tool on FakeExtension, FakeClock, a fake gh. |
 | `mcp-server/tests/component/test_tool_limits.py` | py | What tools send and refuse at the edges: clamped timeouts in the payload, quarantined out_path files, coercion and unknown-tool texts, reply_fields for runScript. |
 | `mcp-server/tests/component/test_tools.py` | py | Tool rows of spec §2.3 and their mutants (M21-M25): cleanup categories (AN1, AN2), PR status via gh, search_all_tabs, Sheets, wait_for slices, out_path checks. |
 | `mcp-server/tests/integration/test_host_wire.py` | py, py39 | The native host as a subprocess, a fake extension on its stdio, the real transport over real sockets (H1-H12, TR1-TR6 end to end). |

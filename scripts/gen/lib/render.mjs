@@ -127,9 +127,9 @@ export function renderJs(c) {
   const lines = [
     `// ${HEADER}`,
     `// ${REGEN}`,
-    "// The extension contract (spec §1.2): every action's traits, browser_action's sub-actions, the limits and rules "
-      + 'both',
-    '// sides use. Pure data: nothing here touches chrome.*.',
+    "// The extension contract (architecture.md §1.2): every action's traits, browser_action's sub-actions, the "
+      + 'limits and',
+    '// rules both sides use. Pure data: nothing here touches chrome.*.',
     '',
     '// Frozen all the way down: the contract is read, never changed',
     'const deepFreeze = o => {',
@@ -143,7 +143,8 @@ export function renderJs(c) {
     `export const SUB_ACTION_NAMES = deepFreeze(${JSON.stringify(Object.keys(p.subActions))});`,
     `export const LIMITS = deepFreeze(${jsLiteral(p.limits)});`,
     `export const RULES = deepFreeze(${jsLiteral(p.rules)});`,
-    '// The native-messaging protocol version identify carries (spec §1.1, D2): RULES.wireProtocol',
+    '// The native-messaging protocol version identify carries (architecture.md §1.1, decision D2): '
+      + 'RULES.wireProtocol',
     `export const WIRE_PROTOCOL = ${JSON.stringify(p.rules.wireProtocol)};`,
     '',
     '// Each limit as a constant (NAME_MIN / NAME_MAX: its range)',
@@ -243,7 +244,7 @@ const PY_SHAPES = [
   '    base: str',
   '', '',
   'class Budget(_BudgetRequired, total=False):',
-  '    """An action\'s IPC wait formula (spec §3.2)."""',
+  '    """An action\'s IPC wait formula (architecture.md §3.2)."""',
   '',
   '    plusMs: list[Union[str, BudgetTerm]]',
   '    plusS: float',
@@ -347,7 +348,8 @@ function pyTables(p) {
     `SUB_ACTIONS: Final[dict[str, dict[str, Any]]] = ${pyLiteral(p.subActions)}`,
     `LIMITS: Final[dict[str, dict[str, float]]] = ${pyLiteral(p.limits)}`,
     `RULES: Final[Rules] = ${pyLiteral(p.rules)}`,
-    '# The native-messaging protocol version identify carries (spec §1.1, D2): RULES["wireProtocol"]',
+    '# The native-messaging protocol version identify carries (architecture.md §1.1, decision D2): '
+      + 'RULES["wireProtocol"]',
     `WIRE_PROTOCOL: Final = ${JSON.stringify(p.rules.wireProtocol)}`,
     '',
     '# Each limit as a constant (NAME_MIN / NAME_MAX: its range)',
@@ -467,8 +469,8 @@ export function renderPy(c) {
   const p = prepared(c);
   const lines = [
     ...PY_HEAD,
-    '"""The extension contract (spec §1.2): every action\'s traits, browser_action\'s sub-actions, the shared limits '
-      + 'and rules."""',
+    '"""The extension contract (architecture.md §1.2): every action\'s traits, browser_action\'s sub-actions, the '
+      + 'shared limits and rules."""',
     '',
     '# Python 3.9-safe (the native host imports its copy in native-host/bm_shared/): annotations stay strings, '
       + 'and only',
@@ -496,8 +498,8 @@ export function renderPyTypes(c) {
   const { classes, payloadTypes, replyTypes } = pyClasses(p, used);
   const lines = [
     ...PY_HEAD,
-    '"""The contract\'s typed boundary (spec §4.3 CT7), the server\'s alone: payload and reply TypedDicts, the '
-      + 'overloads of ask, ask_raw and reply_fields, the payload schemas and the budget samples."""',
+    '"""The contract\'s typed boundary (architecture.md §4.3 CT7), the server\'s alone: payload and reply '
+      + 'TypedDicts, the overloads of ask, ask_raw and reply_fields, the payload schemas and the budget samples."""',
     '',
     '# Not copied to the native host (only browser_manage/shared/ is), so nothing here has to stay Python 3.9-safe;',
     '# the data it is built on is browser_manage/shared/contract.py',

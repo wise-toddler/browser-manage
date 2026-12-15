@@ -1,6 +1,6 @@
 // @ts-check
-// Budgets (spec §1.2-1.3, §3.2; scripts/gen/contract.mjs's helpers): the IPC wait the server gives an action, and the
-// payloads that exercise every term of one.
+// Budgets (architecture.md §1.2-1.3, §3.2; scripts/gen/contract.mjs's helpers): the IPC wait the server gives an
+// action, and the payloads that exercise every term of one.
 import { finite } from './types.mjs';
 
 /** @typedef {import('./types.mjs').Obj} Obj */

@@ -1,4 +1,4 @@
-"""Server test fakes (spec §4.1): FakeExtension (an ExtensionPort with scripted replies), FakeClock, tmp_run_dir."""
+"""Server test fakes (architecture.md §4.1): FakeExtension (an ExtensionPort with scripted replies), FakeClock, tmp_run_dir."""
 
 # Component tests inject these through ToolContext instead of patching module globals. FakeExtension checks every payload
 # against the contract (unknown keys and wrong types fail the test: CT4) and records (action, payload, wait_s), wait_s

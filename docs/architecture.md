@@ -9,7 +9,9 @@ each workstream's notes: `docs/rewrite-notes.md`.
 **Basis.** BASE = v3.5.0 (067e129, tag `v3.5.0`), the last release before the rewrite. The goldens were recorded on it,
 so BASE is the oracle for every tool result, error text, `isError` flag and extension answer this doc calls "unchanged";
 the tag holds its sources. A "(from …)" in a module row names the BASE file the module replaced (`main.js`, `ipc.py`,
-`preview.js`, …), for provenance: those files are gone since 4.0.0.
+`preview.js`, …), for provenance: those files are gone since 4.0.0. "(r5)" marks a behaviour BASE got in its last review
+round (v3.5.0), "(r6)" one the rewrite added in round 6 (4.0.1). D1–D14 are the owner's decisions on the rewrite (the
+table in `docs/rewrite-notes.md`, "6. Decisions for the owner"; §5–6 below lists the ones this doc cites).
 **Contract (unchanged):** the 24 listed + 12 hidden tools (`browser_smart_cleanup`, `_get_stale_tabs`, `_get_tab_activity`,
 `_get_memory`, `_get_predictions`, `_get_decision_log`, `_get_domain_stats`, `_record_cleanup`, `_close_duplicates`,
 `_script_info`, `_batch`, `_record`), their names, arguments, result texts/shapes/key order, error texts and `isError`;
@@ -627,7 +629,8 @@ Where each of BASE's tests went (kept, re-homed as unit/component tests, or repl
 
 ## 5. Migration, and 6. Decisions for the owner
 History: the build-beside-and-swap plan, the workstreams, their merge gates, the cross-review checklist and the owner's
-decisions D1–D14 are in `docs/rewrite-notes.md`, "Design history". The decisions this doc cites: D1 (version 4.0.0), D2
-(wire: unchanged framing plus `version`/`protocol` in identify), D5 (JSDoc types checked by tsc), D7 (Sheets' snippets
-as page-src functions), D10 (the mutation gate), D11 (the skew hint), D12 (`reload` without a debugger stays
-`unsupported`).
+decisions D1–D14 are in `docs/rewrite-notes.md`, "Design history". The decisions this doc and the code's comments cite:
+D1 (version 4.0.0), D2 (wire: unchanged framing plus `version`/`protocol` in identify), D4 (the server as the
+`browser_manage` package: sync handlers on an injected `ToolContext`), D5 (JSDoc types checked by tsc), D7 (Sheets'
+snippets as page-src functions), D8 (`bm.py` kept as `cli.py`, aliases from `BROWSER_MANAGE_ALIASES`), D10 (the
+mutation gate), D11 (the skew hint), D12 (`reload` without a debugger stays `unsupported`), D14 (the coverage floors).

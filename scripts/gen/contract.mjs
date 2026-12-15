@@ -6,10 +6,11 @@
 // Usage: node scripts/gen/contract.mjs [--check]
 //   (no flag) regenerate; --check: exit 0 when every output is current, 1 naming each stale one; a bad contract
 //   exits 2.
-// contract/*.json is the one place the facts both sides use are written (spec §1.2): the validator
-// (scripts/gen/lib/validate.mjs) checks their shapes and the timeout-budget invariants (BU1-BU5, spec §3.2) before
-// anything is written. The parts live in scripts/gen/lib/: types (the type mini-language), limits (limit expressions),
-// budget (the IPC wait formula), validate, render (the modules' text); this file loads, compares and writes.
+// contract/*.json is the one place the facts both sides use are written (architecture.md §1.2): the validator
+// (scripts/gen/lib/validate.mjs) checks their shapes and the timeout-budget invariants (BU1-BU5, architecture.md
+// §3.2) before anything is written. The parts live in scripts/gen/lib/: types (the type mini-language), limits (limit
+// expressions), budget (the IPC wait formula), validate, render (the modules' text); this file loads, compares and
+// writes.
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';

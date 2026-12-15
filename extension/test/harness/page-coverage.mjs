@@ -1,4 +1,4 @@
-// page-coverage (TP-T2, spec §4.6): how much of page-src the headless-Chrome tests run, from V8's precise coverage in
+// page-coverage (TP-T2, architecture.md §4.6): how much of page-src the headless-Chrome tests run, from V8's precise coverage in
 // the pages themselves (page.js's functions run inside tabs, where node's coverage can't see them). Report only.
 // - startPageCoverage(wsUrl, outFile) (chrome-bridge.mjs's launchChrome, when BM_PAGE_COVERAGE names a dir): a helper
 //   process of its own attaches to every page target of that Chrome (open now or later) and starts

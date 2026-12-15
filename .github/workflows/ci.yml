@@ -95,7 +95,7 @@ jobs:
         run: scripts/test.sh chrome
 
   page-coverage:
-    # page-src's coverage in the Chrome tests' pages (report only, spec §4.6). Its helper is a second CDP client on every
+    # page-src's coverage in the Chrome tests' pages (report only, architecture.md §4.6). Its helper is a second CDP client on every
     # page, which can disturb real input in the visible-mode parity sweep, so it runs apart from the required node-chrome
     # jobs and is not a required check
     runs-on: macos-15
