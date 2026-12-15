@@ -79,6 +79,29 @@ await check('30 tabs closed at once, a read in flight between two halves: the re
   assert.deepStrictEqual(log.filter(e => e.domain === 'a.com').map(e => e.features.domainTabCount), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
 });
 
+await check('[TB2] [R6-J6] a close that fails midway keeps the mark of the tab it closed (its onRemoved comes later), '
+  + 'and drops the one still open', async () => {
+  await opened(8100, 'https://midway-closed.com/');
+  await opened(8101, 'https://midway-open.com/');
+  const { remove } = fake.chrome.tabs;
+  // The browser closed 8100, then refused the rest; 8100's onRemoved is still on its way
+  fake.chrome.tabs.remove = async () => {
+    fake.state.tabs.delete(8100);
+    throw new Error('Tab strip not editable');
+  };
+  try {
+    assert.strictEqual(text(await call('closeTabs', { tabIds: [8100, 8101] })), text({ error: 'Tab strip not editable' }));
+  } finally {
+    fake.chrome.tabs.remove = remove;
+  }
+  await Promise.allSettled(fake.events.tabsRemoved.fire(8100, { windowId: 1, isWindowClosing: false }));
+  userCloses(8101);
+  await sleep(10);
+  const log = await decisions();
+  const sourceOf = d => log.filter(e => e.domain === d).map(e => e.source);
+  assert.deepStrictEqual([sourceOf('midway-closed.com'), sourceOf('midway-open.com')], [['extension'], ['manual']]);
+});
+
 await check(`[R6-JS-11] while writes keep failing, the queue keeps the newest ${2 * DECISION_LOG_CAP} changes, `
   + 'and says how many it dropped', async () => {
   const n = DECISION_LOG_CAP + 200;
