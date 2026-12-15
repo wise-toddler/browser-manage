@@ -153,3 +153,25 @@ export function samplePayloads(a, lim) {
   }
   return out;
 }
+
+// The call sites' additions a sample table row tries on each action's empty payload: none, some, past the cap
+const SAMPLE_EXTRA_S = [2.5, 500];
+
+/**
+ * The budget sample table (BUDGET_SAMPLES in contract.py): [action, payload, extraS, budgetS] for every payload
+ * samplePayloads gives each action (extraS 0), and its empty payload with each SAMPLE_EXTRA_S. transport/budget.py's
+ * budget_s must give the same seconds for every row (tests/unit/test_budget.py, TR3), so the formula the validator
+ * checks BU1 with is the one the server runs
+ * @param {Contract} c
+ * @param {Limits} lim
+ * @returns {[string, Obj, number, number][]}
+ */
+export function budgetSamples(c, lim) {
+  /** @type {[string, Obj, number, number][]} */
+  const rows = [];
+  for (const [name, a] of Object.entries(c.actions)) {
+    for (const p of samplePayloads(a, lim)) rows.push([name, p, 0, budgetS(c, lim, name, p)]);
+    for (const extra of SAMPLE_EXTRA_S) rows.push([name, {}, extra, budgetS(c, lim, name, {}, extra)]);
+  }
+  return rows;
+}

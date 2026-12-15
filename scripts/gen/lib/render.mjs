@@ -1,6 +1,7 @@
 // @ts-check
 // The generated contract modules' text (scripts/gen/contract.mjs's helpers): extension/src/gen/contract.js and
 // mcp-server/browser_manage/shared/contract.py, from a validated contract.
+import { budgetSamples } from './budget.mjs';
 import { resolveLimits } from './limits.mjs';
 import { payloadSchema, parseType, pyType } from './types.mjs';
 import { validateContract } from './validate.mjs';
@@ -216,6 +217,42 @@ function pyTables(p) {
   return lines;
 }
 
+// A list longer than this whose items are all equal is written `[item] * n` (a sample payload of 1000 tab ids)
+const REPEAT_MIN = 8;
+
+/**
+ * A sample payload value as a Python literal on one line
+ * @param {unknown} v
+ * @returns {string}
+ */
+function pySampleValue(v) {
+  if (Array.isArray(v) && v.length > REPEAT_MIN && v.every(x => x === v[0])) {
+    return `[${flatLiteral(v[0], true)}] * ${v.length}`;
+  }
+  if (!Array.isArray(v) && v !== null && typeof v === 'object') {
+    return `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}: ${pySampleValue(x)}`).join(', ')}}`;
+  }
+  return flatLiteral(v, true);
+}
+
+/**
+ * BUDGET_SAMPLES: the generator's own budgetS (lib/budget.mjs) on sample calls, one row a line
+ * @param {Prepared} p
+ * @returns {string[]}
+ */
+function pyBudgetSamples(p) {
+  const rows = budgetSamples(p, /** @type {import('./types.mjs').Limits} */ (p.limits));
+  return [
+    '# (action, payload, extra_s, seconds): the IPC wait scripts/gen/lib/budget.mjs budgetS gives each sample '
+      + 'call, the',
+    '# formula the validator checks BU1 with; transport/budget.py budget_s must agree on every row (TR3)',
+    'BUDGET_SAMPLES: Final[tuple[tuple[str, dict[str, Any], float, float], ...]] = (',
+    ...rows.map(([action, payload, extra, s]) =>
+      `    (${JSON.stringify(action)}, ${pySampleValue(payload)}, ${extra}, ${s}),`),
+    ')',
+  ];
+}
+
 /**
  * mcp-server/browser_manage/shared/contract.py's text
  * @param {Contract} c
@@ -244,6 +281,7 @@ export function renderPy(c) {
       + 'them)',
     'PAYLOAD_TYPES: Final[dict[str, Any]] = {', ...payloadTypes, '}',
     'REPLY_TYPES: Final[dict[str, Any]] = {', ...replyTypes, '}',
+    ...pyBudgetSamples(p),
   ];
   return lines.join('\n') + '\n';
 }
