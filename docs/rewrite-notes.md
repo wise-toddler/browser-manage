@@ -1321,8 +1321,8 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   runner, so the gate is no longer untested inline shell) runs in a `provenance` job beside `checks`, and a
   `capture-macos` job runs capture.test on the runner's Chrome; `publish` needs all three. Side by side rather than
   first: a release waits for the slower of CI and the checks, not their sum, and nothing is published before both
-  pass. "Successful" is the CI run's own conclusion, so a red non-required job (page-coverage) blocks a release too
-  until it is re-run green. On main = reachable from origin/main (`git merge-base --is-ancestor`, main fetched with
+  pass. "Successful" is the CI run's own conclusion, so a red job blocks a release until it is re-run green; the
+  report-only page-coverage job can't be that job (continue-on-error, below). On main = reachable from origin/main (`git merge-base --is-ancestor`, main fetched with
   `fetch-depth: 0`); git or gh unable to answer fails closed. A commit inside a rebase-merge has no CI run of its own:
   tag the head (docs/releasing.md). The order inside `checks` (tag/CHANGELOG, sign-off, test.sh all, mutants, zip,
   smoke on the unzipped zip) and `publish` (draft, compare, publish) is unchanged.
@@ -1334,10 +1334,10 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   file. A page that navigates by itself can still lose up to a second (the timer's take); a floor for page-src is
   left until CI has measured with this helper (architecture.md §4.6; D14 asked for one after a measured run, and
   every earlier measure dropped answers, so it stays report-only meanwhile).
-- **Mutants as required checks (T-5)**: decided yes. On PRs into main since the job got its matrix: 8 jobs, 7 green in
+- **Mutants as required checks (T-5)**: recommended; the owner decides. On PRs into main since the job got its matrix: 8 jobs, 7 green in
   3–6.5 minutes, one red (C2 pointed at a test Linux skips: the gate catching a real misconfiguration), no flake; the
   weekly run green. A PR that touches nothing a mutant uses runs none and passes, so the checks cost a PR little.
-  ci.yml says so; adding the two contexts to main's protection is the coordinator's (GitHub settings).
+  ci.yml and §4.7 recommend it; adding the two contexts to main's protection is the owner's call (GitHub settings).
 - **Tool goldens a CHANGES.md row names (T-5's weak oracle)**: such a case used to be let differ in any way; it now
   replays as the new form written for it in `test_tool_goldens.py` `NEW_FORM` (a check of the replay), as the
   extension side's `dispatch-goldens.test.mjs` already did. A named case without a form, a form no row names, or a
@@ -1371,3 +1371,5 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   jobs are split at their two-space keys).
   R4: CI's report-only `page-coverage` job is `continue-on-error`, so a flake there leaves the run green and can't
   block a release (test_release_gate.py checks the flag on every job it names report-only).
+  Nits: §4.7 and ci.yml recommend the mutants checks as required (the owner decides) instead of saying they are;
+  CP2's clip case keeps "open shadow roots included".

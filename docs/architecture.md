@@ -264,7 +264,7 @@ The invariants of the rows marked (below), one a line:
 - **CP2** crop/clip/scroll restored on every path; on the offscreen path (why each step: `docs/rewrite-notes.md`,
   "Crop follow-up"):
   - before the crop is measured, a `scroll` event on each overflowing scroll ancestor of the target (across open
-    shadow roots; for a clip, every overflowing box) and on the document;
+    shadow roots; for a clip, every overflowing box, open shadow roots included) and on the document;
   - a box inside the viewport at page scale 1 (a crop after that scroll, a hidden tab's view) is captured by its clip
     alone, without `captureBeyondViewport`; one that doesn't answer within `CDP_MS / 2` is taken with it;
   - on a tab that renders no frames, an element crop is measured again, unscrolled, after a frame is rendered for
@@ -618,8 +618,8 @@ tracked tree to a throwaway dir, runs each named target there once unmutated (a 
 as a kill), then each mutant, and exits 1 on a survivor. CI's `mutants` job (Linux and macOS: a kill can depend on the
 OS) runs, on a PR into main, the mutants the PR touches (`--only-touched <base>`: their file or tests, their entry, a
 generator or harness they use; all of them when `mutate.py` or `test.sh` changed), and all of them weekly; its two
-checks, `mutants (ubuntu-24.04)` and `mutants (macos-15)`, are required on main (in 4.0.1's round, 7 of 8 PR runs
-passed in 3–6.5 minutes and the red one was a real misconfiguration). The `python-macos` job runs the policy and store
+checks, `mutants (ubuntu-24.04)` and `mutants (macos-15)`, are recommended as required checks on main, and the owner
+decides (in 4.0.1's round, 7 of 8 PR runs passed in 3–6.5 minutes and the red one was a real misconfiguration). The `python-macos` job runs the policy and store
 mutants (M19, M20) on every push; the release workflow runs every mutant before anything is published (D10).
 | ID | Mutation | ID | Mutation |
 |---|---|---|---|

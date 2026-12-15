@@ -231,9 +231,9 @@ jobs:
     # D10: every curated mutant (scripts/mutants.json) must make its named tests fail, on Linux and macOS (a kill can
     # depend on the OS: M19c died on macOS only). On a PR into main: the mutants the PR touches (`mutate.py
     # --only-touched`: their file or tests, their entry, a generator or harness they use; all of them when mutate.py or
-    # test.sh changed), so a survivor shows before the merge, not at release. Weekly and on demand: all of them. Required
-    # on main as "mutants (ubuntu-24.04)" and "mutants (macos-15)": don't rename the job or its matrix. The release
-    # workflow runs every mutant before anything is published
+    # test.sh changed), so a survivor shows before the merge, not at release. Weekly and on demand: all of them.
+    # Recommended as required checks on main ("mutants (ubuntu-24.04)", "mutants (macos-15)"; the owner decides): don't
+    # rename the job or its matrix. The release workflow runs every mutant before anything is published
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.base_ref == 'main')
