@@ -806,6 +806,17 @@
    "tests": [
     "mcp-server/tests/component/test_pipeline.py"
    ]
+  },
+  {
+   "id": "M40",
+   "row": "actions: the import-time guard lets a payload key no schema property sends through",
+   "file": "mcp-server/browser_manage/tools/actions.py",
+   "find": "    if (unsent := unsent_keys(props)):",
+   "replace": "    if False:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_contract_calls.py"
+   ]
   }
  ],
  "removed": [

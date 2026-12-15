@@ -49,6 +49,17 @@ def unsent_keys(props: Iterable[str]) -> list[str]:
     return sorted(set(PAYLOAD_SCHEMAS["action"]["properties"]) - sent_keys(props))
 
 
+def check_schema(props: Iterable[str]) -> None:
+    """RuntimeError when the schema's properties and the contract's action payload disagree, either way (at import)."""
+    # Every property but the tool's own (NOT_PAYLOAD) goes into the action payload as is: each must be a payload key of
+    # the contract's `action` (contract/actions.json), so the hand-written schema can't drift from it
+    if (stray := stray_props(props)):
+        raise RuntimeError(f"browser_action's schema has properties the action payload doesn't: {stray}")
+    # And the other way: a payload key added to the contract with no schema property could never be sent by an agent
+    if (unsent := unsent_keys(props)):
+        raise RuntimeError(f"the action payload has keys browser_action's schema can't send: {unsent}")
+
+
 ACTION_SCHEMA = schema({
     **TAB_ID,
     "action": {"type": "string", "enum": SUB_ACTION_ENUM},
@@ -75,15 +86,7 @@ ACTION_SCHEMA = schema({
     "screenshot": {"type": "boolean", "default": False},
     "allow_focus": {"type": "boolean", "default": False},
 }, ["tab_id", "action"])
-# Every property but the tool's own (NOT_PAYLOAD) goes into the action payload as is: each must be a payload key of the
-# contract's `action` (contract/actions.json), so the hand-written schema can't drift from it
-if stray_props(ACTION_SCHEMA["properties"]):
-    raise RuntimeError(f"browser_action's schema has properties the action payload doesn't: "
-                       f"{stray_props(ACTION_SCHEMA['properties'])}")
-# And the other way: a payload key added to the contract with no schema property could never be sent by an agent
-if unsent_keys(ACTION_SCHEMA["properties"]):
-    raise RuntimeError(f"the action payload has keys browser_action's schema can't send: "
-                       f"{unsent_keys(ACTION_SCHEMA['properties'])}")
+check_schema(ACTION_SCHEMA["properties"])
 
 
 @tool("browser_action", "Act in a tab (background tabs too, no focus change). click by ref, selector, text (any case) "

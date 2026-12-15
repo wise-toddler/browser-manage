@@ -196,10 +196,24 @@ def check_action_schema_from_contract() -> None:
           "a property passed through or a key the handler sets (never the tool's own arguments)")
 
 
+def check_action_schema_guard() -> None:
+    """[R7-XR-N2] the import-time guard (check_schema) refuses a schema missing a property for a payload key, or one with a property the payload lacks."""
+    props = list(kit.input_schema("browser_action")["properties"])
+    actions.check_schema(props)
+    for bad, says in (([p for p in props if p != "deltaX"], "can't send: ['deltaX']"), ([*props, "deltaZ"], "payload doesn't: ['deltaZ']")):
+        try:
+            actions.check_schema(bad)
+        except RuntimeError as e:
+            assert says in str(e), (says, e)
+        else:
+            raise AssertionError(f"check_schema let through {says}")
+    print("PASS [R7-XR-N2] browser_action's import-time guard passes its own schema, refuses an unsent payload key and a stray property")
+
+
 def main() -> None:
     """Run every check."""
     kit.checks(check_ask_takes_action_names, check_named_actions_in_contract, check_fake_refuses_undeclared, check_odd_answers_sweep,
-               check_action_schema_props, check_action_schema_from_contract)
+               check_action_schema_props, check_action_schema_from_contract, check_action_schema_guard)
 
 
 if __name__ == "__main__":
