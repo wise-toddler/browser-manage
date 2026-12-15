@@ -65,7 +65,13 @@ def _open_part(fd: int, part: str) -> int:
         if e.errno in (errno.ELOOP, errno.ENOTDIR) and stat.S_ISLNK(os.lstat(part, dir_fd=fd).st_mode):
             raise PathRefused(SWAPPED) from e
         raise
-    if not stat.S_ISDIR(os.fstat(nxt).st_mode):
+    try:
+        is_dir = stat.S_ISDIR(os.fstat(nxt).st_mode)
+    except BaseException:
+        # The folder just opened never outlives a failed check (an I/O error, an interrupt)
+        os.close(nxt)
+        raise
+    if not is_dir:
         # Linux's O_PATH opens the link itself
         os.close(nxt)
         raise PathRefused(SWAPPED)

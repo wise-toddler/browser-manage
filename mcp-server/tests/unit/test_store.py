@@ -2,13 +2,14 @@
 
 # Real files in private temp dirs. Two failure modes need the OS's help: a write past RLIMIT_FSIZE (EFBIG, as on a full
 # disk; Python ignores SIGXFSZ) and a FAT/exFAT/SMB volume, which reports rwx on every file: no such volume here, so that
-# check wraps os.fstat for the length of its write_out calls. A symlink planted between write_out's link check and its
-# open can't be timed either: os.path.islink says no for that one path. Those two stdlib wrappers are the only patches
-# here; no server module is patched. Two more races (a hard link made just after the open, a file made just before it)
+# check wraps os.fstat for the length of its write_out calls (another makes it fail, as a failing disk would). A symlink
+# planted between write_out's link check and its open can't be timed either: os.path.islink says no for that one path.
+# Those stdlib wrappers are the only patches here; no server module is patched. Two more races (a hard link made just after the open, a file made just before it)
 # are timed by an audit hook (sys.addaudithook, the interpreter's own 'open' events of os.open and os.fdopen) that a
 # check arms for one path: it replaces nothing.
 import base64
 import contextlib
+import errno
 import io
 import os
 import resource
@@ -73,6 +74,26 @@ def rwx_volume() -> Iterator[None]:
         yield
     finally:
         os.fstat = real
+
+
+@contextlib.contextmanager
+def fstat_fails() -> Iterator[None]:
+    """Every fstat fails with EIO, as on a failing disk."""
+    real = os.fstat
+
+    def broken(fd: int) -> os.stat_result:
+        """No stat for anyone."""
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+    os.fstat = broken
+    try:
+        yield
+    finally:
+        os.fstat = real
+
+
+def open_fds() -> int:
+    """How many file descriptors this process has open."""
+    return len(os.listdir("/dev/fd"))
 
 
 @contextlib.contextmanager
@@ -493,6 +514,18 @@ def check_prune() -> None:
     print("PASS [F9] prune: old shots/GIFs and dead or own old frame dirs go; fresh files, other files and a live server's frames stay")
 
 
+def check_failed_walk_closes_folders() -> None:
+    """[R7-PY-E3] a folder walk whose check of a folder it just opened fails (fstat: EIO) answers an error and leaves no descriptor open."""
+    d = tempfile.mkdtemp()
+    before = open_fds()
+    with fstat_fails():
+        err = write_out(os.path.join(d, "x.txt"), b"x")
+    assert err == f"Error: could not write {os.path.join(d, 'x.txt')}: {os.strerror(errno.EIO)}", err
+    assert open_fds() == before, f"{open_fds() - before} descriptor(s) left open"
+    assert not os.path.exists(os.path.join(d, "x.txt"))
+    print("PASS [R7-PY-E3] a failed check in the folder walk closes the folder it opened (no descriptor leaks), the write fails, nothing written")
+
+
 def check_new_tmp_file() -> None:
     """[F7] [F9] new_tmp_file makes an empty 0600 file named prefix<random>suffix in the private run dir."""
     files = RunDirFiles(kit.RUN, clock=fakes.FakeClock())
@@ -508,7 +541,7 @@ def main() -> None:
     """Run every check."""
     kit.checks(check_symlink_never_followed, check_link_planted_after_check, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
                check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing, check_trailing_slash,
-               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_parent_swapped_during_walk, check_write_only_folder, check_upload_parent_swapped, check_upload_link_repointed, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
+               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_parent_swapped_during_walk, check_write_only_folder, check_upload_parent_swapped, check_upload_link_repointed, check_quarantine, check_xattr_stdin, check_prune, check_failed_walk_closes_folders, check_new_tmp_file)
 
 
 if __name__ == "__main__":
