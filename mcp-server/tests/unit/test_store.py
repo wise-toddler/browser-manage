@@ -31,8 +31,8 @@ from browser_manage.files import store  # noqa: E402
 from browser_manage.files.store import RunDirFiles  # noqa: E402
 
 QUARANTINE = "com.apple.quarantine"
-# What the audit hook does next: kind 'link' or 'appear' for path (None: nothing), and whether it did
-RACE: dict[str, Any] = {"kind": None, "path": "", "mode": 0, "fired": False}
+# What the audit hook does next: kind 'link', 'appear' or 'swap' for path (None: nothing), and whether it did
+RACE: dict[str, Any] = {"kind": None, "path": "", "mode": 0, "file": "", "to": "", "fired": False}
 ORIGINAL = b"#!/bin/sh\necho original long script\n"
 
 
@@ -86,27 +86,32 @@ def link_planted_after_check(path: str) -> Iterator[None]:
 
 
 def race_hook(event: str, args: tuple[Any, ...]) -> None:
-    """Audit hook: once armed, link the path when its new file is fdopen'ed, or make it just before an O_EXCL os.open."""
+    """Audit hook: once armed, link the path when its new file is fdopen'ed, make it just before an O_EXCL os.open (by path or,
+    in its held folder, by name), or swap the folder path for a link to RACE['to'] at the first open of it or of RACE['file']."""
     if event != "open" or RACE["kind"] is None or RACE["fired"]:
         return
     path, target = RACE["path"], args[0]
     if RACE["kind"] == "link" and isinstance(target, int) and os.path.lexists(path) and os.path.samestat(os.fstat(target), os.lstat(path)):
         RACE["fired"] = True
         os.link(path, path + ".2")
-    elif RACE["kind"] == "appear" and target == path and isinstance(args[2], int) and args[2] & os.O_EXCL:
+    elif RACE["kind"] == "appear" and target in (path, os.path.basename(path)) and isinstance(args[2], int) and args[2] & os.O_EXCL:
         RACE["fired"] = True
         with open(path, "wb") as f:
             f.write(ORIGINAL)
         os.chmod(path, RACE["mode"])
+    elif RACE["kind"] == "swap" and target in (path, RACE["file"]):
+        RACE["fired"] = True
+        os.rename(path, path + ".moved")
+        os.symlink(RACE["to"], path)
 
 
 sys.addaudithook(race_hook)
 
 
 @contextlib.contextmanager
-def raced(kind: str, path: str, mode: int = 0) -> Iterator[None]:
+def raced(kind: str, path: str, mode: int = 0, file: str = "", to: str = "") -> Iterator[None]:
     """The audit hook armed for path inside the block; afterwards, the race must have happened."""
-    RACE.update(kind=kind, path=path, mode=mode, fired=False)
+    RACE.update(kind=kind, path=path, mode=mode, file=file, to=to, fired=False)
     try:
         yield
     finally:
@@ -258,6 +263,65 @@ def check_file_appearing_before_open() -> None:
     print("PASS [F6] [F7] a file appearing just before the open is replaced whole (no old tail, 0600), or refused when executable")
 
 
+def check_parent_swapped_after_check() -> None:
+    """[F4] [F5] [F7] a folder swapped for a link to a guarded dir between the policy's check and the open is refused (new file or
+    overwrite): the write goes through the folder opened once, checked by inode up to the root; nothing lands in the guarded dir."""
+    for overwrite in (False, True):
+        d = tempfile.mkdtemp()
+        parent = os.path.join(d, "out")
+        os.mkdir(parent)
+        target = os.path.join(parent, "f.txt")
+        victim = os.path.join(kit.RUN, "f.txt")
+        if overwrite:
+            with open(target, "wb") as f:
+                f.write(b"old")
+            with open(victim, "wb") as f:
+                f.write(b"keep")
+        with raced("swap", parent, file=target, to=kit.RUN):
+            err = write_out(target, b"PAGE", overwrite=overwrite)
+        assert err == f"Error: refusing to write {target}: it is inside the server's run dir", (overwrite, err)
+        assert (read(victim) == b"keep") if overwrite else not os.path.exists(victim), (overwrite, os.listdir(kit.RUN))
+        assert not [n for n in os.listdir(kit.RUN) if n.startswith(store.REPLACE_PREFIX)], os.listdir(kit.RUN)
+        os.unlink(parent)
+        if overwrite:
+            os.remove(victim)
+    print("PASS [F4] [F5] [F7] a parent swapped for a link to a guarded dir after the check: refused, nothing written there (new or overwrite)")
+
+
+def check_write_only_folder() -> None:
+    """[F5] a folder this user may write but not list (a drop box, 0333) is still written into: it is opened search-only."""
+    d = tempfile.mkdtemp()
+    box = os.path.join(d, "box")
+    os.mkdir(box)
+    os.chmod(box, 0o333)
+    try:
+        err = write_out(os.path.join(box, "f.txt"), b"x")
+        again = write_out(os.path.join(box, "f.txt"), b"y", overwrite=True)
+    finally:
+        os.chmod(box, 0o700)
+    assert err is None and again is None and read(os.path.join(box, "f.txt")) == b"y", (err, again)
+    print("PASS [F5] a write-only folder (0333) is written into and overwritten (its folder opened search-only)")
+
+
+def check_upload_parent_swapped() -> None:
+    """[F4] browser_upload: a folder swapped for a link to a guarded dir after the policy's check is refused before any byte is sent."""
+    d = tempfile.mkdtemp()
+    parent = os.path.join(d, "up")
+    os.mkdir(parent)
+    path = os.path.join(parent, "secret.txt")
+    for where in (path, os.path.join(kit.RUN, "secret.txt")):
+        with open(where, "wb") as f:
+            f.write(b"SECRET-RUN-DIR-7" if where != path else b"fine")
+    ext = kit.fake(("uploadFiles", {"ok": True}))
+    with raced("swap", parent, file=path, to=kit.RUN):
+        content, failed = kit.run("browser_upload", {"tab_id": 5, "paths": [path], "ref": 1, "profile": "work"}, ext)
+    assert failed and content == [f"Error: refusing to read {path}: it is inside the server's run dir"], content
+    assert ext.calls == [], ext.call_log
+    os.unlink(parent)
+    os.remove(os.path.join(kit.RUN, "secret.txt"))
+    print("PASS [F4] an upload whose folder is swapped for a link to a guarded dir after the check: refused, nothing sent")
+
+
 def xattr(path: str) -> bool:
     """Whether the file carries com.apple.quarantine."""
     return subprocess.run(["/usr/bin/xattr", "-p", QUARANTINE, path], capture_output=True, check=False).returncode == 0
@@ -368,7 +432,7 @@ def main() -> None:
     """Run every check."""
     kit.checks(check_symlink_never_followed, check_link_planted_after_check, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
                check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing,
-               check_hard_link_raced_in, check_file_appearing_before_open, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
+               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_write_only_folder, check_upload_parent_swapped, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
 
 
 if __name__ == "__main__":
