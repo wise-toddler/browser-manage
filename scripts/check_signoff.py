@@ -18,23 +18,36 @@ SEPARATOR = re.compile(r"^[\s|:-]+$")
 def cells(line: str) -> list[str]:
     """The cells of a markdown table row, outer pipes dropped."""
     parts = [p.strip() for p in CELL.split(line.strip())]
-    return parts[1:-1] if len(parts) >= 3 else []
+    if len(parts) < 2:
+        return []
+    return parts[parts[0] == "" : len(parts) - (parts[-1] == "")]
 
 
 def unapproved(text: str) -> tuple[list[tuple[int, str]], bool]:
     """(line number, case) of every row whose Approved cell is empty or says pending, and whether a table was found."""
     found, bad = False, []
-    # None outside a table; inside one, whether its header's last column is Approved (only those rows are checked)
+    # None outside a table; inside one, whether its header's last column is Approved. In that table a row's Approved
+    # cell is everything from the header's last column on (a short row reads empty, a stray pipe can't hide a
+    # pending); in any other table (a blank or comment line splits the Approved one) a line saying pending blocks, as
+    # the old grep did
     approvals: bool | None = None
-    for n, line in enumerate(text.splitlines(), 1):
-        row = cells(line) if line.lstrip().startswith("|") else []
+    width = 0
+    for n, line in enumerate(text.split("\n"), 1):
+        row = cells(line)
         if not row:
             approvals = None
         elif approvals is None:
-            approvals = row[-1].lower() == "approved"
+            approvals, width = row[-1].lower() == "approved", len(row)
             found = found or approvals
-        elif approvals and not SEPARATOR.match(line) and (not row[-1] or PENDING.search(row[-1])):
-            bad.append((n, row[0][:100]))
+            if not approvals and PENDING.search(line):
+                bad.append((n, row[0][:100]))
+        elif not approvals:
+            if PENDING.search(line):
+                bad.append((n, row[0][:100]))
+        elif not SEPARATOR.match(line):
+            cell = " | ".join(row[width - 1 :])
+            if not cell or PENDING.search(cell):
+                bad.append((n, row[0][:100]))
     return bad, found
 
 
@@ -44,7 +57,7 @@ def main(argv: list[str]) -> int:
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         print(f"::error::{path}: can't read it ({e}), so the golden changes' sign-offs are unchecked")
         return 2
     bad, found = unapproved(text)
