@@ -170,7 +170,7 @@ def _status(tab_id: int, state: Recording) -> Content:
       }, ["tab_id", "action"]), hidden=True)
 def browser_record(args: Args, ctx: ToolContext) -> Content:
     tab_id, profile, action = args["tab_id"], args.get("profile"), args.get("action")
-    if action == "start" and not profile:
+    if action == "start" and not str(profile or "").strip():
         # A recording is kept per profile: one started without it would never get the frames of screenshots naming one
         return fail(f"Error: {no_profile(connected(ctx))}")
     key = record_key(ctx.ext, profile, tab_id)

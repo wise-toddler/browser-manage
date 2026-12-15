@@ -220,11 +220,11 @@ def check_keys_per_profile() -> None:
 
 
 def check_start_needs_profile() -> None:
-    """[R6-PY-C4] start without a profile is refused with the text the transport gives any call without one: no recording, folder or screenshot."""
+    """[R6-PY-C4] start without a profile (or a blank one) is refused with the text the transport gives any call without one: no recording, folder or screenshot."""
     ext = port(entry("aaa"), entry("54f24d93", "work"))
     ctx = kit.make_ctx(ext)
     folders = [n for n in os.listdir(kit.RUN) if n.startswith(record.REC_PREFIX)]
-    for none in ({}, {"profile": ""}):
+    for none in ({}, {"profile": ""}, {"profile": "  "}):
         content, failed = call(ctx, "browser_record", {"tab_id": 7, "action": "start", **none})
         assert failed and content == ["Error: no profile given: pass profile (--profile=...), one of ['edge-aaa', 'work (edge-54f24d93)']"], content
     assert ext.calls == [] and not ctx.recordings.records_tab(7), ext.call_log
