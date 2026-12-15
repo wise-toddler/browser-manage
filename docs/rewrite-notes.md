@@ -1144,7 +1144,11 @@ Types only: every tool and extension golden replays as before. Choices where the
   `features/action/validate.js` `Query` is the payload after `normalizeAction`. Two reads keep a narrowing cast for a
   key validation already checked (`navigate`'s url, `type`'s text).
 - **Python**: `ask`/`ask_raw`/`reply_fields` are the implementations bound to `Ask`/`AskRaw`/`ReplyFields`, so a payload
-  built inline or as an annotated `<Action>Payload` is checked key by key. Dynamic keys became literal-typed loops
+  built inline or as an annotated `<Action>Payload` is checked key by key. Replies are typed only half way: `ask`
+  returns the extension's whole reply as it came (`dict[str, Any]`, or the `expect` type), and a typed `<Action>Reply`
+  comes only through `reply_fields` (screenshot, download, run_script use it). Having `ask` filter every reply through
+  `reply_fields` and return `<Action>Reply` would drop wrong-typed fields from what tools print: a behaviour change,
+  not done in 4.0.1. Dynamic keys became literal-typed loops
   (`VIEWPORT_KEYS`, download's target, `EXPECT_KEYS`), the observe keys `schemas.add_observe` writing into an `Observe`
   TypedDict both payloads hold, and sheets' `_act` takes its keys as keyword arguments (same keys, same order).
   `browser_action` still passes its schema's arguments through (ST-E3 checks the keys at import): `is_action_payload`
