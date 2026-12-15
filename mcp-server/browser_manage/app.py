@@ -2,8 +2,9 @@
 
 import asyncio
 import atexit
+import dataclasses
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from importlib import metadata
 from typing import Any
 
@@ -56,6 +57,9 @@ class App:
         self.capacity = workers + queue
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tool")
         self._slots = threading.BoundedSemaphore(self.capacity)
+        # The cancel flags of the calls taken and not yet ended (close() sets them all)
+        self._running: set[threading.Event] = set()
+        self._lock = threading.Lock()
         self.server = Server(SERVER_NAME, on_list_tools=self.on_list_tools, on_call_tool=self.on_call_tool)
 
     @staticmethod
@@ -66,14 +70,27 @@ class App:
     async def run(self, call: pipeline.Checked) -> Content:
         """Run a checked call's handler on a pool thread; refused (retryable) when the pool and its queue are full."""
         # Handlers block on extension IPC (minutes on a hung extension): each call gets a pool thread, so other calls
-        # and tools/list are still served meanwhile. A cancelled call only stops waiting: its thread runs to the end
+        # and tools/list are still served meanwhile. A cancelled call stops waiting and sets its cancel flag: a handler
+        # stops between its extension calls (a batch after its current step), one call already sent runs to its end
         if not self._slots.acquire(blocking=False):
             return fail(f"Error: {self.capacity} tool calls are already running or waiting (likely stuck on an "
                         "unresponsive browser); retry in a minute", {"retryable": True})
-        future = self._pool.submit(pipeline.run_checked, call, self.ctx)
-        # A done callback also runs for a call cancelled before its thread started, so the slot always comes back
-        future.add_done_callback(lambda _: self._slots.release())
-        return await asyncio.wrap_future(future)
+        ctx = dataclasses.replace(self.ctx, cancelled=threading.Event())
+        with self._lock:
+            self._running.add(ctx.cancelled)
+
+        def ended(_: Future[Content]) -> None:
+            """Give the slot back (a call cancelled before its thread started ends here too, so none leaks)."""
+            self._slots.release()
+            with self._lock:
+                self._running.discard(ctx.cancelled)
+        future = self._pool.submit(pipeline.run_checked, call, ctx)
+        future.add_done_callback(ended)
+        try:
+            return await asyncio.wrap_future(future)
+        except asyncio.CancelledError:
+            ctx.cancelled.set()
+            raise
 
     async def call_tool(self, name: str, arguments: Args) -> Content:
         """One tool call through the pipeline (failures, refusals and exceptions are Failed content, never raised)."""
@@ -93,13 +110,21 @@ class App:
         return CallToolResult(content=list(content), is_error=isinstance(content, Failed))
 
     def close(self) -> None:
-        """Let the pool's threads end once their calls are done (tests build one App per case)."""
-        self._pool.shutdown(wait=False)
+        """End the session: running calls told to stop (their cancel flags), queued ones dropped, the pool let go."""
+        with self._lock:
+            for cancelled in self._running:
+                cancelled.set()
+        # Interpreter exit still joins the running threads (concurrent.futures does): each ends after the extension
+        # call it is in, never cut in the middle of a file write
+        self._pool.shutdown(wait=False, cancel_futures=True)
 
     async def serve(self) -> None:
-        """Serve MCP over stdio until the client closes stdin."""
-        async with stdio_server() as (read_stream, write_stream):
-            await self.server.run(read_stream, write_stream, self.server.create_initialization_options())
+        """Serve MCP over stdio until the client closes stdin, then close()."""
+        try:
+            async with stdio_server() as (read_stream, write_stream):
+                await self.server.run(read_stream, write_stream, self.server.create_initialization_options())
+        finally:
+            self.close()
 
 
 def main() -> None:

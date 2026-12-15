@@ -145,7 +145,8 @@ def _wait_slices(ctx: ToolContext, args: Args, payload: dict[str, Any], timeout_
         # The extension's last probe can start just before its deadline and take CDP_S (the contract's budget)
         reply = ask_raw(ctx, "waitFor", {**payload, "timeoutMs": slice_ms}, args)
         timed_out = _timed_out(reply)
-        if not timed_out or waited + slice_ms >= timeout_ms:
+        # A cancelled call sends no further slice
+        if not timed_out or waited + slice_ms >= timeout_ms or ctx.cancelled.is_set():
             return reply, waited, timed_out
         waited += slice_ms
 
