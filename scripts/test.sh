@@ -216,10 +216,18 @@ if want smoke; then
   fi
 fi
 # The Python tests' temp dirs (and a default TAB_MANAGER_DIR, which keeps them away from the live hosts' sockets and
-# registry) go in the run's private dir
+# registry) go in the run's private dir. It must be under HOME: the tool golden written with a ~/ path
+# (tests/golden/golden.py, <~TMP>) replays only from a scratch dir HOME can name, so when TMPDIR isn't under HOME (CI's
+# /tmp, macOS's /var/folders) the Python tests get a private dir of their own there, removed when the run ends
+py_home_root=""
+under_home() { [[ $(cd "$1" && pwd -P)/ == "$(cd "$HOME" && pwd -P)"/* ]]; }
 py_scratch() {
   scratch py
-  export TMPDIR="$tmp_root/py"
+  if [[ -z $py_home_root ]] && ! under_home "$tmp_root/py"; then
+    py_home_root=$(mktemp -d "$HOME/bm-test.XXXXXX")
+    trap 'rm -rf "$tmp_root" "$py_home_root"' EXIT
+  fi
+  export TMPDIR="${py_home_root:-$tmp_root/py}"
   export TAB_MANAGER_DIR="${TAB_MANAGER_DIR:-$(mktemp -d "$TMPDIR/tm.XXXXXX")}"
 }
 if want py; then
