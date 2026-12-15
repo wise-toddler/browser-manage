@@ -1132,8 +1132,12 @@ Choices WS-C made where the round-6 findings left one open; v4.0.0's behaviour i
 
 Types only: every tool and extension golden replays as before. Choices where the items left one open:
 
-- **JS**: `registry.js` types its handler table as `{ [A in keyof Payloads]: (payload: Payloads[A], ctx) => unknown }`,
-  so a handler annotated with another action's typedef, or reading a key its action's payload lacks, fails tsc. The
+- **JS**: `registry.js` types its handler table as `{ [A in keyof Payloads]: (payload: Payloads[A], ctx) => unknown }`:
+  a handler's payload type must accept its action's payload, and tsc fails a read of a key that type lacks. That alone
+  can't tell apart two payload types that are assignable both ways (readConsole's and readNetwork's: only `tabId` is
+  required), nor catch a handler typed `Record<string, any>`, so a CT7 check (extension/test/unit/contract.test.mjs)
+  reads each handler's first `@param` and requires its own action's generated type (`<Action>Payload` or
+  `Payloads['<action>']`, directly or through a typedef of gen/contract.js), and `@type {Handlers}` on the table. The
   wire boundary stays where it was: dispatch hands the payload as it came off the port (`Handler`'s `any`, documented)
   to that handler. Helpers several callers share take structural types derived from the contract (`services/report.js`
   `Call` is a `Pick` of the upload payload's change-report keys; `services/targets.js` `Query` a generic bound).
