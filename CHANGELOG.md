@@ -4,6 +4,25 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (the release workflow checks
 the tag matches the manifest and the version has a section here).
 
+## Unreleased
+
+- Process: the contract generator is split into `scripts/gen/lib/` (types, limits, budget, validate, render) and every
+  generator passes the style gates (ESLint's size gates, `// @ts-check` with `tsc --strict`). The generated contract
+  carries the typed boundary: an `<Action>Payload` JSDoc typedef per action in `src/gen/contract.js`, and the `Ask`,
+  `AskRaw` and `ReplyFields` overload Protocols in `shared/contract.py`; and `BUDGET_SAMPLES`, the generator's own budget
+  formula on sample calls, which the server's `budget_s` must equal (the test fakes keep no copy of the formula).
+- Tests: `tests/component/tools_list.golden.json` (every tool as tools/list shows it) is written and checked by
+  `scripts/gen/docs.py`; the chrome target reports page-src's coverage in the tests' pages under `COVERAGE=1`; the smoke
+  test runs a real page action (a click and get_page_text on a local fixture) through the loaded extension and the
+  server's transport; the tool golden written with a `~/` path runs in CI too (the Python tests' scratch dir is under
+  HOME); `scripts/test.sh` fails a target whose test-layer glob matches no file; the checks that needed 3.5.0's files
+  are gone.
+- CI and release: the curated mutants run on every PR into main that touches them, on Linux and macOS
+  (`mutate.py --only-touched`), and the macOS Python job runs the path-policy and safe-write mutants; the release
+  workflow refuses to publish while a golden change in `mcp-server/tests/golden/CHANGES.md` awaits the owner's sign-off,
+  and two runs for one tag no longer race. `docs/architecture.md` is a reference now; its history is in
+  `docs/rewrite-notes.md`.
+
 ## 4.0.0 (2026-12-13)
 
 The full rewrite (docs/architecture.md): the extension, the MCP server and the native host rebuilt in layers around one
