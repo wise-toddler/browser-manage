@@ -344,7 +344,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 | `mcp-server/tests/unit/test_classifier.py` | py | analysis/classifier.py, the close-or-keep predictor: features (CL2), cold start (CL1), direction, confidence, top features, odd data. |
 | `mcp-server/tests/unit/test_cleanup.py` | py | analysis/cleanup.py: the duplicate rule (exact full URL; every new-tab page), the new-tab URLs and categorize_tabs on a mixed tab list. |
 | `mcp-server/tests/unit/test_core.py` | py | core/: results (R1), the one clamp, the clock. |
-| `mcp-server/tests/unit/test_docs.py` | py | [CT5] README's tables are docs.py's; removal promises name a later version. |
+| `mcp-server/tests/unit/test_docs.py` | py | [CT5] README's tables and the tools/list golden are docs.py's; removal promises name a later version. |
 | `mcp-server/tests/unit/test_gen_contract.py` | py | The generated Python contract (browser_manage/shared/contract.py, its native-host copy) and core/reply.py, against contract/*.json. |
 | `mcp-server/tests/unit/test_golden_base.py` | py | The goldens recorded on BASE (§4.2) against the contract (the rewrite replays them: tests/component/test_tool_goldens.py, extension/test/component/dispatch-goldens.test.mjs). |
 | `mcp-server/tests/unit/test_host.py` | py, py39 | The native host's classes in-process (ExtensionLink, ClientHub, Pending, RegistryFile, Listener, Log, Host), stdlib only: runs on Python 3.9. |
@@ -356,7 +356,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 | `mcp-server/tests/unit/test_tool_helpers.py` | py | Pure tool helpers: download file names (Content-Disposition, unsafe names, URL, MIME extension) and Sheets read-back (_first_cell, _landed). |
 | `mcp-server/tests/unit/test_transport.py` | py | transport/ (profiles, sock, client) on a FakeClock and a fake AF_UNIX world (TR1, TR2, TR4-TR7), BASE's after-timeout goldens. |
 | `mcp-server/tests/unit/test_version.py` | py | One version: extension/manifest.json; pyproject reads it, the installed package carries it, CHANGELOG.md has its section. |
-| `mcp-server/tests/component/test_app.py` | py | app.py: tools/list as BASE listed it, isError from Failed, and the bounded pool (AP1, AP2). |
+| `mcp-server/tests/component/test_app.py` | py | app.py: tools/list as its golden pins it, isError from Failed, and the bounded pool (AP1, AP2). |
 | `mcp-server/tests/component/test_cli.py` | py | cli.py (D8): every command once on FakeExtension, aliases from BROWSER_MANAGE_ALIASES (no profile id in the code), tool errors as exit messages. |
 | `mcp-server/tests/component/test_context.py` | py | tools/context.py: ask, ask_raw and reply_fields over FakeExtension (the one place tools reach the extension). |
 | `mcp-server/tests/component/test_contract_calls.py` | py | What Python sends the extension is the contract's (CT3, CT4), and every tool survives odd answers without leaking page data to stderr (PV3). |

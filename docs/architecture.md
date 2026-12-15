@@ -400,9 +400,10 @@ virtual elapsed time compared only where a scenario says `timing: exact`. A gold
 sub-action has all traits and `honors`, `domLimits` lists every cdp-only field. **CT3** registry completeness both ways (JS import-time
 check; Python: every action Python can send is in the contract — enforced by `ask`'s argument type `ActionName = Literal[...]`
 generated). **CT4** payload keys: FakeExtension rejects unknown keys (server side); the JS component sweep runs every golden payload
-through a `Proxy` that records key reads and asserts reads ⊆ declared keys (extension side). **CT5** README tables equal
-`gen/docs.py` output; removal promises in descriptions/README name a version > manifest (both `scripts/gen/docs.py
---check`). **CT6** every invariant ID in this doc (bold where it is defined) appears in a test title, i.e. at the start of a
+through a `Proxy` that records key reads and asserts reads ⊆ declared keys (extension side). **CT5** README tables and
+`mcp-server/tests/component/tools_list.golden.json` (every registered tool as tools/list shows it; test_app.py compares
+the app with it) equal `gen/docs.py` output; removal promises in descriptions/README name a version > manifest (both
+`scripts/gen/docs.py --check`). **CT6** every invariant ID in this doc (bold where it is defined) appears in a test title, i.e. at the start of a
 string literal, `'[ID] …'` / `"""[ID] …` (`scripts/lint/invariants.mjs`). **CT7** the typed boundary is generated: `src/gen/contract.js` has a
 JSDoc `<Action>Payload` typedef per action (a property per payload key, an optional one also `null`) and `Payloads`
 (action name → payload type), and `shared/contract.py` the Protocols `Ask` and `AskRaw` (an `@overload` per action
