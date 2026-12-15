@@ -294,6 +294,20 @@ def check_cancelled_calls_stop() -> None:
           "the next extension call answers a retryable 'cancelled' without being sent")
 
 
+def check_create_group_odd_rows() -> None:
+    """[R7-P-3] browser_create_group joins a group only through a row's int groupId: a titled row without one (or a non-int one) creates a group, never a KeyError."""
+    work = {"title": "work", "color": "blue"}
+    for row in ({"id": 1, "url": "https://a/", "title": "a", "groupInfo": work},
+                {"id": 1, "url": "https://a/", "title": "a", "groupInfo": work, "groupId": "7"}):
+        ext = kit.fake(("getTabs", [row]), ("createGroup", {"ok": True}))
+        content, failed = kit.run("browser_create_group", {"name": "work", "tab_ids": [2], "profile": "work"}, ext)
+        assert not failed and content == ["Created group 'work' with 1 tabs"] and [c.action for c in ext.calls] == ["getTabs", "createGroup"], (row, content)
+    ext = kit.fake(("getTabs", [{**row, "groupId": 7}]), ("addToGroup", {"ok": True}))
+    content, failed = kit.run("browser_create_group", {"name": "work", "tab_ids": [2], "profile": "work"}, ext)
+    assert not failed and content == ["Added 1 tabs to existing group 'work'"] and ext.calls[-1].payload == {"groupId": 7, "tabIds": [2]}, content
+    print("PASS [R7-P-3] create_group: a titled row with no or a non-int groupId creates a new group; an int groupId is joined")
+
+
 def waiting(ms: int) -> dict[str, Any]:
     """A waitFor slice that timed out."""
     return {"error": f"timed out after {ms}ms waiting for selector #a", "last": {"found": 0}, "elapsedMs": ms}
@@ -391,7 +405,7 @@ def main() -> None:
                check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma,
-               check_download_folder_names, check_cancelled_calls_stop)
+               check_download_folder_names, check_cancelled_calls_stop, check_create_group_odd_rows)
 
 
 if __name__ == "__main__":
