@@ -65,16 +65,15 @@ def check_on_main() -> None:
 
 
 def check_ci_verdicts() -> None:
-    """[R7-T-4] a successful run of the commit passes; failed, cancelled or no runs fail; gh's own failure fails closed."""
+    """[R7-T-4] a successful run of the commit passes; failed or cancelled runs fail; gh's own failure fails closed."""
     fake = Fake(gh=[runs(("completed", "failure"), ("completed", "success"))])
     assert ci(fake) == (0, [])
     assert fake.calls[0][:3] == ["gh", "run", "list"] and SHA in fake.calls[0] and "ci.yml" in fake.calls[0], fake.calls
     assert ci(Fake(gh=[runs(("completed", "failure"), ("completed", "cancelled"))])) == (1, [])
-    assert ci(Fake(gh=[[]])) == (1, [])
     assert ci(Fake(gh=[(1, "")])) == (2, [])
     assert ci(Fake(gh=[(0, "not json")])) == (2, [])
     assert ci(Fake(gh=[(0, '{"runs": []}')])) == (2, [])
-    print("PASS [R7-T-4] CI: a successful run passes; failed, cancelled or no runs fail (1); gh failing or answering "
+    print("PASS [R7-T-4] CI: a successful run passes; failed or cancelled runs fail (1); gh failing or answering "
           "something else fails closed (2)")
 
 
@@ -102,6 +101,18 @@ def check_ci_waits() -> None:
     print("PASS [R7-T-4] CI: a run still going is polled until it ends, never past the wait (then it fails)")
 
 
+def check_ci_waits_for_a_run() -> None:
+    """[R7-T-4] a commit with no run of its own yet (the tag pushed with main) is waited for, a bounded time, then fails."""
+    done, pr_only = runs(("completed", "success")), runs(("completed", "success", "pull_request"))
+    assert ci(Fake(gh=[[], done])) == (0, [check_release.POLL_S]), "no grace for a push run still to appear"
+    assert ci(Fake(gh=[[], runs(("queued", "")), done])) == (0, [check_release.POLL_S] * 2)
+    polls = int(check_release.APPEAR_S // check_release.POLL_S)
+    for none_yet in ([], pr_only):
+        status, slept = ci(Fake(gh=[none_yet]))
+        assert status == 1 and slept == [check_release.POLL_S] * polls, (none_yet, status, len(slept))
+    print(f"PASS [R7-T-4] CI: a run of the commit still to appear is waited for, up to {check_release.APPEAR_S:g} s, then it fails")
+
+
 def check_usage() -> None:
     """[R7-T-4] a wrong command line is a usage error (2), never a pass."""
     with contextlib.redirect_stderr(io.StringIO()):
@@ -113,7 +124,7 @@ def check_usage() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_on_main, check_ci_verdicts, check_ci_own_tree_only, check_ci_waits, check_usage):
+    for check in (check_on_main, check_ci_verdicts, check_ci_own_tree_only, check_ci_waits, check_ci_waits_for_a_run, check_usage):
         try:
             check()
         except Exception:

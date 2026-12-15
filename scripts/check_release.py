@@ -3,7 +3,8 @@
 
 # Usage: python3 scripts/check_release.py on-main <sha>   the commit is main's (reachable from origin/main)
 #        python3 scripts/check_release.py ci <sha>        a CI run (.github/workflows/ci.yml) of that commit's own tree
-#                                                         succeeded; one still going is waited for, up to CI_WAIT_S
+#                                                         succeeded; one still going is waited for, up to CI_WAIT_S,
+#                                                         and one not there yet up to APPEAR_S
 # Exit 0 when the commit passes, 1 when it doesn't, 2 when git or gh can't tell (fail closed: release.yml publishes only
 # on 0). gh reads GH_TOKEN and GH_REPO from the environment (the job's read-only token, `actions: read`).
 import json
@@ -18,6 +19,10 @@ WORKFLOW = "ci.yml"
 # its state is read
 CI_WAIT_S = 3600
 POLL_S = 60
+# How long a run of the commit that isn't listed yet is waited for: a tag pushed together with main (`git push origin
+# main v1.2.3`) can ask before GitHub has created main's push run. A commit CI never runs on (inside a rebase-merge)
+# fails after this, not after CI_WAIT_S
+APPEAR_S = 600
 # A commit's CI runs read at once (a push run, re-runs keep their id; the weekly run may share the commit)
 RUN_LIMIT = 20
 # The runs that test the commit's own tree with its own ci.yml. A pull_request run lists the PR head's SHA but tests
@@ -47,8 +52,10 @@ def on_main(sha: str, runner: Runner = run) -> int:
 
 
 def verdict(runs: list[dict[str, object]]) -> str:
-    """A commit's CI state from its own-tree runs: "ok" if one succeeded, "wait" while one is going, else "fail"."""
+    """A commit's CI state from its own-tree runs: "ok", "wait" while one is going, "none" yet, else "fail"."""
     runs = [r for r in runs if r.get("event") in OWN_TREE_EVENTS]
+    if not runs:
+        return "none"
     if any(r.get("conclusion") == "success" for r in runs):
         return "ok"
     if any(r.get("status") != "completed" for r in runs):
@@ -72,7 +79,7 @@ def ci_runs(sha: str, runner: Runner = run) -> list[dict[str, object]] | None:
 
 def ci_passed(sha: str, runner: Runner = run, sleep: Callable[[float], None] = time.sleep,
               wait_s: float = CI_WAIT_S) -> int:
-    """0 once a CI run of sha succeeded; 1 when none did (none still going) or the wait ran out; 2 when gh fails."""
+    """0 once a CI run of sha succeeded; 1 when none did (none still going) or a wait ran out; 2 when gh fails."""
     waited = 0.0
     while True:
         runs = ci_runs(sha, runner)
@@ -82,8 +89,8 @@ def ci_passed(sha: str, runner: Runner = run, sleep: Callable[[float], None] = t
         if state == "ok":
             print(f"CI passed on {sha}")
             return 0
-        if state == "fail" or waited >= wait_s:
-            why = "still running" if state == "wait" else f"{len(runs)} run(s), none successful"
+        if state == "fail" or waited >= wait_s or (state == "none" and waited >= APPEAR_S):
+            why = {"wait": "still running", "none": "no push, weekly or dispatched run"}.get(state, "none successful")
             print(f"::error::no successful {WORKFLOW} run of {sha} ({why}): release a commit CI passed")
             return 1
         sleep(POLL_S)
