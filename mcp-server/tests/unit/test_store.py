@@ -292,6 +292,29 @@ def check_quarantine() -> None:
     print("PASS [F8] downloads (new and replaced) are quarantined on macOS; the server's own screenshot file isn't")
 
 
+def check_xattr_stdin() -> None:
+    """[R6-PY-S3] xattr runs with stdin from /dev/null: the server's own stdin (the MCP stream) never reaches it."""
+    if sys.platform != "darwin":
+        print("SKIP [R6-PY-S3] xattr: macOS only")
+        return
+    path = os.path.join(tempfile.mkdtemp(), "f.txt")
+    with open(path, "wb") as f:
+        f.write(b"x")
+    stdins, real = [], subprocess.run
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        """subprocess.run, noting the stdin it was given."""
+        stdins.append(kwargs.get("stdin"))
+        return real(*args, **kwargs)
+    subprocess.run = run
+    try:
+        store.mark_quarantined(path, 0)
+    finally:
+        subprocess.run = real
+    assert stdins == [subprocess.DEVNULL] and xattr(path), stdins
+    print("PASS [R6-PY-S3] xattr gets stdin from /dev/null")
+
+
 def dead_pid() -> int:
     """A pid no process has now (a child that already exited and was reaped)."""
     p = subprocess.Popen([sys.executable, "-c", ""])
@@ -345,7 +368,7 @@ def main() -> None:
     """Run every check."""
     kit.checks(check_symlink_never_followed, check_link_planted_after_check, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
                check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing,
-               check_hard_link_raced_in, check_file_appearing_before_open, check_quarantine, check_prune, check_new_tmp_file)
+               check_hard_link_raced_in, check_file_appearing_before_open, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
 
 
 if __name__ == "__main__":

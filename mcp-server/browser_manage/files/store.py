@@ -42,10 +42,10 @@ def mark_quarantined(path: str, now: float) -> None:
     if sys.platform != "darwin":
         return
     # Best effort: a volume without extended attributes (FAT, some SMB shares) keeps the file untagged. -s: never
-    # through a link
+    # through a link. stdin from /dev/null: the server's own is the MCP stream
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         subprocess.run([XATTR, "-s", "-w", QUARANTINE_ATTR, f"0081;{int(now):08x};browser-manage;", path],
-                       capture_output=True, timeout=XATTR_TIMEOUT_S, check=False)
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=XATTR_TIMEOUT_S, check=False)
 
 
 def _replace(path: str, data: bytes, quarantine_at: float | None) -> None:

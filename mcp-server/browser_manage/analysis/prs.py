@@ -25,8 +25,10 @@ Runner = Callable[[list[str]], str]
 
 
 def gh_runner(argv: list[str]) -> str:
-    """Run gh with argv (never through a shell) and return its stdout."""
-    return subprocess.run(argv, capture_output=True, text=True, timeout=GH_TIMEOUT_S, check=False).stdout
+    """Run gh with argv (never through a shell, stdin from /dev/null) and return its stdout."""
+    # The server's stdin is the MCP stream: a child must never read from it
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=GH_TIMEOUT_S,
+                          check=False).stdout
 
 
 def pr_slug(url: str) -> str | None:

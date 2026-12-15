@@ -107,6 +107,31 @@ def check_gh_missing_or_timing_out() -> None:
     print("PASS gh missing or timing out: unknown, kept for UNKNOWN_TTL_S only (also the real runner with no gh on PATH)")
 
 
+def check_gh_never_reads_our_stdin() -> None:
+    """[R6-PY-S3] gh runs with stdin from /dev/null: the server's own stdin (the MCP stream) never reaches it."""
+    d = tempfile.mkdtemp(prefix="s")
+    with open(os.path.join(d, "gh"), "w", encoding="utf-8") as f:
+        f.write('#!/bin/sh\ncat > "$(dirname "$0")/stdin"\necho MERGED\n')
+    os.chmod(os.path.join(d, "gh"), 0o700)
+    r, w = os.pipe()
+    os.write(w, b'{"jsonrpc":"2.0","id":7,"method":"tools/call"}\n')
+    os.close(w)
+    saved, path = os.dup(0), os.environ["PATH"]
+    os.dup2(r, 0)
+    os.environ["PATH"] = d + os.pathsep + path
+    try:
+        state = PrStatus(clock=fakes.FakeClock()).check(PR + "1")
+    finally:
+        os.dup2(saved, 0)
+        os.close(saved)
+        os.close(r)
+        os.environ["PATH"] = path
+    with open(os.path.join(d, "stdin"), "rb") as f:
+        got = f.read()
+    assert state == "merged" and got == b"", (state, got)
+    print("PASS [R6-PY-S3] gh reads nothing of the server's stdin (/dev/null)")
+
+
 def check_unknown_asked_once_per_report() -> None:
     """[R6-PY-C1] a cleanup with a gh that times out asks gh once per PR (its prefetch), not again tab by tab."""
     gh = FakeGh(subprocess.TimeoutExpired(argv("1"), 10))
@@ -120,7 +145,7 @@ def check_unknown_asked_once_per_report() -> None:
 def main() -> None:
     """Run every check."""
     kit.checks(check_states_and_argv, check_cache, check_prefetch_once_per_pr, check_gh_missing_or_timing_out,
-               check_unknown_asked_once_per_report)
+               check_unknown_asked_once_per_report, check_gh_never_reads_our_stdin)
 
 
 if __name__ == "__main__":
