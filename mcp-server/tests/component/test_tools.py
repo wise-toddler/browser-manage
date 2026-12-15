@@ -262,6 +262,17 @@ def check_sheets_read_back_rules() -> None:
     print("PASS [tool] Sheets read-back: formulas, ' text, numbers with commas, gviz error answers and quoted CSV as BASE")
 
 
+def check_download_folder_policy_first() -> None:
+    """[R7-XR-B2] into a folder, the path policy judges the server's name before its existence: an existing refused name reads as refused, as a missing one."""
+    d = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, "node_modules"))
+    for folder in (d, tempfile.mkdtemp()):
+        content, failed = downloaded(folder, 'attachment; filename="node_modules"', mime="application/octet-stream")
+        refusal = f"Error: refusing to write {os.path.join(folder, 'node_modules')}: it is inside a site-packages, "
+        assert failed and len(content) == 1 and content[0].startswith(refusal), (folder, content)
+    print("PASS [R7-XR-B2] a server-named node_modules in a folder is refused by the path policy whether or not it exists there")
+
+
 def check_cancelled_calls_stop() -> None:
     """[R7-P-2] a call whose cancel flag is set makes no further extension call (retryable 'cancelled'): Sheets cells, a report's learning reads, grouping."""
     sheet = Sheet()
@@ -459,7 +470,7 @@ def main() -> None:
                check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma,
-               check_download_folder_names, check_cancelled_calls_stop, check_cancelled_sheets_cleans_up, check_create_group_odd_rows, check_sheets_dialog_without_text)
+               check_download_folder_names, check_download_folder_policy_first, check_cancelled_calls_stop, check_cancelled_sheets_cleans_up, check_create_group_odd_rows, check_sheets_dialog_without_text)
 
 
 if __name__ == "__main__":

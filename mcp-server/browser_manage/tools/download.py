@@ -173,11 +173,12 @@ def _save(ctx: ToolContext, args: Args, r: DownloadReply, out_path: str, into_di
     if into_dir:
         name, source = pick_name(r.get("disposition"), r.get("url") or args.get("url"), mime)
         path = os.path.join(out_path, name)
+        # The policy first (overwrite=True: it and the folder only), so a refused name's existence isn't revealed
+        if (err := ctx.files.out_path_error(path, True)):
+            return fail(err)
         if os.path.lexists(path):
             return fail(f"Error: {path} already exists; a download into a folder never replaces a file: pass "
                         f"out_path={path} and overwrite=true to replace it")
-        if (err := ctx.files.out_path_error(path)):
-            return fail(err)
     if (err := ctx.files.write(path, data, overwrite=overwrite, quarantine=True)):
         return fail(err)
     result = {"path": path, "bytes": len(data), "mime": mime, "status": r.get("status"), "url": r.get("url"),
