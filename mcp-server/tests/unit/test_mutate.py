@@ -4,6 +4,7 @@
 # one: a mutant is touched by a change to its file (or its `more` files), its tests, its mutants.json entry, the
 # generator that writes from its sources, or its target's harness; the selection is a pure function of the changed
 # paths and the base entries (why_touched), checked here on the real mutants.json.
+import argparse
 import json
 import os
 import shutil
@@ -100,11 +101,21 @@ def check_missing_test_is_a_problem() -> None:
     print("PASS [R6-B3] a mutant whose test file is missing is a problem for --check; every mutant's tests exist here")
 
 
+def check_only_patterns() -> None:
+    """[R6-N5] --only takes id patterns (M19*), so a mutant added to a family runs where the family is named."""
+    picked, status = mutate.select(argparse.Namespace(only=["M19*", "M20*"], only_touched=None), MUTANTS)
+    want = [m["id"] for m in MUTANTS if m["id"].startswith(("M19", "M20"))]
+    assert status is None and [m["id"] for m in picked] == want and len(want) >= 7, (status, picked)
+    _, status = mutate.select(argparse.Namespace(only=["M99*"], only_touched=None), MUTANTS)
+    assert status == 2, "a pattern matching no mutant is a usage error"
+    print(f"PASS [R6-N5] --only M19* M20* picks the {len(want)} policy and store mutants; a pattern matching none is refused")
+
+
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
     for check in (check_own_files_and_tests, check_entry_generator_harness, check_rename_is_delete_and_add,
-                  check_missing_test_is_a_problem):
+                  check_missing_test_is_a_problem, check_only_patterns):
         try:
             check()
         except Exception:

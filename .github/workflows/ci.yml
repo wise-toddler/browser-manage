@@ -183,7 +183,7 @@ jobs:
           node-version: 24
       - name: The policy and store mutants on macOS
         if: matrix.python == '3.13'
-        run: python3 scripts/mutate.py --only M19a M19b M19c M19d M20a M20b M20c
+        run: python3 scripts/mutate.py --only 'M19*' 'M20*'
 
   host-py39:
     # Native messaging can start the host with the macOS system Python (3.9), so the host must stay 3.9-safe

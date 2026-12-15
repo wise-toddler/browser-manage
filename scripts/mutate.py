@@ -1,6 +1,6 @@
 """Run the curated mutants of scripts/mutants.json (D10): each must make its tests fail. Run: scripts/mutate.py"""
 
-# Usage: python3 scripts/mutate.py [--only ID ... | --only-touched BASE] [--check] [--keep] [--dir DIR]
+# Usage: python3 scripts/mutate.py [--only ID|PATTERN ... | --only-touched BASE] [--check] [--keep] [--dir DIR]
 #   (no flag) copy the tree (tracked and untracked files git doesn't ignore, as they are now) to a throwaway dir under
 #   $TMPDIR (--dir moves it; --keep leaves it), run each mutant's test files once unmutated (a red baseline is
 #   reported, never counted as a kill), then per mutant: apply its edits, regenerate what they feed (page-src ->
@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -256,11 +257,12 @@ def touched(mutants: list[dict[str, Any]], base: str) -> list[dict[str, Any]]:
 def select(args: argparse.Namespace, mutants: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int | None]:
     """The mutants --only or --only-touched pick (all without either), and an exit status when nothing is to run."""
     if args.only:
-        unknown = set(args.only) - {m["id"] for m in mutants}
+        # Ids or patterns (M19*): a family's new mutant runs wherever the family is named
+        unknown = [p for p in args.only if not any(fnmatch.fnmatchcase(m["id"], p) for m in mutants)]
         if unknown:
             print(f"no such mutant: {', '.join(sorted(unknown))}", file=sys.stderr)
             return [], 2
-        return [m for m in mutants if m["id"] in args.only], None
+        return [m for m in mutants if any(fnmatch.fnmatchcase(m["id"], p) for p in args.only)], None
     if args.only_touched:
         try:
             picked = touched(mutants, args.only_touched)
@@ -277,7 +279,7 @@ def main(argv: list[str]) -> int:
     """Check or run the mutants; the exit status says whether every one was killed."""
     ap = argparse.ArgumentParser(prog="scripts/mutate.py", description=__doc__)
     which = ap.add_mutually_exclusive_group()
-    which.add_argument("--only", nargs="+", metavar="ID", help="run only these mutants")
+    which.add_argument("--only", nargs="+", metavar="ID", help="run only these mutants (ids or patterns: M19*)")
     which.add_argument("--only-touched", metavar="BASE", help="run only the mutants a change since BASE touches")
     ap.add_argument("--check", action="store_true", help="check mutants.json against the tree, run nothing")
     ap.add_argument("--keep", action="store_true", help="keep the throwaway copy")
