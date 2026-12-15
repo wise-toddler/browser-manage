@@ -580,7 +580,8 @@ JSDoc `<Action>Payload` typedef per action (a property per payload key, an optio
 (action name → payload type), and `gen/contract_types.py` the Protocols `Ask` and `AskRaw` (an `@overload` per action
 taking its `<Action>Payload` TypedDict) and `ReplyFields` (one per action whose reply has fields, answering its
 `<Action>Reply`); handlers annotate their payload with them, `tools/context.py` binds `ask`/`ask_raw`/`reply_fields`.
-The Python boundary is the server's alone: `shared/contract.py`, which the host copies, defines none of its names.
+The Python boundary is the server's alone: `shared/contract.py`, which the host copies, defines none of its names
+and no TypedDict but the shapes of `ACTIONS` and `RULES` (no overload, Protocol or TypeVar).
 
 ### 4.4 Real-browser parity sweep (fallback paths that diverge: bug class 2)
 For each input sub-action and each field in `honors`, a fixture page exposes the effect (value, clicked element, scroll

@@ -1363,3 +1363,6 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
   commit's own tree) count now (`OWN_TREE_EVENTS`), pinned by a test and mutant M33c.
   N5: a tag pushed together with main can ask before GitHub lists main's push run; the gate now waits up to
   `APPEAR_S` (10 minutes) for a run to appear, so a commit CI never ran on fails after 10 minutes, not an hour.
+  R1: the CT7 check also pins the data module's TypedDicts to the 11 shapes (and their `_<Name>Required` bases) and
+  forbids `overload`, `Protocol` and `TypeVar` in it; proven on regenerated copies with an extra TypedDict and with a
+  TypeVar plus `@overload` (both passed before).

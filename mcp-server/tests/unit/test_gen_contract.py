@@ -340,19 +340,46 @@ def check_typed_boundary() -> None:
           f"the {len(replies)} with reply fields; tools/context.py binds ask, ask_raw and reply_fields through them")
 
 
+# The shapes ACTIONS and RULES are typed by (the validator's, scripts/gen/lib/validate.mjs): the only TypedDicts the data
+# module may define, with the `_<Name>Required` base of one that has required and optional keys. Nothing else typing
+# goes there: the host imports it (CT7)
+SHAPES = {"ActionSpec", "Budget", "BudgetTerm", "PerItem", "WorstCase", "ReplySpec", "Rules", "BrowserPageRule", "ColdStartRule",
+          "HandleNameRule", "ProfileNameRule"}
+BOUNDARY_TYPING = {"overload", "Protocol", "TypeVar"}
+
+
+def data_module_problems(tree: ast.Module) -> list[str]:
+    """What in the data module's syntax tree is the typed boundary's: a TypedDict that isn't a shape, overloads, Protocols, TypeVars."""
+    dicts = [n.name for n in tree.body if isinstance(n, ast.ClassDef)]
+    dicts += [t.id for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+              and ast.unparse(n.value.func) == "TypedDict" for t in n.targets if isinstance(t, ast.Name)]
+    allowed = SHAPES | {f"_{n}Required" for n in SHAPES}
+    out = [f"defines {n}, not a shape of ACTIONS or RULES" for n in dicts if n not in allowed]
+    out += [f"lacks the shape {n}" for n in sorted(SHAPES - set(dicts))]
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    used |= {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+    return out + [f"uses {n}" for n in sorted(used & BOUNDARY_TYPING)]
+
+
 def check_server_only_types() -> None:
-    """[CT7] the typed boundary is the server's alone: contract.py (what the host copies) defines none of contract_types.py's names."""
+    """[CT7] the typed boundary is the server's alone: contract.py (what the host copies) holds only the data and its shapes."""
     # The names contract_types.py defines (a table has no __module__; what it imports from typing or contract.py does)
     own = {n for n, v in vars(T).items() if not n.startswith("__") and getattr(v, "__module__", T.__name__) == T.__name__}
     assert {"Ask", "AskRaw", "ReplyFields", "PAYLOAD_SCHEMAS", "PAYLOAD_TYPES", "REPLY_TYPES", "BUDGET_SAMPLES"} <= own, sorted(own)
     assert not own & set(vars(C)), sorted(own & set(vars(C)))
     assert os.path.dirname(os.path.join(ROOT, TYPES_OUT)) != SHARED, f"{TYPES_OUT} would be copied to the host"
     assert not os.path.exists(os.path.join(BM_SHARED, os.path.basename(TYPES_OUT))), "the host has a copy of the typed boundary"
-    with open(os.path.join(ROOT, HOST_OUT), encoding="utf-8") as f:
-        host = ast.parse(f.read())
-    protocols = [n.name for n in host.body if isinstance(n, ast.ClassDef) and any(ast.unparse(b).startswith("Protocol") for b in n.bases)]
-    assert not protocols, f"{HOST_OUT} defines Protocols {protocols}"
-    print(f"PASS [CT7] the typed boundary ({len(own)} names) is in {TYPES_OUT} only; contract.py and its host copy hold the data alone")
+    for rel in (PY_OUT, HOST_OUT):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+            text = f.read()
+        problems = data_module_problems(ast.parse(text))
+        assert not problems, f"{rel}: {problems}"
+    # The check bites: an extra TypedDict, a TypeVar with an overload, a Protocol
+    extra = ("class ExtraPayload(TypedDict):\n    x: int\n", "T_ = TypeVar('T_')\n\n@overload\ndef f(x: int) -> int: ...\n",
+             "class P(Protocol):\n    pass\n")
+    assert all(data_module_problems(ast.parse(text + e)) for e in extra), "the data module check misses typing added to it"
+    print(f"PASS [CT7] the typed boundary ({len(own)} names) is in {TYPES_OUT} only; contract.py and its host copy hold the data "
+          f"and its {len(SHAPES)} shapes alone")
 
 
 def check_tables() -> None:
