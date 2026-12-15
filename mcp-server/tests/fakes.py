@@ -52,9 +52,7 @@ class FakeClock:
 
 
 # The wait a call gets is the server's own budget_s: its formula is pinned against the generator's (BUDGET_SAMPLES,
-# test_budget) and BASE's recorded waits (the goldens, TR3), so the fakes keep no copy of it. contract_wait_s is the
-# old name, kept for the tests that still call it
-contract_wait_s = budget_s
+# test_budget) and BASE's recorded waits (the goldens, TR3), so the fakes keep no copy of it
 
 
 class PayloadError(AssertionError):
