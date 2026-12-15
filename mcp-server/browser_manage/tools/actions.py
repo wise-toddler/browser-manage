@@ -34,15 +34,19 @@ def stray_props(props: Iterable[str]) -> list[str]:
     return sorted(set(props) - set(NOT_PAYLOAD) - set(PAYLOAD_SCHEMAS["action"]["properties"]))
 
 
-def _camel(name: str) -> str:
-    """A snake_case argument name as its camelCase payload key (tab_id: tabId); one without _ as is."""
-    head, *rest = name.split("_")
-    return head + "".join(word.capitalize() for word in rest)
+# The payload keys the handler sets itself from the tool's own arguments, whatever they are: the tab, the focus gate and
+# the observe options (add_observe)
+HANDLER_KEYS = ("tabId", "allowFocus", *Observe.__annotations__)
+
+
+def sent_keys(props: Iterable[str]) -> set[str]:
+    """The action payload keys browser_action sends: the properties passed through as is, and the HANDLER_KEYS."""
+    return (set(props) - set(NOT_PAYLOAD)) | set(HANDLER_KEYS)
 
 
 def unsent_keys(props: Iterable[str]) -> list[str]:
-    """The contract's action payload keys no schema property sends, as is or camelCased (tabId, allowFocus, observe)."""
-    return sorted(set(PAYLOAD_SCHEMAS["action"]["properties"]) - {_camel(p) for p in props})
+    """The contract's action payload keys browser_action never sends with these schema properties."""
+    return sorted(set(PAYLOAD_SCHEMAS["action"]["properties"]) - sent_keys(props))
 
 
 ACTION_SCHEMA = schema({

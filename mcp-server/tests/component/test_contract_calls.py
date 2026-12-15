@@ -186,9 +186,14 @@ def check_action_schema_from_contract() -> None:
     props = list(schema["properties"])
     assert actions.unsent_keys(props) == [], actions.unsent_keys(props)
     # A payload key added to contract/actions.json without a schema property: agents could never send it
-    assert actions.unsent_keys([p for p in props if p not in ("deltaX", "timeout_ms")]) == ["deltaX", "timeoutMs"]
+    assert actions.unsent_keys([p for p in props if p != "deltaX"]) == ["deltaX"]
+    # Only what is sent counts: the tool's own arguments never go in as is (a contract key named screenshot or profile
+    # would be unsent), and the keys the handler sets itself go in whatever the schema says (tabId, allowFocus, observe)
+    sent = actions.sent_keys(props)
+    assert not {"screenshot", "profile", "tab_id", "allow_focus", "timeout_ms"} & sent, sent
+    assert {"tabId", "allowFocus", "timeoutMs", "waitUntil", "expectText"} <= actions.sent_keys(["action"]), actions.sent_keys(["action"])
     print(f"PASS [R7-S-2] browser_action's enum is contract/sub_actions.json's {len(SUB_ACTIONS)} names in order; each action payload key is "
-          "sent by a schema property (as is or camelCased)")
+          "a property passed through or a key the handler sets (never the tool's own arguments)")
 
 
 def main() -> None:
