@@ -13,7 +13,7 @@ import { MIB, clampTo } from '../core/numbers.js';
 import { pageCall } from '../platform/cdp.js';
 import { runInPageMaybe } from '../platform/scripting.js';
 import { requireTab } from '../platform/tabs.js';
-import { allowlist, runScriptCapped } from '../services/evaluate.js';
+import { allowlist, isScriptTimeout, runScriptCapped } from '../services/evaluate.js';
 import { notFound, targetSelector } from '../services/targets.js';
 import { linkTarget, markByText, pageDownload, unmarkText } from '../gen/page.js';
 
@@ -110,8 +110,9 @@ const timedOut = (url, ms) => fail(`fetching ${url} timed out after ${ms}ms; not
   + `(timeout_ms goes up to ${LIMITS.DOWNLOAD_TIMEOUT_MS.max})`);
 
 /**
- * page mode: download's result, a failure to stop at (allowlist, a timeout, HTTP 400+), or { fallback: why } for
- * extension mode to try. ms: what is left of the caller's budget.
+ * page mode: download's result, a failure to stop at (allowlist, the page script's own timeout, HTTP 400+), or
+ * { fallback: why } for extension mode to try (any other timeout on its way: an attach, a host check). ms: what is left
+ * of the caller's budget.
  * @param {number} tabId
  * @param {string} url
  * @param {number} ms
@@ -122,7 +123,7 @@ async function pageMode(tabId, url, ms, budgetMs) {
   const r = await runScriptCapped(tabId, pageCall(pageDownload, url, DOWNLOAD_MAX_BYTES), ms, PAGE_ANSWER_CAP);
   if (isFailure(r)) {
     if (r.allowlist) return r;
-    if (/timed out/.test(r.error)) return timedOut(url, budgetMs);
+    if (isScriptTimeout(r)) return timedOut(url, budgetMs);
     return { fallback: r.error.split('\n')[0].slice(0, FALLBACK_QUOTE) };
   }
   const v = r.result;
