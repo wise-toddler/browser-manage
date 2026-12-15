@@ -402,6 +402,30 @@ await check('[CT1] contract.js holds every rule of contract/rules.json as writte
   assert(Array.isArray(rules.failureFields) && rules.failureFields.length > 0, 'rules.failureFields is not a list');
 });
 
+// A contract type as the JSDoc type a payload typedef must give it (an optional key: absent, or null too)
+const JSDOC = { int: 'number', num: 'number', str: 'string', bool: 'boolean', obj: 'Record<string, any>', any: 'any', null: 'null' };
+function jsdocOf(spec) {
+  const optional = spec.endsWith('?');
+  const parts = (optional ? spec.slice(0, -1) : spec).split('|')
+    .map(p => (p.startsWith('list<') ? `Array<${JSDOC[p.slice(5, -1)]}>` : JSDOC[p]));
+  const types = [...new Set(parts)];
+  if (types.includes('any')) return 'any';
+  if (optional && !types.includes('null')) types.push('null');
+  return types.join(' | ');
+}
+await check('[CT7] contract.js types every action\'s payload: a JSDoc typedef per action, a property per key, and Payloads', () => {
+  const text = readFileSync(join(ROOT, JS_OUT), 'utf8');
+  const cap = n => n[0].toUpperCase() + n.slice(1);
+  for (const [name, a] of Object.entries(actions)) {
+    const block = new RegExp(`@typedef \\{object\\} ${cap(name)}Payload\\n((?: \\* @property .*\\n)*) \\*/`).exec(text);
+    assert(block, `no typedef ${cap(name)}Payload`);
+    const props = [...block[1].matchAll(/@property \{(.+)\} (\[?)(\w+)\]?/g)].map(m => [m[3], m[2] === '[', m[1]]);
+    const want = Object.entries(a.payload).map(([k, t]) => [k, t.endsWith('?'), jsdocOf(t)]);
+    assert.deepStrictEqual(props, want, `${cap(name)}Payload`);
+    assert.match(text, new RegExp(`^ \\*   ${name}: ${cap(name)}Payload,$`, 'm'), `Payloads lacks ${name}`);
+  }
+});
+
 // --- the generators on a copy of the checkout -----------------------------------------------------------------------------
 
 const WORK = copyCheckout();

@@ -1,5 +1,6 @@
 """The generated Python contract (browser_manage/shared/contract.py, its native-host copy) and core/reply.py, against contract/*.json. Run: cd mcp-server && uv run python3 tests/unit/test_gen_contract.py"""
 
+import ast
 import inspect
 import json
 import os
@@ -301,6 +302,34 @@ def check_action_names() -> None:
     print(f"PASS [CT3] contract.py's ActionName is exactly the {len(ACTIONS)} actions of contract/actions.json")
 
 
+def overloads(tree: ast.Module, cls: str) -> list[tuple[str, str | None]]:
+    """(action, payload annotation) of each @overload __call__ in a class of contract.py (None: no payload parameter)."""
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls)
+    out = []
+    for f in node.body:
+        if isinstance(f, ast.FunctionDef) and f.name == "__call__" and any(ast.unparse(d) == "overload" for d in f.decorator_list):
+            ann = {a.arg: ast.unparse(a.annotation) for a in f.args.args if a.annotation}
+            out.append((ann["action"], ann.get("payload")))
+    return out
+
+
+def check_typed_boundary() -> None:
+    """[CT7] contract.py's Ask and AskRaw overload every action with its payload TypedDict, ReplyFields every action whose reply has fields."""
+    with open(os.path.join(ROOT, PY_OUT), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    cap = lambda n: n[0].upper() + n[1:]
+    want = [(f"Literal['{n}']", f"{cap(n)}Payload") for n in ACTIONS]
+    assert overloads(tree, "Ask") == [w for w in want for _ in range(2)], overloads(tree, "Ask")
+    assert overloads(tree, "AskRaw") == want, overloads(tree, "AskRaw")
+    replies = [(f"Literal['{n}']", None) for n, a in ACTIONS.items() if a["reply"].get("fields")]
+    assert overloads(tree, "ReplyFields") == [*replies, ("ActionName", None)], overloads(tree, "ReplyFields")
+    for n in ACTIONS:
+        assert C.PAYLOAD_TYPES[n] is getattr(C, f"{cap(n)}Payload"), n
+        assert set(typing.get_type_hints(C.PAYLOAD_TYPES[n])) == set(ACTIONS[n]["payload"]), n
+    print(f"PASS [CT7] contract.py's Ask/AskRaw overload all {len(ACTIONS)} actions with their payload TypedDicts, ReplyFields "
+          f"the {len(replies)} with reply fields")
+
+
 def check_tables() -> None:
     """[CT1] contract.py holds every action and sub-action with its traits as written."""
     assert_table(C, ACTIONS, "actions")
@@ -570,7 +599,7 @@ def check_fake_extension() -> None:
 
 def main() -> None:
     failed = []
-    for check in (check_action_names, check_tables, check_limits_and_rules, check_host_copies, check_python39, check_gen_all,
+    for check in (check_action_names, check_typed_boundary, check_tables, check_limits_and_rules, check_host_copies, check_python39, check_gen_all,
                   check_regenerated_value, check_inequalities, check_base_numbers, check_base_rules, check_rules, check_reply, check_port,
                   check_fake_clock, check_fake_extension):
         try:

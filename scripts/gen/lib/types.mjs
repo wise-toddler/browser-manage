@@ -1,6 +1,6 @@
 // @ts-check
 // The contract's files and value shapes, and its type mini-language (scripts/gen/contract.mjs's helpers): parsing a
-// type, and writing one as a Python annotation or a JSON Schema.
+// type, and writing one as a Python annotation, a JSDoc type or a JSON Schema.
 
 /**
  * A parsed JSON object (the contract's files are plain JSON, checked by validate.mjs before anything reads them)
@@ -116,6 +116,27 @@ export function pyType({ alts }, used, optional = false) {
   }
   used.add('Union');
   return `Union[${types.join(', ')}]`;
+}
+
+// Each basic kind as a JSDoc (TypeScript) type (`list` is built from its item)
+/** @type {Record<string, string>} */
+const JSDOC_KINDS = {
+  int: 'number', num: 'number', str: 'string', bool: 'boolean', obj: 'Record<string, any>', any: 'any', null: 'null',
+};
+
+/**
+ * A parsed type as a JSDoc type (optional: the field may also be null, as an optional payload key may)
+ * @param {{ alts: Alt[] }} type
+ * @param {boolean} [optional]
+ * @returns {string}
+ */
+export function jsdocType({ alts }, optional = false) {
+  /** @param {Alt} a */
+  const one = a => (a.kind === 'list' ? `Array<${jsdocType({ alts: a.item ?? [] })}>` : JSDOC_KINDS[a.kind]);
+  const types = [...new Set(alts.map(one))];
+  if (types.includes('any')) return 'any';
+  if (optional && !types.includes('null')) types.push('null');
+  return types.join(' | ');
 }
 
 // Each basic kind as a JSON Schema (`list` is built from its item)

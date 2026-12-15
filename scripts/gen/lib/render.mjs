@@ -3,7 +3,7 @@
 // mcp-server/browser_manage/shared/contract.py, from a validated contract.
 import { budgetSamples } from './budget.mjs';
 import { resolveLimits } from './limits.mjs';
-import { payloadSchema, parseType, pyType } from './types.mjs';
+import { jsdocType, payloadSchema, parseType, pyType } from './types.mjs';
 import { validateContract } from './validate.mjs';
 
 /** @typedef {import('./types.mjs').Obj} Obj */
@@ -91,6 +91,32 @@ function flatLiteral(v, py) {
 /** @param {unknown} v */
 const jsLiteral = v => literal(v, false, 2);
 
+/** @type {(action: string, suffix: string) => string} */
+const className = (action, suffix) => action[0].toUpperCase() + action.slice(1) + suffix;
+
+/**
+ * One JSDoc typedef per action payload (<Action>Payload: an optional key may be absent or null), and Payloads, every
+ * action's name to its payload type: a handler annotates its payload parameter with one, and tsc checks every read
+ * @param {Prepared} p
+ * @returns {string[]}
+ */
+function jsPayloadTypedefs(p) {
+  const lines = ["// The typed boundary: each action's payload as a JSDoc type, "
+    + "import('<path>/gen/contract.js').<Action>Payload"];
+  for (const [name, a] of Object.entries(p.actions)) {
+    lines.push('/**', ` * The ${name} action's payload`, ` * @typedef {object} ${className(name, 'Payload')}`);
+    for (const [k, t] of Object.entries(a.payload)) {
+      const parsed = parseType(t);
+      lines.push(` * @property {${jsdocType(parsed, parsed.optional)}} ${parsed.optional ? `[${k}]` : k}`);
+    }
+    lines.push(' */');
+  }
+  const entries = Object.keys(p.actions).map(n => ` *   ${n}: ${className(n, 'Payload')},`);
+  lines.push('/**', " * Every action's payload type, by action name", ' * @typedef {{', ...entries, ' * }} Payloads',
+    ' */');
+  return lines;
+}
+
 /**
  * extension/src/gen/contract.js's text
  * @param {Contract} c
@@ -125,6 +151,7 @@ export function renderJs(c) {
     if (doc) lines.push(`// ${doc}`);
     lines.push(`export const ${n} = ${JSON.stringify(value)};`);
   }
+  lines.push('', ...jsPayloadTypedefs(p));
   return lines.join('\n') + '\n';
 }
 
@@ -133,9 +160,6 @@ export function renderJs(c) {
  * @param {unknown} v
  */
 export const pyLiteral = v => literal(v, true, 4);
-
-/** @type {(action: string, suffix: string) => string} */
-const className = (action, suffix) => action[0].toUpperCase() + action.slice(1) + suffix;
 
 /**
  * A TypedDict per field set: the required fields in a base class, the optional ones in the class itself (total=False).
@@ -253,13 +277,75 @@ function pyBudgetSamples(p) {
   ];
 }
 
+// A Python docstring's quotes
+const Q3 = '"""';
+
+// The overload Protocols' docstrings
+const ASK_DOC = "ask(ctx, action, payload, args, *, expect=dict, extra_s=0), each action's payload typed: "
+  + 'tools/context.py can type ask as Ask[ToolContext, Failed].';
+const ASK_RAW_DOC = "ask_raw(ctx, action, payload, args, *, extra_s=0), each action's payload typed: "
+  + 'tools/context.py can type ask_raw as AskRaw[ToolContext, Reply].';
+const REPLY_FIELDS_DOC = "reply_fields(action, value), answering each action's reply TypedDict (an item's, "
+  + 'for a list).';
+// Where an overload's continuation line starts (under `self`)
+const CONT = ' '.repeat('    def __call__('.length);
+
+/**
+ * One overloaded __call__ signature of a Protocol, its parameters after self given
+ * @param {string} params
+ * @param {string} rest the keyword-only parameters and the return type, on a line of their own
+ * @returns {string[]}
+ */
+const overloadSig = (params, rest) => ['', '    @overload', `    def __call__(self, ${params}`, `${CONT}${rest}: ...`];
+
+/**
+ * Ask and AskRaw: per action, ctx, the action's name and its payload TypedDict, the args, then the keywords
+ * @param {Prepared} p
+ * @returns {string[]}
+ */
+function pyAskProtocols(p) {
+  /** @type {(n: string) => string} */
+  const head = n => `ctx: _Ctx_contra, action: Literal[${JSON.stringify(n)}], payload: ${className(n, 'Payload')}, `
+    + 'args: Mapping[str, Any], *,';
+  const ask = ['class Ask(Protocol[_Ctx_contra, _Out_co]):', `    ${Q3}${ASK_DOC}${Q3}`];
+  const raw = ['class AskRaw(Protocol[_Ctx_contra, _Out_co]):', `    ${Q3}${ASK_RAW_DOC}${Q3}`];
+  for (const n of Object.keys(p.actions)) {
+    ask.push(...overloadSig(head(n), 'extra_s: float = ...) -> Union[dict[str, Any], _Out_co]'),
+      ...overloadSig(head(n), 'expect: type[_T], extra_s: float = ...) -> Union[_T, _Out_co]'));
+    raw.push(...overloadSig(head(n), 'extra_s: float = ...) -> _Out_co'));
+  }
+  return [...ask, '', '', ...raw];
+}
+
+/**
+ * The typed boundary (WS-D binds it): Protocols whose overloaded __call__ gives each action its payload TypedDict (Ask,
+ * AskRaw) or reply TypedDict (ReplyFields); generic in what the layers above shared/ own (the context, Failed, Reply)
+ * @param {Prepared} p
+ * @returns {string[]}
+ */
+function pyOverloads(p) {
+  const replies = Object.entries(p.actions).filter(([, a]) => a.reply.fields).map(([n]) => n);
+  return [
+    '# The typed boundary: one overload per action, its payload (or reply) TypedDict',
+    '_Ctx_contra = TypeVar("_Ctx_contra", contravariant=True)',
+    '_Out_co = TypeVar("_Out_co", covariant=True)',
+    '_T = TypeVar("_T")',
+    '', '', ...pyAskProtocols(p), '', '',
+    'class ReplyFields(Protocol):', `    ${Q3}${REPLY_FIELDS_DOC}${Q3}`,
+    ...replies.flatMap(n => overloadSig(`action: Literal[${JSON.stringify(n)}], value: Mapping[str, Any]`,
+      `) -> ${className(n, 'Reply')}`)),
+    ...overloadSig('action: ActionName, value: Mapping[str, Any]', ') -> Mapping[str, object]'),
+    '', '',
+  ];
+}
+
 /**
  * mcp-server/browser_manage/shared/contract.py's text
  * @param {Contract} c
  */
 export function renderPy(c) {
   const p = prepared(c);
-  const used = new Set(['Any', 'Final', 'Literal', 'TypedDict']);
+  const used = new Set(['Any', 'Final', 'Literal', 'Protocol', 'TypeVar', 'TypedDict', 'Union', 'overload']);
   const tables = pyTables(p);
   const { classes, payloadTypes, replyTypes } = pyClasses(p, used);
   const lines = [
@@ -273,6 +359,7 @@ export function renderPy(c) {
     '# typing names that exist on 3.9 are used',
     'from __future__ import annotations',
     '',
+    'from collections.abc import Mapping',
     `from typing import ${[...used].sort().join(', ')}`,
     '',
     ...tables,
@@ -281,6 +368,7 @@ export function renderPy(c) {
       + 'them)',
     'PAYLOAD_TYPES: Final[dict[str, Any]] = {', ...payloadTypes, '}',
     'REPLY_TYPES: Final[dict[str, Any]] = {', ...replyTypes, '}',
+    '', '', ...pyOverloads(p),
     ...pyBudgetSamples(p),
   ];
   return lines.join('\n') + '\n';

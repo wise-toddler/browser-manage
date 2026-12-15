@@ -403,7 +403,11 @@ generated). **CT4** payload keys: FakeExtension rejects unknown keys (server sid
 through a `Proxy` that records key reads and asserts reads ⊆ declared keys (extension side). **CT5** README tables equal
 `gen/docs.py` output; removal promises in descriptions/README name a version > manifest (both `scripts/gen/docs.py
 --check`). **CT6** every invariant ID in this doc (bold where it is defined) appears in a test title, i.e. at the start of a
-string literal, `'[ID] …'` / `"""[ID] …` (`scripts/lint/invariants.mjs`).
+string literal, `'[ID] …'` / `"""[ID] …` (`scripts/lint/invariants.mjs`). **CT7** the typed boundary is generated: `src/gen/contract.js` has a
+JSDoc `<Action>Payload` typedef per action (a property per payload key, an optional one also `null`) and `Payloads`
+(action name → payload type), and `shared/contract.py` the Protocols `Ask` and `AskRaw` (an `@overload` per action
+taking its `<Action>Payload` TypedDict) and `ReplyFields` (one per action whose reply has fields, answering its
+`<Action>Reply`); handlers annotate their payload with them, `tools/context.py` binds `ask`/`ask_raw`/`reply_fields`.
 
 ### 4.4 Real-browser parity sweep (kills class 2)
 For each input sub-action and each field in `honors`, a fixture page exposes the effect (value, clicked element, scroll
