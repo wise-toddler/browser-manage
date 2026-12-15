@@ -3,6 +3,7 @@
 // The host relays the MCP server's requests as {id, action, payload}; each gets one {id, result} back (wire unchanged,
 // D2). identify also tells the host the extension's version and the wire protocol, which go into the registry entry
 import { messageOf } from '../core/errors.js';
+import { MIB } from '../core/numbers.js';
 import { NATIVE_REPLY_MAX, RECONNECT_MAX_MS, RECONNECT_MIN_MS, WIRE_PROTOCOL } from '../gen/contract.js';
 
 const NATIVE_HOST = 'com.tabmanager.host';
@@ -11,7 +12,6 @@ const NATIVE_HOST = 'com.tabmanager.host';
 export const PROTOCOL = WIRE_PROTOCOL;
 // connectNative itself threw (no host manifest, a bad name): try again after this long
 const CONNECT_RETRY_MS = 5000;
-const MIB = 1024 * 1024;
 // UTF-8 bytes per UTF-16 code unit: at most 3 (a surrogate pair is 4 bytes for 2 units); 2 from U+0080, 3 from U+0800
 const UTF8_MAX_PER_UNIT = 3;
 const TWO_BYTES_FROM = 0x80;

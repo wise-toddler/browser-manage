@@ -9,7 +9,7 @@
 import { CDP_MS, DOWNLOAD_MAX_BYTES, FIELDS_ROOM_BYTES, LIMITS } from '../gen/contract.js';
 import { hostAllowed } from '../core/allowlist.js';
 import { NOT_SCRIPTABLE, fail, isFailure } from '../core/errors.js';
-import { clampTo } from '../core/numbers.js';
+import { MIB, clampTo } from '../core/numbers.js';
 import { pageCall } from '../platform/cdp.js';
 import { runInPageMaybe } from '../platform/scripting.js';
 import { requireTab } from '../platform/tabs.js';
@@ -24,7 +24,6 @@ import { linkTarget, markByText, pageDownload, unmarkText } from '../gen/page.js
 const TARGETS = ['url', 'selector', 'ref', 'text'];
 // An HTTP answer with this status or above is an error: nothing is written
 const HTTP_ERROR = 400;
-const MIB = 1024 * 1024;
 const TENTHS = 10;
 // base64 turns every 3 bytes into 4 characters
 const B64_IN = 3, B64_OUT = 4;

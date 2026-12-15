@@ -8,7 +8,7 @@
 import {
   classify, fail, goneFields, isFailure, isStrictFailures, toFailure, toWire, withFields,
 } from './core/errors.js';
-import { focusBlocked, inPageCall } from './core/traits.js';
+import { focusBlocked, inPageCall, wantsFocus } from './core/traits.js';
 import { currentUrl, isBrowserPage } from './core/urls.js';
 import { getTab } from './platform/tabs.js';
 import { ensureLoadedFor } from './services/loader.js';
@@ -38,14 +38,14 @@ async function browserPageError(action, payload) {
 }
 
 /**
- * The focus gate of the action's own trait (contract focus {whenKey}): agents need allow_focus=true; or null.
+ * The focus gate of the action's own trait (contract focus {whenKey}, read by core/traits.js): agents need
+ * allow_focus=true; or null. browser_action's sub-actions have theirs in the action pipeline (AC4), after validation.
  * @param {Action} entry
  * @param {Record<string, any>} payload
  * @param {Ctx} ctx
  */
 function focusRefusal(entry, payload, ctx) {
-  const focus = /** @type {{ whenKey?: string } | null} */ (entry.focus);
-  if (!focus?.whenKey || !payload[focus.whenKey]) return null;
+  if (!entry.focus || !wantsFocus(entry.name, payload)) return null;
   const label = /** @type {Record<string, string>} */ (FOCUS_LABELS)[entry.name] ?? entry.name;
   return focusBlocked(payload, ctx, label);
 }
