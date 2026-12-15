@@ -1,4 +1,4 @@
-"""analysis/prs.py: a PR tab's state through gh (the argv), cached per PR (final states for good, open for the TTL, unknown never). Run: cd mcp-server && uv run python3 tests/unit/test_prs.py"""
+"""analysis/prs.py: a PR tab's state through gh (the argv), cached per PR (final states for good, open for the TTL, unknown for a minute). Run: cd mcp-server && uv run python3 tests/unit/test_prs.py"""
 
 # PrStatus with an injected runner (a fake gh answering by PR number, logging each argv) on a FakeClock; the real runner
 # once with no gh on PATH. tests/component/test_tools.py checks the cleanup report's gh calls through the fake gh on PATH
@@ -13,7 +13,8 @@ import kit  # noqa: E402
 
 import fakes  # noqa: E402
 
-from browser_manage.analysis.prs import PR_STATE_TTL_S, PrStatus  # noqa: E402
+from browser_manage.analysis.cleanup import categorize_tabs  # noqa: E402
+from browser_manage.analysis.prs import PR_STATE_TTL_S, UNKNOWN_TTL_S, PrStatus  # noqa: E402
 
 PR = "https://github.com/o/r/pull/"
 # What gh prints per PR number (upper-case, as gh does); nothing for an unknown PR
@@ -53,20 +54,24 @@ def check_states_and_argv() -> None:
 
 
 def check_cache() -> None:
-    """merged/closed are cached for good, open for the TTL; an unknown answer isn't cached; a non-PR URL never calls gh."""
+    """merged/closed are cached for good, open for the TTL, unknown for UNKNOWN_TTL_S; a non-PR URL never calls gh."""
     gh, clock = FakeGh(), fakes.FakeClock()
     prs = PrStatus(runner=gh, clock=clock)
     assert [prs.check(PR + n) for n in ("1", "2", "3", "9")] == ["merged", "open", "closed", "unknown"]
     # Another page of the same PR is the same PR
-    assert [prs.check(PR + n + "/files") for n in ("1", "2", "3")] == ["merged", "open", "closed"] and len(gh.calls) == 4, gh.calls
-    assert prs.check(PR + "9") == "unknown" and prs.check("https://github.com/o/r/issues/1") == "unknown"
-    assert len(gh.calls) == 5 and gh.calls[-1] == argv("9"), gh.calls
-    # An open PR is asked again once its answer is as old as the TTL; merged and closed never are
-    clock.advance(PR_STATE_TTL_S - 1)
+    assert [prs.check(PR + n + "/files") for n in ("1", "2", "3", "9")] == ["merged", "open", "closed", "unknown"] and len(gh.calls) == 4, gh.calls
+    assert prs.check("https://github.com/o/r/issues/1") == "unknown" and len(gh.calls) == 4, gh.calls
+    # An unknown PR is asked again once its answer is as old as UNKNOWN_TTL_S, an open one after the TTL; merged and
+    # closed never are
+    clock.advance(UNKNOWN_TTL_S - 1)
+    assert [prs.check(PR + n) for n in ("1", "2", "3", "9")] == ["merged", "open", "closed", "unknown"] and len(gh.calls) == 4, gh.calls
+    clock.advance(2)
+    assert prs.check(PR + "9") == "unknown" and gh.calls[4:] == [argv("9")], gh.calls
+    clock.advance(PR_STATE_TTL_S - UNKNOWN_TTL_S - 2)
     assert [prs.check(PR + n) for n in ("1", "2", "3")] == ["merged", "open", "closed"] and len(gh.calls) == 5, gh.calls
     clock.advance(2)
     assert [prs.check(PR + n) for n in ("1", "2", "3")] == ["merged", "open", "closed"] and gh.calls[5:] == [argv("2")], gh.calls
-    print("PASS cache: merged/closed for good, open re-asked after the TTL, unknown not kept, no gh call for a non-PR URL")
+    print("PASS cache: merged/closed for good, open re-asked after the TTL, unknown after UNKNOWN_TTL_S, no gh call for a non-PR URL")
 
 
 def check_prefetch_once_per_pr() -> None:
@@ -80,27 +85,42 @@ def check_prefetch_once_per_pr() -> None:
 
 
 def check_gh_missing_or_timing_out() -> None:
-    """gh missing (OSError) or timing out: unknown, nothing cached (the next check asks again); also the real runner without gh."""
+    """gh missing (OSError) or timing out: unknown, kept UNKNOWN_TTL_S (then asked again); also the real runner without gh."""
     for error in (FileNotFoundError(2, "No such file or directory", "gh"), subprocess.TimeoutExpired(argv("1"), 10)):
-        gh = FakeGh(error)
-        prs = PrStatus(runner=gh, clock=fakes.FakeClock())
+        gh, clock = FakeGh(error), fakes.FakeClock()
+        prs = PrStatus(runner=gh, clock=clock)
         assert prs.check(PR + "1") == "unknown" and prs.check(PR + "1") == "unknown", error
-        assert gh.calls == [argv("1"), argv("1")], (error, gh.calls)
+        assert gh.calls == [argv("1")], (error, gh.calls)
+        clock.advance(UNKNOWN_TTL_S)
+        assert prs.check(PR + "1") == "unknown" and gh.calls == [argv("1"), argv("1")], (error, gh.calls)
     # The real runner (subprocess, no shell) with no gh on PATH, then with kit's fake gh back first on it
     kit.gh_states({"o/r/pull/1": "merged"})
-    prs, path = PrStatus(clock=fakes.FakeClock()), os.environ["PATH"]
+    clock = fakes.FakeClock()
+    prs, path = PrStatus(clock=clock), os.environ["PATH"]
     os.environ["PATH"] = tempfile.mkdtemp(prefix="e")
     try:
         assert prs.check(PR + "1") == "unknown"
     finally:
         os.environ["PATH"] = path
+    clock.advance(UNKNOWN_TTL_S)
     assert prs.check(PR + "1") == "merged" and kit.gh_calls() == [argv("1")], kit.gh_calls()
-    print("PASS gh missing or timing out: unknown, not cached (also the real runner with no gh on PATH)")
+    print("PASS gh missing or timing out: unknown, kept for UNKNOWN_TTL_S only (also the real runner with no gh on PATH)")
+
+
+def check_unknown_asked_once_per_report() -> None:
+    """[R6-PY-C1] a cleanup with a gh that times out asks gh once per PR (its prefetch), not again tab by tab."""
+    gh = FakeGh(subprocess.TimeoutExpired(argv("1"), 10))
+    tabs = [{"id": i, "url": PR + str(i), "groupId": -1} for i in range(1, 31)]
+    cats = categorize_tabs(tabs, PrStatus(runner=gh, clock=fakes.FakeClock()))
+    assert sorted(gh.calls) == sorted(argv(str(i)) for i in range(1, 31)), (len(gh.calls), gh.calls[:3])
+    assert [t["pr_status"] for t in cats["open_prs"]] == ["unknown"] * 30, cats["open_prs"][:2]
+    print("PASS [R6-PY-C1] 30 PR tabs, gh timing out: 30 gh calls (the prefetch), none again in the tab loop")
 
 
 def main() -> None:
     """Run every check."""
-    kit.checks(check_states_and_argv, check_cache, check_prefetch_once_per_pr, check_gh_missing_or_timing_out)
+    kit.checks(check_states_and_argv, check_cache, check_prefetch_once_per_pr, check_gh_missing_or_timing_out,
+               check_unknown_asked_once_per_report)
 
 
 if __name__ == "__main__":
