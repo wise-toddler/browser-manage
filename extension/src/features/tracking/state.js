@@ -5,6 +5,7 @@
 import { DECISION_LOG_CAP } from '../../gen/contract.js';
 import { serialQueue } from '../../core/async.js';
 import { tabFeatures } from '../../core/classifier.js';
+import { STORAGE_KEYS } from '../../core/storage-keys.js';
 import { domainOf, targetUrl } from '../../core/urls.js';
 import { keys } from '../../platform/store.js';
 
@@ -48,9 +49,9 @@ export const state = {
   loaded: false,
 };
 
-export const entries = keys(['tabTracking', 'activeTabId', 'trackingBoot'],
+export const entries = keys([STORAGE_KEYS.tabTracking, 'activeTabId', 'trackingBoot'],
   { fallback: { tabTracking: {}, activeTabId: null, trackingBoot: null } });
-const decisions = keys(['decisionLog', 'domainStats'], {
+const decisions = keys([STORAGE_KEYS.decisionLog, 'domainStats'], {
   fallback: { decisionLog: [], domainStats: {} },
   // A malformed stored value must not make every later flush throw (and the queue grow without bound)
   validate: { decisionLog: Array.isArray, domainStats: v => !!v && typeof v === 'object' },

@@ -14,6 +14,7 @@ import { SCRIPT_ALLOWLIST_DEFAULT, hostAllowed } from '../core/allowlist.js';
 import {
   NOT_SCRIPTABLE, TimeoutError, fail, isDebuggerUnavailable, isFailure, isTimeout, messageOf,
 } from '../core/errors.js';
+import { STORAGE_KEYS } from '../core/storage-keys.js';
 import { currentUrl } from '../core/urls.js';
 import { evalValue, getDialog, sendDebuggerCommand, withDebugger } from '../platform/cdp.js';
 import { runInPageMaybe } from '../platform/scripting.js';
@@ -58,7 +59,7 @@ const THROTTLE_HINT = ' Pass timeout_ms (up to 60000) for slow work such as fetc
 // Read without validate: a corrupt allowlist reaches hostAllowed and allows nothing (AL2); a missing one is the
 // default.
 // Fresh: a domain the user just removed in the popup is refused at once, as BASE read storage on every run
-export const allowlist = key('scriptAllowlist', { fallback: SCRIPT_ALLOWLIST_DEFAULT, fresh: true });
+export const allowlist = key(STORAGE_KEYS.scriptAllowlist, { fallback: SCRIPT_ALLOWLIST_DEFAULT, fresh: true });
 export const scriptLog = key('scriptLog', { fallback: [] });
 
 /**

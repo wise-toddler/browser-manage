@@ -10,6 +10,7 @@ import { LIMITS, MAX_HANDLES, RULES } from '../gen/contract.js';
 import { serialByKey } from '../core/async.js';
 import { fail, isFailure, messageOf } from '../core/errors.js';
 import { clampTo } from '../core/numbers.js';
+import { STORAGE_KEYS } from '../core/storage-keys.js';
 import { currentUrl } from '../core/urls.js';
 import { bootId, key, keys } from '../platform/store.js';
 import {
@@ -29,7 +30,7 @@ const NAME_RE = new RegExp(RULES.handleName.pattern);
 const URL_QUOTE = 120;
 
 const store = key('tabHandles', { fallback: {} });
-const profile = keys(['profileName', 'profileId']);
+const profile = keys([STORAGE_KEYS.profileName, STORAGE_KEYS.profileId]);
 
 /** @param {TabLike} t */
 const urlOf = t => currentUrl(t);

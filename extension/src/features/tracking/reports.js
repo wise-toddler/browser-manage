@@ -4,6 +4,7 @@
 // that reads the entries waits for their load first, as the listeners do (TK1): a report asked for while it runs (the
 // first one after a browser start or an extension reload) would answer from an empty state.
 import { RULES } from '../../gen/contract.js';
+import { STORAGE_KEYS } from '../../core/storage-keys.js';
 import { key } from '../../platform/store.js';
 import { queryTabs } from '../../platform/tabs.js';
 import { extractFeatures, flushDecisions, recordDecision, recordSurvived, state } from './state.js';
@@ -14,7 +15,7 @@ import { ready } from './listeners.js';
 const MS_PER_MINUTE = 60000;
 const MS_PER_HOUR = 3600000;
 
-const decisionLog = key('decisionLog');
+const decisionLog = key(STORAGE_KEYS.decisionLog);
 const domainStats = key('domainStats');
 
 /** getTabTracking: every tab's entry. */
