@@ -1,4 +1,4 @@
-"""The path policy for caller-given paths: never hidden, never in ~/Library, the XDG dirs or the run dir (F1-F4)."""
+"""The path policy for caller-given paths: never hidden or code, never in ~/Library, XDG dirs or the run dir (F1-F4)."""
 
 # Reads (browser_upload) follow the same denylist and nothing more, on purpose: any other file this user can read can go
 # into a page, and from there anywhere, as if picked in the page's file dialog. Choosing what to upload is the caller's
@@ -10,6 +10,13 @@ import tempfile
 from collections.abc import Mapping
 
 XDG_VARS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
+# Where an interpreter loads code by itself: a .pth file in a site dir runs in every Python that starts, and a module in
+# site-packages or node_modules runs once imported. Page bytes written there would become code (rescore 5 B3); one
+# policy, so reads are refused there too. Compared case-folded (macOS volumes are case-insensitive)
+CODE_DIRS = ("site-packages", "dist-packages", "node_modules")
+CODE_SUFFIX = ".pth"
+CODE_REFUSAL = ("it is a .pth file, or inside a site-packages, dist-packages or node_modules folder (code Python or "
+                "node runs)")
 
 
 def _under(path: str, folder: str) -> bool:
@@ -42,6 +49,8 @@ def _named_error(path: str, dirs: list[tuple[str, str]]) -> str | None:
     for p in {os.path.abspath(path), os.path.realpath(path)}:
         if any(part.startswith(".") for part in p.split(os.sep)):
             return "it is hidden or inside a hidden folder (a path part starts with '.')"
+        if p.casefold().endswith(CODE_SUFFIX) or any(part.casefold() in CODE_DIRS for part in p.split(os.sep)):
+            return CODE_REFUSAL
         for d, label in dirs:
             # ~/Library is case-insensitive on macOS's default volume: compared case-folded
             if p.casefold() == d.casefold() or p.casefold().startswith(d.casefold() + os.sep):
