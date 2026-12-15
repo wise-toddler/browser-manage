@@ -1068,3 +1068,52 @@ All decided: the recommendation stands for every row but D1, where the owner cho
 | D13 | Popup rewrite in scope (463 lines on module state, a classifier copy) | **Yes**, as part of WS3; smallest risk, removes the last drift pair |
 | D14 | Coverage floors: Python 90 branch, JS 85 lines | **Yes**; page-src floor after one measured run |
 
+
+# Round 6 WS-C: generators, gates, test process, docs (4.0.1)
+
+Choices WS-C made where the round-6 findings left one open; v4.0.0's behaviour is kept everywhere else.
+
+- **The generator split** (`scripts/gen/lib/`) moved the code first, then gated it: the outputs are byte-identical
+  (`gen/all --check` passed after each step), the validator's messages are unchanged, and `contract.mjs` re-exports the
+  functions it exported before. `SOURCES`, the value predicates and the type mini-language share `lib/types.mjs`.
+- **Gates on the generators**: ESLint's size gates cover `scripts/gen/**/*.mjs` (page.mjs already passed them); tsc
+  checks `contract.mjs` and `lib/*.mjs` through `scripts/lint/tsconfig.gen.json` (node's types, pinned `@types/node`).
+  `scripts/gen/page.mjs` is WS-A's file and has no `// @ts-check` yet (about 90 implicit-any errors under strict): it
+  joins tsconfig.gen.json's include once it has one.
+- **BUDGET_SAMPLES**: every payload the validator's BU1 check samples (extra_s 0) plus each action's empty payload with
+  extra_s 2.5 and 500; a long uniform list is written `[1] * 1000`. `budget_s` must equal each row exactly (it does: the
+  two formulas sum in the same order). `tests/fakes.py` has no formula of its own any more: FakeExtension records
+  `budget_s`; the name `contract_wait_s` stays as an alias of it only because two WS-B tests (test_transport.py,
+  test_context.py) still call it.
+- **The typed boundary** (CT7) is generated, not used: WS-D binds it. Python can't type a call per action without
+  overloads, and overloads must sit beside their implementation, so contract.py has Protocols with an overloaded
+  `__call__` (`Ask[Ctx, Failed]`, `AskRaw[Ctx, Reply]`, `ReplyFields`), generic in the types shared/ may not import.
+  Checked with mypy --strict: an `ask` implementation whose payload parameter is `Mapping[str, Any]` binds to
+  `Ask[ToolContext, Failed]`, and a call with an undeclared payload key or a wrong-typed value is refused; today's
+  `ask(payload: dict[str, Any])` does not bind (a TypedDict is not a `dict[str, Any]`), so WS-D changes that parameter.
+  JS: tsc reads the typedefs of the unchecked contract.js, so `@param {import('../gen/contract.js').WaitForPayload} p`
+  makes every read of `p` checked.
+- **tools/list golden**: `tools_list.golden.json` lists every registered tool in registration order (hidden ones where
+  they register) with its current description (the owner-approved v5.0 promise); docs.py takes the listed ones from
+  `App.list_tools()`, so it no longer depends on `catalog.MODULES`.
+- **The `~/` golden in CI**: when TMPDIR isn't under HOME (CI's /tmp, macOS's /var/folders), `scripts/test.sh` gives
+  the Python tests `$HOME/bm-test.XXXXXX` (not hidden, so the path policy reads it), removed when the run ends.
+- **TL1** (coordinator's finding): a target fails when one of its layer globs matches nothing; `?glob` marks an optional
+  glob (none is); `scripts/test.sh list` checks nothing.
+- **BASE-only checks**: test_golden_base.py's tool-coverage check went with them (test_tool_goldens.py checks every
+  registered tool has goldens).
+- **page-src coverage** is measured in bytes of each page function's source (comments included) from V8's block
+  coverage, plus which page-src top-level functions ran. A navigation loses the document's coverage (Chrome swaps the
+  renderer on a browser-initiated navigation), so it is taken before every navigation the bridge makes and every
+  second; a page navigating by itself can lose up to a second of it. The bridge lives in `extension/test/chrome/`, not
+  `test/harness/` as the finding said; the new helper is `test/harness/page-coverage.mjs`.
+- **The PR mutation gate**: `mutate.py --only-touched BASE` diffs from where the tree forked from BASE (uncommitted and
+  new files included) and runs a mutant when its file, `more` files or tests changed, its mutants.json entry is new or
+  changed, a generator writing from its sources changed, or a non-test file of its target's test tree (a harness)
+  changed; any change to mutate.py or test.sh runs all. CI's `mutants` job runs it on PRs into main (Linux and macOS,
+  15-minute ceiling), all mutants weekly and on demand (both OSes); python-macos (3.13) runs M19*/M20*.
+- **Release**: a CHANGES.md table row containing "pending" (any case) stops the release before the checks; the
+  concurrency group is per tag and never cancels a run.
+- **Docs**: architecture.md's §0, §4.8, §5 and §6 are above ("Design history"), with stubs left under the same numbers
+  because tests and CHANGES.md cite them; `features/debug.js`'s row (and mutants M14a–c) follow WS-A's split at
+  integration. The ESLint owner rule for `popup/` (WS-A's text) was not received: the coordinator applies it.
