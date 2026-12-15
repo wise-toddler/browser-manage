@@ -28,11 +28,12 @@ import kit  # noqa: E402
 import fakes  # noqa: E402
 
 from browser_manage.files import store  # noqa: E402
+from browser_manage.files.policy import CODE_REFUSAL  # noqa: E402
 from browser_manage.files.store import RunDirFiles  # noqa: E402
 
 QUARANTINE = "com.apple.quarantine"
 # What the audit hook does next: kind 'link', 'appear' or 'swap' for path (None: nothing), and whether it did
-RACE: dict[str, Any] = {"kind": None, "path": "", "mode": 0, "file": "", "to": "", "fired": False}
+RACE: dict[str, Any] = {"kind": None, "path": "", "mode": 0, "at": (), "to": "", "fired": False}
 ORIGINAL = b"#!/bin/sh\necho original long script\n"
 
 
@@ -87,7 +88,7 @@ def link_planted_after_check(path: str) -> Iterator[None]:
 
 def race_hook(event: str, args: tuple[Any, ...]) -> None:
     """Audit hook: once armed, link the path when its new file is fdopen'ed, make it just before an O_EXCL os.open (by path or,
-    in its held folder, by name), swap the folder path for a link to RACE['to'] at the first open of it or of RACE['file'], or
+    in its held folder, by name), swap the folder path for a link to RACE['to'] at the first open of a name in RACE['at'], or
     re-point the link at path to RACE['to'] at its first open."""
     if event != "open" or RACE["kind"] is None or RACE["fired"]:
         return
@@ -100,7 +101,7 @@ def race_hook(event: str, args: tuple[Any, ...]) -> None:
         with open(path, "wb") as f:
             f.write(ORIGINAL)
         os.chmod(path, RACE["mode"])
-    elif RACE["kind"] == "swap" and target in (path, RACE["file"]):
+    elif RACE["kind"] == "swap" and target in RACE["at"]:
         RACE["fired"] = True
         os.rename(path, path + ".moved")
         os.symlink(RACE["to"], path)
@@ -114,9 +115,9 @@ sys.addaudithook(race_hook)
 
 
 @contextlib.contextmanager
-def raced(kind: str, path: str, mode: int = 0, file: str = "", to: str = "") -> Iterator[None]:
+def raced(kind: str, path: str, mode: int = 0, at: tuple[str, ...] = (), to: str = "") -> Iterator[None]:
     """The audit hook armed for path inside the block; afterwards, the race must have happened."""
-    RACE.update(kind=kind, path=path, mode=mode, file=file, to=to, fired=False)
+    RACE.update(kind=kind, path=path, mode=mode, at=at, to=to, fired=False)
     try:
         yield
     finally:
@@ -268,29 +269,65 @@ def check_file_appearing_before_open() -> None:
     print("PASS [F6] [F7] a file appearing just before the open is replaced whole (no old tail, 0600), or refused when executable")
 
 
+def swap_targets(d: str) -> list[tuple[str, str]]:
+    """(folder, why write_out refuses it) for each kind of place a swapped parent may point at; made under d."""
+    hidden, site, cfg = os.path.join(d, ".ssh"), os.path.join(d, "lib", "site-packages"), os.path.join(d, "cfg")
+    for folder in (hidden, site, cfg):
+        os.makedirs(folder)
+    os.symlink(cfg, os.path.join(d, "cfglink"))
+    # The run dir is guarded by name; .ssh is hidden; site-packages is a code folder; cfg is $XDG_CONFIG_HOME only by inode
+    # (the variable names the link to it), so only the inode walk on the folder held refuses it (M20d)
+    return [(kit.RUN, "it is inside the server's run dir"), (hidden, "it is hidden or inside a hidden folder (a path part starts with '.')"),
+            (site, CODE_REFUSAL), (cfg, "it is inside $XDG_CONFIG_HOME")]
+
+
 def check_parent_swapped_after_check() -> None:
-    """[F4] [F5] [F7] a folder swapped for a link to a guarded dir between the policy's check and the open is refused (new file or
-    overwrite): the write goes through the folder opened once, checked by inode up to the root; nothing lands in the guarded dir."""
+    """[F1] [F4] [F5] [F7] a folder swapped after the policy's check for a link to a guarded, hidden or code folder is refused (new file or
+    overwrite): the folder is opened from / following no link, and the policy runs again on its real path and inodes; nothing lands there."""
     for overwrite in (False, True):
         d = tempfile.mkdtemp()
-        parent = os.path.join(d, "out")
-        os.mkdir(parent)
-        target = os.path.join(parent, "f.txt")
-        victim = os.path.join(kit.RUN, "f.txt")
-        if overwrite:
-            with open(target, "wb") as f:
-                f.write(b"old")
-            with open(victim, "wb") as f:
-                f.write(b"keep")
-        with raced("swap", parent, file=target, to=kit.RUN):
-            err = write_out(target, b"PAGE", overwrite=overwrite)
-        assert err == f"Error: refusing to write {target}: it is inside the server's run dir", (overwrite, err)
-        assert (read(victim) == b"keep") if overwrite else not os.path.exists(victim), (overwrite, os.listdir(kit.RUN))
-        assert not [n for n in os.listdir(kit.RUN) if n.startswith(store.REPLACE_PREFIX)], os.listdir(kit.RUN)
-        os.unlink(parent)
-        if overwrite:
-            os.remove(victim)
-    print("PASS [F4] [F5] [F7] a parent swapped for a link to a guarded dir after the check: refused, nothing written there (new or overwrite)")
+        targets = swap_targets(d)
+        saved = os.environ.get("XDG_CONFIG_HOME")
+        os.environ["XDG_CONFIG_HOME"] = os.path.join(d, "cfglink")
+        try:
+            for i, (to, why) in enumerate(targets):
+                parent = os.path.join(d, f"out{i}")
+                os.mkdir(parent)
+                target, victim = os.path.join(parent, "f.txt"), os.path.join(to, "f.txt")
+                if overwrite:
+                    for f, data in ((target, b"old"), (victim, b"keep")):
+                        with open(f, "wb") as out:
+                            out.write(data)
+                # At the first open after the check (the walk from /; before the fix, the parent's or the file's), the parent
+                # becomes a link
+                with raced("swap", parent, at=("/", parent, target), to=to):
+                    err = write_out(target, b"PAGE", overwrite=overwrite)
+                assert err == f"Error: refusing to write {target}: {why}", (overwrite, to, err)
+                assert (read(victim) == b"keep") if overwrite else not os.path.exists(victim), (overwrite, to, os.listdir(to))
+                assert not [n for n in os.listdir(to) if n.startswith(store.REPLACE_PREFIX)], os.listdir(to)
+                if overwrite:
+                    os.remove(victim)
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CONFIG_HOME", None)
+            else:
+                os.environ["XDG_CONFIG_HOME"] = saved
+    print("PASS [F1] [F4] [F5] [F7] a parent swapped after the check for a link to the run dir, .ssh, site-packages or an XDG dir (by inode): "
+          "refused, nothing written there (new or overwrite)")
+
+
+def check_parent_swapped_during_walk() -> None:
+    """[F5] a folder on the path swapped for a link while it is being opened from / (after its real path was read) is refused."""
+    d = tempfile.mkdtemp()
+    parent, to = os.path.join(d, "out"), os.path.join(d, ".ssh")
+    os.mkdir(parent)
+    os.mkdir(to)
+    target = os.path.join(parent, "authorized_keys")
+    with raced("swap", parent, at=("out", parent, target), to=to):
+        err = write_out(target, b"ssh-ed25519 EVIL")
+    assert err == f"Error: refusing to write {target}: a folder on its path was swapped for a link after it was checked", err
+    assert os.listdir(to) == [], os.listdir(to)
+    print("PASS [F5] a folder swapped for a link while the path is opened part by part (no link followed): refused, nothing written")
 
 
 def check_write_only_folder() -> None:
@@ -318,7 +355,7 @@ def check_upload_parent_swapped() -> None:
         with open(where, "wb") as f:
             f.write(b"SECRET-RUN-DIR-7" if where != path else b"fine")
     ext = kit.fake(("uploadFiles", {"ok": True}))
-    with raced("swap", parent, file=path, to=kit.RUN):
+    with raced("swap", parent, at=(path,), to=kit.RUN):
         content, failed = kit.run("browser_upload", {"tab_id": 5, "paths": [path], "ref": 1, "profile": "work"}, ext)
     assert failed and content == [f"Error: refusing to read {path}: it is inside the server's run dir"], content
     assert ext.calls == [], ext.call_log
@@ -455,7 +492,7 @@ def main() -> None:
     """Run every check."""
     kit.checks(check_symlink_never_followed, check_link_planted_after_check, check_no_overwrite_without_flag, check_fifo_never_hangs, check_irregular_and_hard_links,
                check_executable_refused, check_new_file_on_rwx_volume, check_modes_and_atomic_overwrite, check_failures_leave_nothing,
-               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_write_only_folder, check_upload_parent_swapped, check_upload_link_repointed, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
+               check_hard_link_raced_in, check_file_appearing_before_open, check_parent_swapped_after_check, check_parent_swapped_during_walk, check_write_only_folder, check_upload_parent_swapped, check_upload_link_repointed, check_quarantine, check_xattr_stdin, check_prune, check_new_tmp_file)
 
 
 if __name__ == "__main__":

@@ -96,6 +96,11 @@ def path_policy_error(path: str, run_dir: str) -> str | None:
     return _named_error(path, dirs) or _identity_error(path, dirs)
 
 
+def named_error(path: str, run_dir: str) -> str | None:
+    """Why a path is refused by its names alone (hidden, code folders, guarded dirs by name: F1-F3), else None."""
+    return _named_error(path, guarded_dirs(run_dir))
+
+
 def held_folder_error(fd: int, run_dir: str) -> str | None:
     """Why an open folder is, or is inside, a guarded dir: F4's inode walk on the folder held, up through '..'."""
     # The names checked above can change under a caller (a parent folder swapped for a link): the folder actually

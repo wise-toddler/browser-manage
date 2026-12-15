@@ -17,7 +17,7 @@ from typing import NamedTuple
 from browser_manage.core.clock import SYSTEM, Clock
 from browser_manage.shared.runtime import private_dir, runtime_dir
 
-from .policy import FOLDER_FLAGS, held_folder_error, out_path_error, path_policy_error
+from .policy import FOLDER_FLAGS, held_folder_error, named_error, out_path_error, path_policy_error
 
 # The server's default-path files in the run dir: screenshots (every action with screenshot=true saves a ~1MB one),
 # recording GIFs and frame dirs. Each name starts with one of these prefixes; prune() deletes them once older than
@@ -53,12 +53,49 @@ class Target(NamedTuple):
     path: str
 
 
-def open_folder(path: str, run_dir: str, own: bool = False) -> int:
-    """path's folder, opened once; PathRefused when it or one above it is a guarded dir (F4 on what is open)."""
-    folder = os.open(os.path.dirname(path), FOLDER_FLAGS)
+SWAPPED = "a folder on its path was swapped for a link after it was checked"
+
+
+def _open_part(fd: int, part: str) -> int:
+    """One folder in the folder fd, following no link: PathRefused when it is a link now (swapped since realpath)."""
     try:
-        # A parent swapped for a link to a guarded dir after the policy checked the path is caught here, on the folder
-        # actually held; what follows goes through this fd, so a later swap can't move it either
+        nxt = os.open(part, FOLDER_FLAGS | os.O_NOFOLLOW, dir_fd=fd)
+    except OSError as e:
+        # A link with O_NOFOLLOW | O_DIRECTORY: ELOOP on Linux, ENOTDIR on macOS (a plain file there is ENOTDIR too)
+        if e.errno in (errno.ELOOP, errno.ENOTDIR) and stat.S_ISLNK(os.lstat(part, dir_fd=fd).st_mode):
+            raise PathRefused(SWAPPED) from e
+        raise
+    if not stat.S_ISDIR(os.fstat(nxt).st_mode):
+        # Linux's O_PATH opens the link itself
+        os.close(nxt)
+        raise PathRefused(SWAPPED)
+    return nxt
+
+
+def _open_real(folder: str) -> tuple[int, str]:
+    """folder's real path, opened from / one part at a time following no link: (its fd, that path)."""
+    fd = os.open(os.sep, FOLDER_FLAGS)
+    try:
+        real = os.path.realpath(folder)
+        for part in filter(None, real.split(os.sep)):
+            nxt = _open_part(fd, part)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, real
+
+
+def open_folder(path: str, run_dir: str, own: bool = False) -> int:
+    """path's folder, opened from / following no link; PathRefused when the policy refuses the folder held."""
+    folder, real = _open_real(os.path.dirname(path))
+    try:
+        # The policy again, on the folder actually held: the names of its real path (hidden, code folders, guarded dirs)
+        # and the inodes up from it, not the names the caller's path had when it was checked. A parent swapped since for
+        # a link is refused here, and what follows goes through this fd, so a later swap can't move it either
+        if not own and (why := named_error(os.path.join(real, os.path.basename(path)), run_dir)):
+            raise PathRefused(why)
         if not own and (why := held_folder_error(folder, run_dir)):
             raise PathRefused(why)
     except BaseException:
