@@ -1,6 +1,6 @@
 """Run the curated mutants of scripts/mutants.json (D10): each must make its tests fail. Run: scripts/mutate.py"""
 
-# Usage: python3 scripts/mutate.py [--only ID ...] [--check] [--keep] [--dir DIR]
+# Usage: python3 scripts/mutate.py [--only ID ... | --only-touched BASE] [--check] [--keep] [--dir DIR]
 #   (no flag) copy the tree (tracked and untracked files git doesn't ignore, as they are now) to a throwaway dir under
 #   $TMPDIR (--dir moves it; --keep leaves it), run each mutant's test files once unmutated (a red baseline is
 #   reported, never counted as a kill), then per mutant: apply its edits, regenerate what they feed (page-src ->
@@ -10,6 +10,10 @@
 #   error or an unreadable mutants.json.
 #   --check: only check mutants.json against the tree (each text found exactly once, ids unique, known targets); runs
 #   nothing (scripts/test.sh lint).
+#   --only-touched BASE (CI, on a pull request): only the mutants a change since BASE (a git ref; the diff from where
+#   the tree forked from it, uncommitted and new files included) touches: one whose file, `more` files or tests
+#   changed, whose mutants.json entry is new or changed, whose sources a changed generator writes from, or whose
+#   target's harness (a non-test file under its test tree) changed; every mutant when mutate.py or test.sh changed.
 # Heavy: run it niced (`nice -n 15`), never beside another heavy suite. Python 3.9+, stdlib only.
 from __future__ import annotations
 
@@ -35,6 +39,13 @@ GENERATED_DIRS = ("extension/src/gen", "mcp-server/browser_manage/gen", "mcp-ser
 # A run's environment: the mutant's tests only, nothing skipped or measured, no stale bytecode from a mutated module
 DROPPED_ENV = ("COVERAGE", "SKIP_TESTS", "ALLOW_SKIP_CHROME", "NODE_V8_COVERAGE", "BM_PAGE_COVERAGE", "ONLY_TESTS")
 RUN_TIMEOUT_S = 1800
+# A change to one of these can change any mutant's verdict: --only-touched runs them all
+RUNS_ALL = ("scripts/mutate.py", "scripts/test.sh")
+# Where each target's tests and their harnesses live (a changed non-test file there is a harness change)
+TEST_TREES = (("extension/test/", ("js", "chrome")), ("mcp-server/tests/", ("py", "py39")))
+TEST_FILE = re.compile(r"(?:.+\.test\.m?js|.+\.smoke\.mjs|test_.+\.py)$")
+# A generator's helpers: a change there is a change to that generator
+GENERATOR_LIBS = (("scripts/gen/lib/", "scripts/gen/contract.mjs"),)
 FAIL_LINE = re.compile(r"^(FAIL|FAILED:|not ok)\b")
 
 
@@ -183,10 +194,87 @@ def run_all(mutants: list[dict[str, Any]], copy: str) -> list[tuple[str, str, st
     return results
 
 
+def git(*args: str) -> str:
+    """A git command's output in the checkout."""
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+
+
+def changed_since(base: str) -> set[str]:
+    """The files changed since the tree forked from base: committed, uncommitted and new (untracked, not ignored)."""
+    fork = git("merge-base", base, "HEAD").strip()
+    new = git("ls-files", "-o", "--exclude-standard").splitlines()
+    return set(filter(None, git("diff", "--name-only", fork).splitlines() + new))
+
+
+def base_mutants(base: str) -> dict[str, dict[str, Any]]:
+    """mutants.json's entries by id where the tree forked from base (none when it had no mutants.json)."""
+    fork = git("merge-base", base, "HEAD").strip()
+    try:
+        return {m["id"]: m for m in json.loads(git("show", f"{fork}:{MUTANTS}"))["mutants"]}
+    except (subprocess.CalledProcessError, ValueError, KeyError):
+        return {}
+
+
+def why_touched(m: dict[str, Any], changed: set[str], before: dict[str, dict[str, Any]]) -> str:
+    """Why the change touches mutant m ('' when it doesn't)."""
+    files = {path for path, _, _ in edits(m)}
+    generators = {g for prefix, g in GENERATORS for f in files if f.startswith(prefix)}
+    generators |= {f for f in changed for prefix, g in GENERATOR_LIBS if f.startswith(prefix) and g in generators}
+    harness = [f for f in changed for tree, targets in TEST_TREES
+               if f.startswith(tree) and m["target"] in targets and not TEST_FILE.match(os.path.basename(f))]
+    reasons = [("its file", sorted(files & changed)), ("its tests", sorted(set(m["tests"]) & changed)),
+               ("its generator", sorted(generators & changed)), ("its harness", harness[:3])]
+    found = [f"{what} {', '.join(names)}" for what, names in reasons if names]
+    if before.get(m["id"]) != m:
+        found.append("its mutants.json entry")
+    return "; ".join(found)
+
+
+def touched(mutants: list[dict[str, Any]], base: str) -> list[dict[str, Any]]:
+    """The mutants a change since base touches (each printed with why), or all when mutate.py or test.sh changed."""
+    changed = changed_since(base)
+    everything = sorted(set(RUNS_ALL) & changed)
+    if everything:
+        print(f"--only-touched {base}: {', '.join(everything)} changed: every mutant", flush=True)
+        return mutants
+    before = base_mutants(base)
+    picked = []
+    for m in mutants:
+        why = why_touched(m, changed, before)
+        if why:
+            print(f"touched   {m['id']:5} {why}", flush=True)
+            picked.append(m)
+    print(f"--only-touched {base}: {len(picked)} of {len(mutants)} mutants touched by {len(changed)} changed files",
+          flush=True)
+    return picked
+
+
+def select(args: argparse.Namespace, mutants: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int | None]:
+    """The mutants --only or --only-touched pick (all without either), and an exit status when nothing is to run."""
+    if args.only:
+        unknown = set(args.only) - {m["id"] for m in mutants}
+        if unknown:
+            print(f"no such mutant: {', '.join(sorted(unknown))}", file=sys.stderr)
+            return [], 2
+        return [m for m in mutants if m["id"] in args.only], None
+    if args.only_touched:
+        try:
+            picked = touched(mutants, args.only_touched)
+        except subprocess.CalledProcessError as e:
+            print(f"--only-touched {args.only_touched}: git failed: {e.stderr.strip()}", file=sys.stderr)
+            return [], 2
+        if not picked:
+            print("== no mutant touched: nothing to run")
+        return picked, None if picked else 0
+    return mutants, None
+
+
 def main(argv: list[str]) -> int:
     """Check or run the mutants; the exit status says whether every one was killed."""
     ap = argparse.ArgumentParser(prog="scripts/mutate.py", description=__doc__)
-    ap.add_argument("--only", nargs="+", metavar="ID", help="run only these mutants")
+    which = ap.add_mutually_exclusive_group()
+    which.add_argument("--only", nargs="+", metavar="ID", help="run only these mutants")
+    which.add_argument("--only-touched", metavar="BASE", help="run only the mutants a change since BASE touches")
     ap.add_argument("--check", action="store_true", help="check mutants.json against the tree, run nothing")
     ap.add_argument("--keep", action="store_true", help="keep the throwaway copy")
     ap.add_argument("--dir", help="where the copy goes (default $TMPDIR)")
@@ -196,12 +284,9 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError, KeyError) as e:
         print(f"{MUTANTS}: {e}", file=sys.stderr)
         return 2
-    if args.only:
-        unknown = set(args.only) - {m["id"] for m in mutants}
-        if unknown:
-            print(f"no such mutant: {', '.join(sorted(unknown))}", file=sys.stderr)
-            return 2
-        mutants = [m for m in mutants if m["id"] in args.only]
+    mutants, status = select(args, mutants)
+    if status is not None:
+        return status
     bad = problems(mutants)
     for p in bad:
         print(f"BAD {p}", file=sys.stderr)
