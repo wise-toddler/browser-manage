@@ -49,12 +49,15 @@ export const state = {
   loaded: false,
 };
 
+/** @param {unknown} v */
+const isObject = v => !!v && typeof v === 'object';
+// A corrupt stored value (tabTracking null) reads as none, so the load goes on and the next write repairs it
 export const entries = keys([STORAGE_KEYS.tabTracking, 'activeTabId', 'trackingBoot'],
-  { fallback: { tabTracking: {}, activeTabId: null, trackingBoot: null } });
+  { fallback: { tabTracking: {}, activeTabId: null, trackingBoot: null }, validate: { tabTracking: isObject } });
 const decisions = keys([STORAGE_KEYS.decisionLog, 'domainStats'], {
   fallback: { decisionLog: [], domainStats: {} },
   // A malformed stored value must not make every later flush throw (and the queue grow without bound)
-  validate: { decisionLog: Array.isArray, domainStats: v => !!v && typeof v === 'object' },
+  validate: { decisionLog: Array.isArray, domainStats: isObject },
 });
 
 /**

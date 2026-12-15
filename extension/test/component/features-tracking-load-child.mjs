@@ -1,7 +1,7 @@
 // Helper (not a test) for features-tracking.test.mjs: the stored tracking state's load when storage misbehaves at worker
 // start, in a worker of its own (the load runs once per worker). argv[2] is JSON {world, mode}:
-// - 'failedLoad': the world's errors fail the start's storage reads; then tab `activate` is activated and the batched
-//   write's time passes. Prints {stored: storage's tabTracking then}.
+// - 'activate': the worker starts on the world (its errors may fail the start's storage reads); then tab `activate` is
+//   activated and the batched write's time passes. Prints {stored: storage's tabTracking then}.
 // - 'heldLoad': storage.local reads are held while the worker starts, the `calls` are made then, and the reads released;
 //   the `after` calls are made once those answered. Prints {answers, later: what each call answered}.
 import process from 'node:process';
@@ -17,7 +17,7 @@ await import('../../src/worker.js');
 const { dispatch } = await import('../../src/dispatch.js');
 await flush(40);
 const out = {};
-if (mode === 'failedLoad') {
+if (mode === 'activate') {
   fake.events.tabsActivated.fire({ tabId: activate, windowId: 1 });
   await sleep(AFTER_PERSIST_MS);
   await flush(10);

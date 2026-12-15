@@ -41,7 +41,9 @@ function isTrackableDomain(domain) {
  */
 async function initTracking() {
   /** @type {{ tabTracking: Record<string, Entry>, activeTabId: number | null, trackingBoot: string | null }} */
-  const { tabTracking: stored, activeTabId: storedActive, trackingBoot } = /** @type {any} */ (await entries.get());
+  const { tabTracking: raw, activeTabId: storedActive, trackingBoot } = /** @type {any} */ (await entries.get());
+  // A corrupt entry (null, not an object) is none: the tab gets a fresh one
+  const stored = Object.fromEntries(Object.entries(raw).filter(([, e]) => !!e && typeof e === 'object'));
   // swallow: no session id means no same-session restore; tracking starts fresh
   const [tabs, boot] = await Promise.all([queryTabs({}), bootId().catch(() => null)]);
   state.boot = boot;

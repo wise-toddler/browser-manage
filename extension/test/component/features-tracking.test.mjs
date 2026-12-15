@@ -183,7 +183,7 @@ const historyWorld = errors => ({
 });
 
 await check('[R6-JS-1] [TK2] a load that failed once is tried again: the next event counts on top of the stored history', async () => {
-  const { stored } = loadScenario({ mode: 'failedLoad', activate: 2,
+  const { stored } = loadScenario({ mode: 'activate', activate: 2,
     world: historyWorld({ 'storage.local.get': { $seq: ['IO error: storage busy', null] } }) });
   assert.deepStrictEqual(Object.keys(stored), ['1', '2', '3'], `the stored history was replaced: ${text(stored)}`);
   assert.deepStrictEqual([stored[2].activationCount, stored[2].totalFocusMs], [10, 123456], text(stored[2]));
@@ -191,9 +191,21 @@ await check('[R6-JS-1] [TK2] a load that failed once is tried again: the next ev
 });
 
 await check('[R6-JS-1] [TK2] while every load fails, nothing writes the entries (the stored history stays as it was)', async () => {
-  const { stored } = loadScenario({ mode: 'failedLoad', activate: 2,
+  const { stored } = loadScenario({ mode: 'activate', activate: 2,
     world: historyWorld({ 'storage.local.get': 'IO error: storage busy' }) });
   sameJson(stored, HISTORY, 'a write after a failed load replaced the stored history');
+});
+
+await check('[R6-JS-1] [TK2] a corrupt stored value (tabTracking null, a null entry) reads as none: the next write repairs '
+  + 'it', async () => {
+  const world = errors => ({ ...historyWorld({}), storage: { session: { bootId: BOOT }, local: errors } });
+  const nullStore = loadScenario({ mode: 'activate', activate: 2, world: world({ tabTracking: null, trackingBoot: BOOT }) });
+  assert.deepStrictEqual(Object.keys(nullStore.stored ?? {}), ['1', '2', '3'], text(nullStore.stored));
+  const nullEntry = loadScenario({ mode: 'activate', activate: 2,
+    world: world({ tabTracking: { 1: null, 2: HISTORY[2], 3: 'x' }, trackingBoot: BOOT }) });
+  const { stored } = nullEntry;
+  assert.deepStrictEqual(Object.keys(stored ?? {}), ['1', '2', '3'], text(stored));
+  assert.deepStrictEqual([stored[1].activationCount, stored[2].activationCount, stored[3].activationCount], [0, 10, 0]);
 });
 
 await check('[R6-JS-2] [TK1] the reports asked for while the stored state loads wait for it (no answer from an empty state)', async () => {
