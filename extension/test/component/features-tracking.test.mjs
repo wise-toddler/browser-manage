@@ -196,6 +196,24 @@ await check('[R6-JS-1] [TK2] while every load fails, nothing writes the entries 
   sameJson(stored, HISTORY, 'a write after a failed load replaced the stored history');
 });
 
+await check('[R6-JS-1] [TK2] tabs activated while the load keeps failing keep their stored history once it loads: '
+  + 'activations and focus add up', async () => {
+  const { stored } = loadScenario({ mode: 'activate', activate: 2, after: [3], recover: true,
+    world: historyWorld({ 'storage.local.get': 'IO error: storage busy' }) });
+  assert.deepStrictEqual(Object.keys(stored ?? {}), ['1', '2', '3'], text(stored));
+  // 2 was activated, then 3 (2's focus ran meanwhile); 1 untouched
+  assert.deepStrictEqual([stored[2].activationCount, stored[3].activationCount, stored[1].activationCount], [10, 10, 9]);
+  assert.ok(stored[2].totalFocusMs > HISTORY[2].totalFocusMs, `2's focus while it failed was lost: ${text(stored[2])}`);
+  assert.strictEqual(stored[2].createdAt, HISTORY[2].createdAt, 'the stored entry was replaced');
+});
+
+await check('[R6-JS-1] while storage keeps failing, tab events don\'t start a load each: the retries back off', async () => {
+  const { loads } = loadScenario({ mode: 'activate', activate: 2, updates: 30,
+    world: historyWorld({ 'storage.local.get': 'IO error: storage busy' }) });
+  // The load at start, then retries after 1, 2 and 4 s within the scenario's 8 s: not one per event (31)
+  assert.ok(loads <= 5, `${loads} loads for 31 events`);
+});
+
 await check('[R6-JS-1] [TK2] a corrupt stored value (tabTracking null, a null entry) reads as none: the next write repairs '
   + 'it', async () => {
   const world = errors => ({ ...historyWorld({}), storage: { session: { bootId: BOOT }, local: errors } });

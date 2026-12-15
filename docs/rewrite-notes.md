@@ -883,9 +883,13 @@ Every rescore5 extension finding, one commit each, each bug pinned by a test tit
 where one fits) that failed on the code before the fix.
 
 **Tracking (JS-1/10, JS-2, JS-11).** The stored entries' load is `ready()` (listeners.js): started at import, tried
-again by the next listener or report after a failure; `state.loaded` gates `persistTracking`, so no write follows a
-failed load (it replaced the whole stored history). Every report that reads the entries awaits `ready()` first, as the
-listeners do. A stored running focus is restored only while no activation since a failed load set the active tab.
+again after a failure on a back-off timer (1 s doubling to 60 s, not on every tab event); `state.loaded` gates
+`persistTracking`, so no write follows a failed load (it replaced the whole stored history). Events meanwhile update
+provisional entries, merged into the stored ones when a load succeeds (activations, focus and redirects add up; the
+session count is the stored one plus the provisional one's extra sessions). A corrupt stored value (tabTracking null,
+an entry that isn't an object) reads as none, so the next write repairs it. Every report that reads the entries awaits
+`ready()` first, as the listeners do. A stored running focus is restored only while no activation since a failed load
+set the active tab.
 Decision ops kept across failing writes are capped at 2 × `DECISION_LOG_CAP` (the oldest dropped, the count logged).
 Ambiguity kept as v4.0.0: `domainStats` is still never pruned (no policy says which domains' learning to drop).
 
