@@ -18,7 +18,6 @@ from browser_manage.core.results import Args, Content, Failed, fail
 from browser_manage.files.store import RunDirFiles
 from browser_manage.tools import catalog, pipeline
 from browser_manage.tools.context import ToolContext
-from browser_manage.tools.registry import REGISTRY
 from browser_manage.transport.client import ExtensionClient
 
 # On a hung extension a tool call holds its thread for its IPC wait plus AFTER_TIMEOUT_S (at most about 3 min). Calls
@@ -30,7 +29,6 @@ TOOL_QUEUE = 16
 SERVER_NAME = "browser-tabs"
 # The installed distribution (pyproject's name): its version is the manifest's (hatch reads it from there)
 DIST_NAME = "browser-tabs-mcp"
-TOOL_MODULES = catalog.MODULES
 
 
 def server_version() -> str | None:
@@ -65,7 +63,7 @@ class App:
     @staticmethod
     def list_tools() -> list[Tool]:
         """Every listed tool, in registration order (hidden ones stay callable)."""
-        return [entry.tool for entry in REGISTRY.values() if not entry.hidden]
+        return [entry.tool for entry in catalog.REGISTRY.values() if not entry.hidden]
 
     async def run(self, call: pipeline.Checked) -> Content:
         """Run a checked call's handler on a pool thread; refused (retryable) when the pool and its queue are full."""
