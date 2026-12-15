@@ -15,7 +15,7 @@ from browser_manage.core.numbers import KIB, is_number
 from browser_manage.core.reply import ExtFailure
 from browser_manage.core.results import Content, Failed, fail, image, text
 from browser_manage.files.store import SHOT_PREFIX
-from browser_manage.shared.contract import MAX_TILES, ScreenshotReply
+from browser_manage.shared.contract import MAX_TILES, ScreenshotPayload, ScreenshotReply
 
 from .context import ToolContext, ask_raw, reply_fields
 from .recordings import record_key
@@ -41,12 +41,16 @@ class ShotRequest:
     tile: bool = False
     overwrite: bool = False
 
-    def payload(self) -> dict[str, Any]:
-        """The screenshot payload (no tabId): a crop only when not full page."""
-        p: dict[str, Any] = {"fullPage": self.full_page, "format": self.fmt}
+    def payload(self) -> ScreenshotPayload:
+        """The screenshot payload: a crop only when not full page (the ones given, in this order)."""
+        p: ScreenshotPayload = {"tabId": self.tab_id, "fullPage": self.full_page, "format": self.fmt}
         if not self.full_page:
-            crop = (("selector", self.selector), ("ref", self.ref), ("clip", self.clip))
-            p.update({k: v for k, v in crop if v is not None})
+            if self.selector is not None:
+                p["selector"] = self.selector
+            if self.ref is not None:
+                p["ref"] = self.ref
+            if self.clip is not None:
+                p["clip"] = self.clip
         return p
 
     def mime(self) -> str:
@@ -58,9 +62,9 @@ class ShotRequest:
         return "jpg" if self.fmt == "jpeg" else "png"
 
 
-def capture(ctx: ToolContext, req: ShotRequest, payload: dict[str, Any]) -> dict[str, Any]:
+def capture(ctx: ToolContext, req: ShotRequest, payload: ScreenshotPayload) -> dict[str, Any]:
     """One screenshot call: its typed answer, or {error, ...} for a failure, no image or data that isn't base64."""
-    reply = ask_raw(ctx, "screenshot", {"tabId": req.tab_id, **payload}, {"profile": req.profile})
+    reply = ask_raw(ctx, "screenshot", payload, {"profile": req.profile})
     if isinstance(reply, ExtFailure):
         return reply.wire()
     if not isinstance(reply.value, dict):
