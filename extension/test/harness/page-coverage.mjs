@@ -177,9 +177,15 @@ async function helper(wsUrl, outFile, parentPid) {
   await Promise.all(attaching);
   // Every take folds what ran since the last one (takePreciseCoverage resets the counts) into acc; one at a time
   const acc = {};
+  // A take stops waiting for a page after TAKE_MS, but the page's answer still folds in when it comes: Chrome resets the
+  // counts as it answers, so an answer dropped is that page's coverage lost (a busy page with many scripts answers late)
+  const late = new Set();
   const { take, tick } = takeQueue(async () => {
     for (const s of [...sessions]) {
-      try { fold((await within(send('Profiler.takePreciseCoverage', {}, s), TAKE_MS)).result, known, acc); } catch {} // swallow: page gone or busy
+      const answer = send('Profiler.takePreciseCoverage', {}, s).then(r => fold(r.result, known, acc), () => {});
+      late.add(answer);
+      void answer.finally(() => late.delete(answer));
+      await within(answer, TAKE_MS).catch(() => {}); // swallow: the page is busy or navigating; its answer folds later
     }
   });
   // On request (GET /take, before a navigation a test makes: the document's coverage goes with it), and every
@@ -191,7 +197,7 @@ async function helper(wsUrl, outFile, parentPid) {
   await new Promise(res => server.listen(0, '127.0.0.1', res));
   setInterval(() => { void tick(); }, TAKE_EVERY_MS);
   process.on('SIGUSR2', () => {
-    void take().then(() => {
+    void take().then(() => within(Promise.all([...late]), TAKE_MS)).catch(() => {}).then(() => {
       writeFileSync(`${outFile}.tmp`, JSON.stringify(acc));
       renameSync(`${outFile}.tmp`, outFile);
       process.exit(0);
