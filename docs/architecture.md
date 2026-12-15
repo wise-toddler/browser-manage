@@ -98,7 +98,7 @@ src/worker.js                      L5 entry: native port, runtime.onMessage, ala
 src/dispatch.js  src/registry.js   L4 guards from traits; ACTIONS = contract ⨝ handlers (import-time completeness check)
 src/features/…                     L3 one module per area; features never import each other
 src/services/…                     L2 mechanisms several features share
-src/platform/…                     L1 the only modules that touch chrome.* — one owner per namespace
+src/platform/…                     L1 the chrome.* owners, one per namespace (L5 keeps runtime.onMessage and alarms)
 src/core/…  src/gen/…              L0 pure: no chrome.*, nothing runs at import; importable by node tests and the popup
                                    (core/traits.js reads the contract's traits for dispatch and the action pipeline)
 page-src/  popup/  test/{harness,unit,component,chrome,smoke,golden}/
@@ -107,7 +107,9 @@ Rules (enforced by `test/unit/layers.test.mjs`, which parses `import … from` l
 per directory for `chrome.*`): a module imports only its own layer or lower; L3 → L3 forbidden; no cycles; `chrome.debugger`
 only in `platform/cdp.js`, `chrome.scripting` only in `platform/scripting.js`, `chrome.tabs|windows|tabGroups` only in
 `platform/tabs.js`, `chrome.storage` only in `platform/store.js`, `chrome.runtime.connectNative` only in `platform/native.js`;
-`.pendingUrl` only in `core/urls.js`; `Runtime.evaluate` expressions only from `pageCall()` or a module constant.
+`.pendingUrl` only in `core/urls.js`; `Runtime.evaluate` expressions only from `pageCall()` or a module constant. The
+entry wires `chrome.runtime.onMessage` and `chrome.alarms` itself (a review item: no ESLint owner names them), and the
+popup calls `chrome.runtime.sendMessage`/`getURL` from `popup/api.js`.
 
 ### 1.5 Server layers (`mcp-server/`)
 ```
@@ -416,6 +418,9 @@ The invariants of the rows marked (below), one a line:
 
 `tools/context.py` binds `ask`, `ask_raw` and `reply_fields` through the generated `Ask[ToolContext, Failed]`,
 `AskRaw[ToolContext, Reply]` and `ReplyFields` (CT7), so mypy holds each payload to its action's `<Action>Payload`.
+The one untyped hop left is the tool arguments: `Args = dict[str, Any]` (`core/results.py`), read with `args.get` and
+mapped from snake_case to the payload's camelCase by each handler; a typed schema per tool waits for the v5.0 tool
+cleanup.
 
 Data helpers live once: `data:` URL parsing (`core/results.py:data_url_bytes`, partition not split), file names
 (`download.py`, bidi + 255-byte rule, r5). Descriptions keep BASE text; numbers in them are f-strings of contract
@@ -541,8 +546,10 @@ globs matches no file (a moved or renamed test dir can't drop a layer silently),
 (optional); `scripts/test.sh list` prints what there is.
 
 No test patches a project module global (a stdlib function patched in one scoped test, as `os.fstat` in test_store, is
-restored after it); no test reads source text; no test sleeps or compares wall-clock time except integration and
-Chrome tests, whose bounds are ceilings ≥ 3× the expected time and far from the failure mode (r5 pattern).
+restored after it); no test of behaviour reads source text (the layout and contract checks read it on purpose:
+`test_layers.py`'s AST, `layers.test.mjs`'s import lines, CT6's titles, CT7's handler annotations); no test sleeps or
+compares wall-clock time except integration and Chrome tests, whose bounds are ceilings ≥ 3× the expected time and
+far from the failure mode (r5 pattern).
 
 ### 4.2 Golden (differential) acceptance — the proof the contract is unchanged
 Recorded once on BASE, checked in, replayed by the new code: (a) **tool goldens** `mcp-server/tests/golden/tools/*.json`:
@@ -633,7 +640,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M31 | page: an element in an open dialog no longer preferred | M34 | tool goldens: a CHANGES.md-named case may differ in any way |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
-equivalent, with the reason. A new mutant takes the next free number (M35); IDs never reuse an invariant's (C1, P4…).
+equivalent, with the reason. A new mutant takes the next free number (M35); IDs never reuse an invariant's (C1, C2…).
 A mutant that survives blocks the merge; an equivalent mutant is removed from the list with a one-line reason.
 
 ### 4.8 BASE's suite

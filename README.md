@@ -252,8 +252,8 @@ with a perl watchdog.
 Tests wait on conditions, not time: browserless JS tests run on a virtual clock (`extension/test/harness/virtual-clock.mjs`:
 timers and `Date` advance 1ms per event-loop turn, so a 1s wait is measured exactly and takes no real time), Python tests on
 `tests/fakes.FakeClock` through the injected `Clock`; only the integration and Chrome tests see real time, with ceilings far
-from the failure. No test patches a project module global or reads source text: handlers get a `ToolContext` (Python)
-or run through `dispatch` on FakeChrome (JS). The goldens (`mcp-server/tests/golden/`, `extension/test/golden/`) were recorded on
+from the failure. No test patches a project module global, and only the layout and contract checks read source text:
+handlers get a `ToolContext` (Python) or run through `dispatch` on FakeChrome (JS). The goldens (`mcp-server/tests/golden/`, `extension/test/golden/`) were recorded on
 3.5.0 and pin every tool result and extension answer; a golden changes only with an approved row in
 `mcp-server/tests/golden/CHANGES.md`.
 

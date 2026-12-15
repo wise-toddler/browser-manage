@@ -178,7 +178,8 @@ change shape (a WS0 file: say so in the PR).
 1. `getTabsWithMemory`'s budget (DEFAULT_S, 10 s) bounds nothing on a 150-tab profile; BU1 passes only because its
    declared worst case is one round of attaches. A per-tab budget (`perItem`) would change BASE's wait: left as BASE.
 2. The DOM path of `key` sends the whole spec as `key`/`code` (`Shift+Tab` is one odd key, no modifier); `domLimits`
-   can only name whole fields, so `key` stays honoured on both channels. The parity sweep (WS3) decides.
+   can only name whole fields, so `key` stays honoured on both channels. The parity sweep (WS3) decides. Settled in
+   round 5/6: page-src's `domKey` parses the chord as core/keys.js does (tests/golden/CHANGES.md's DOM-key row).
 3. sheets' `_act` budget: keep BASE's 80 s with `extra_s = 14.8`, or adopt the formula's 65.2 s with an owner-approved
    `CHANGES.md` entry (WS5).
 4. The extension goldens' `calls` compare only mutating calls (`fake-chrome.mjs` `MUTATING_API`, `MUTATING_CDP`, and
@@ -1351,3 +1352,9 @@ Choices WS-C made where the v4.0.1 rescore's findings left one open; 4.0.1's beh
 - **Mutant IDs (process drift)**: round 6's P4, J6, C1 and C2 are M29–M32 (C1 and C2 named `platform/cdp.js`
   invariants too); M33a/b (the release gate) and M34 (the tool goldens' new-form rule) are WS-C's; architecture.md
   §4.7 lists every row. The mutants WS-A and WS-B name in round 7 take M35 on.
+- **Docs drift (the rescore's process and structure lists)**: §1.4 says what the code does (the entry keeps
+  `chrome.runtime.onMessage` and `chrome.alarms`, the popup `runtime.sendMessage`; no ESLint owner names them, since
+  WS-A's round-7 work may move the checkpoint alarm), §2.3 names the untyped tool arguments as the known gap until
+  v5.0, "no test reads source text" names the checks that read it on purpose, open question 2 is marked settled, and
+  CLAUDE.md's roadmap ticks what ships (activations and focus time, the cached domain on close, the two handlers,
+  `browser_record_cleanup`, the popup's temperature badges).
