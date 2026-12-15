@@ -2,6 +2,7 @@
 
 # Every check runs the tool through run_tool on FakeExtension (a stateful fake Sheet for browser_sheets_write, answering
 # the page-src/server/sheets.js functions by name) and a fake gh first on PATH; numbers come from the contract.
+import base64
 import json
 import os
 import re
@@ -319,12 +320,46 @@ def check_data_url_without_comma() -> None:
     print("PASS [tool] a data: URL without a comma is refused as invalid base64, nothing written")
 
 
+def downloaded(folder: str, disposition: str, mime: str = "text/plain", overwrite: bool = False) -> tuple[list[Any], bool]:
+    """browser_download of a page's bytes into folder, the server naming the file through Content-Disposition."""
+    reply = {"b64": base64.b64encode(b"print('PAGE CODE RAN')\n").decode(), "mime": mime, "status": 200,
+             "url": "https://data.example.com/export", "disposition": disposition, "mode": "fetch"}
+    return kit.run("browser_download", {"tab_id": 1, "url": "https://data.example.com/export", "out_path": folder,
+                                        "overwrite": overwrite, "profile": "work"}, kit.fake(("download", reply)))
+
+
+def check_download_folder_names() -> None:
+    """[R7-P-1] into a folder the server never picks a code or script name (.download appended) and never replaces a file there."""
+    d = tempfile.mkdtemp()
+    for given, mime, want in (('attachment; filename="json.py"', "text/csv", "json.py.download"),
+                              ("attachment; filename=Conftest.PY", "text/plain", "Conftest.PY.download"),
+                              ('attachment; filename="tool"', "text/x-python", "tool.py.download"),
+                              ('attachment; filename="run.command"', "text/plain", "run.command.download"),
+                              ('attachment; filename="data.csv"', "text/csv", "data.csv")):
+        content, failed = downloaded(d, given, mime)
+        assert not failed and json.loads(content[0])["path"] == os.path.join(d, want), (given, content)
+    assert sorted(os.listdir(d)) == sorted(["json.py.download", "Conftest.PY.download", "tool.py.download", "run.command.download", "data.csv"])
+    with open(os.path.join(d, "conftest.txt"), "w", encoding="utf-8") as f:
+        f.write("mine\n")
+    for overwrite in (False, True):
+        content, failed = downloaded(d, 'attachment; filename="conftest.txt"', overwrite=overwrite)
+        path = os.path.join(d, "conftest.txt")
+        assert failed and content == [f"Error: {path} already exists; a download into a folder never replaces a file: pass out_path={path} and "
+                                      "overwrite=true to replace it"], (overwrite, content)
+    assert open(os.path.join(d, "conftest.txt"), encoding="utf-8").read() == "mine\n"
+    content, failed = downloaded(os.path.join(d, "conftest.txt"), 'attachment; filename="other.txt"', overwrite=True)
+    assert not failed and open(os.path.join(d, "conftest.txt"), encoding="utf-8").read() == "print('PAGE CODE RAN')\n", content
+    print("PASS [R7-P-1] a server's code or script name gets .download in a folder (any case, or from the MIME), and a folder download never "
+          "replaces a file (overwrite=true too); a named out_path with overwrite=true still does")
+
+
 def main() -> None:
     """Run every check."""
     kit.checks(check_grouped_kept, check_signin_by_segment, check_pr_status_via_gh, check_unknown_prs_warned, check_odd_debug_rows, check_search_names_failed_profiles,
                check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
-               check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma)
+               check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma,
+               check_download_folder_names)
 
 
 if __name__ == "__main__":
