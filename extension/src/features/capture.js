@@ -206,7 +206,8 @@ async function captureOnScreen(cmd, shot) {
 /**
  * Hidden tab (it never produces a frame, so a plain capture hangs), full page, or an off-screen crop: render
  * offscreen. That temporarily resizes the viewport, which clamps 100vh app-shell scrollers (Grafana, GCP) to the top,
- * so every scroll position is saved first and put back afterwards, on every path (CP2).
+ * so every scroll position is saved first and put back afterwards, on every path (CP2). A crop that lies inside the
+ * viewport (after cropBox scrolled it in) is captured by its clip without that resize (offscreenShot).
  * @param {Cmd} cmd
  * @param {Shot} shot
  * @param {unknown} tileY
@@ -235,23 +236,29 @@ async function captureOffscreen(cmd, shot, tileY) {
 async function offscreenShot(cmd, shot, tileY) {
   const area = await offscreenClip(cmd, shot, tileY);
   if (isFailure(area)) return area;
+  // A crop inside the viewport is rendered by its clip alone. captureBeyondViewport emulates the view for the capture,
+  // which fires a resize event in the frame it renders, before the page's own scroll handling: a list that keeps its
+  // place on resize from scroll state it updates a frame late (Slack's) moved after cropBox measured, and the crop
+  // showed its neighbour (R6-SHOT2)
+  const beyond = area.inView ? {} : { captureBeyondViewport: true };
   // Offscreen capture renders the whole page even with a viewport clip, so long pages need more time
-  const params = { format: shot.format, clip: area.clip, captureBeyondViewport: true, ...shot.q };
+  const params = { format: shot.format, clip: area.clip, ...beyond, ...shot.q };
   const { data } = await cmd('Page.captureScreenshot', params, OFFSCREEN_SHOT_MS);
   return { data, fullPage: shot.fullPage, ...area.extra };
 }
 
 /**
- * Where the offscreen capture goes: { clip, extra (the result's crop or tile keys) }, or a Failure.
+ * Where the offscreen capture goes: { clip, extra (the result's crop or tile keys), inView (a crop inside the
+ * viewport) }, or a Failure.
  * @param {Cmd} cmd
  * @param {Shot} shot
  * @param {unknown} tileY
- * @returns {Promise<{ clip: Record<string, number>, extra: Record<string, unknown> } | Failure>}
+ * @returns {Promise<{ clip: Record<string, number>, extra: Record<string, unknown>, inView?: boolean } | Failure>}
  */
 async function offscreenClip(cmd, shot, tileY) {
   if (shot.crop) {
     const b = await cropArea(cmd, shot, true);
-    return isFailure(b) ? b : { clip: pageClip(b), extra: { crop: rounded(b) } };
+    return isFailure(b) ? b : { clip: pageClip(b), extra: { crop: rounded(b) }, inView: b.inView };
   }
   const { cssContentSize: c, cssVisualViewport: v } = await cmd('Page.getLayoutMetrics');
   if (shot.fullPage) return fullPageTile(c, tileY, shot.dpr);

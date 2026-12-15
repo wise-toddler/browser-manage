@@ -198,8 +198,9 @@ for (const [name, payload, page, cdp, ok] of OFFSCREEN_PATHS) {
 }
 
 await check('[CP2] an off-screen crop of the painting tab goes offscreen, and is put back there too', async () => {
-  const box = { x: 0, y: 0, width: 100, height: 50, sx: 0, sy: 900 };
-  await withPage({ cropBox: { $seq: [{ ...box, inView: false }, { ...box, inView: true }] } }, async () => {
+  // Below the window's fold: cropBox scrolls no window, so it is still out of view when measured for the capture
+  const box = { x: 0, y: 900, width: 100, height: 50, sx: 0, sy: 0 };
+  await withPage({ cropBox: { ...box, inView: false } }, async () => {
     const i = fake.log.length;
     const r = await call('screenshot', { tabId: 5, selector: '#below' });
     assert.strictEqual(typeof r.data, 'string', text(r).slice(0, 300));
@@ -207,6 +208,22 @@ await check('[CP2] an off-screen crop of the painting tab goes offscreen, and is
     assert.deepStrictEqual([s.saves, s.restores, s.ordered], [1, 1, true], s.steps.join(' → '));
     assert.strictEqual(shots.at(-1).captureBeyondViewport, true, 'the capture went offscreen');
   });
+});
+
+await check('[CP2] [R6-SHOT2] an offscreen crop inside the viewport is captured by its clip alone (no '
+  + 'captureBeyondViewport, whose resize lets the page move it after the measure); one past the viewport keeps it', async () => {
+  const box = { x: 10, y: 20, width: 100, height: 50, sx: 0, sy: 300 };
+  for (const [inView, beyond] of [[true, undefined], [false, true]]) {
+    for (const p of [{ selector: '#hero' }, { clip: { x: 10, y: 20, width: 100, height: 50 } }]) {
+      await withPage({ cropBox: { ...box, inView } }, async () => {
+        const r = await call('screenshot', { tabId: 6, ...p });
+        assert.deepStrictEqual(r.crop, { x: 10, y: 20, width: 100, height: 50 }, text(r).slice(0, 300));
+        const sent = shots.at(-1);
+        assert.deepStrictEqual(sent.clip, { x: 10, y: 320, width: 100, height: 50, scale: 1 }, 'in page coordinates');
+        assert.strictEqual(sent.captureBeyondViewport, beyond, `inView ${inView}, ${text(p)}`);
+      });
+    }
+  }
 });
 
 await check('[CP2] a restore that fails warns on a capture that worked; a failed capture keeps its own error', async () => {
