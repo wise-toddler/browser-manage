@@ -42,7 +42,8 @@ Sent = Any | Literal[Sentinel.TIMED_OUT]
 
 def safe_to_resend(action: str, payload: dict[str, Any]) -> bool:
     """Whether sending action again can't act twice: its contract `resend` is safe, or safeUnless a key left unset."""
-    rule = ACTIONS.get(action, {}).get("resend")
+    spec = ACTIONS.get(action)
+    rule = spec["resend"] if spec else None
     if isinstance(rule, dict) and "safeUnless" in rule:
         # readConsole clear=true: a lost one may have emptied the buffer
         return not payload.get(rule["safeUnless"])
