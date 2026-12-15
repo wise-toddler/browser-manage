@@ -97,6 +97,22 @@ def check_unknown_prs_warned() -> None:
     print("PASS [R6-PY-E2] the cleanup report warns how many PR states gh couldn't tell (after a learning-data warning); none: no warning")
 
 
+def check_odd_debug_rows() -> None:
+    """[R6-PY-E1] one malformed console or network row (a null level or method, a size or time that isn't a number) never fails the listing."""
+    ext = kit.fake(("readNetwork", {"matched": 2, "total": 2, "requests": [
+        {"requestId": "1", "method": "GET", "status": 200, "url": "https://a/", "size": 10, "type": "Document", "durationMs": 5},
+        {"requestId": "2", "method": None, "status": 200, "url": "https://b/", "size": "12", "type": ["x"], "durationMs": None}]}))
+    content, failed = kit.run("browser_read_network", {"tab_id": 1, "profile": "work"}, ext)
+    assert not failed and content == ["2 of 2 requests\n1  GET    200    Document        10B     5ms  https://a/\n"
+                                      "2  ?      200    ['x']             -       -  https://b/"], content
+    ext = kit.fake(("readConsole", {"matched": 3, "total": 3, "messages": [
+        {"level": None, "text": "hi", "ts": 1, "source": "console"}, {"level": 5, "text": "n", "ts": "1767225600000", "source": "console"},
+        {"level": ["w"], "text": "big", "ts": 1e30, "source": "console"}]}))
+    content, failed = kit.run("browser_read_console", {"tab_id": 1, "profile": "work"}, ext)
+    assert not failed and content == ["3 of 3 console messages\n00:00:00.001         hi\n--:--:-- 5       n\n--:--:-- ['w']   big"], content
+    print("PASS [R6-PY-E1] odd console/network rows are listed (text, or a dash for a size or time that isn't a number), never an error")
+
+
 def check_search_names_failed_profiles() -> None:
     """[tool] search_all_tabs names each profile that didn't answer (errors), and fails only when none did (r5, M22)."""
     work = {"browser": "edge", "profile": "a1", "name": "work", "sock": None, "pid": 1, "last_seen": kit.CLOCK_TIME}
@@ -302,7 +318,7 @@ def check_data_url_without_comma() -> None:
 
 def main() -> None:
     """Run every check."""
-    kit.checks(check_grouped_kept, check_signin_by_segment, check_pr_status_via_gh, check_unknown_prs_warned, check_search_names_failed_profiles,
+    kit.checks(check_grouped_kept, check_signin_by_segment, check_pr_status_via_gh, check_unknown_prs_warned, check_odd_debug_rows, check_search_names_failed_profiles,
                check_list_profiles_hides_wire_fields,
                check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma)
