@@ -141,9 +141,11 @@ if want lint; then
   [[ scripts/lint/node_modules/.package-lock.json -nt scripts/lint/package-lock.json ]] ||
     check run npm ci --prefix scripts/lint --no-audit --no-fund
   check run scripts/lint/node_modules/.bin/eslint --config scripts/lint/eslint.config.mjs --max-warnings 0 extension scripts
-  # D5: JSDoc types, strict, in every file of scripts/lint/tsconfig.json (each opts in with // @ts-check)
+  # D5: JSDoc types, strict, in every file of scripts/lint/tsconfig.json (the extension) and tsconfig.gen.json (the
+  # generators); each file opts in with // @ts-check
   check run node scripts/lint/tscheck.mjs
   check run scripts/lint/node_modules/.bin/tsc --noEmit -p scripts/lint/tsconfig.json
+  check run scripts/lint/node_modules/.bin/tsc --noEmit -p scripts/lint/tsconfig.gen.json
   # Pinned through PyPI's shellcheck-py, so it runs locally too (not only on CI's preinstalled one)
   check run uvx --from "shellcheck-py==$SHELLCHECK_PY_VERSION" shellcheck native-host/install.sh scripts/test.sh scripts/gen/all \
     scripts/e2e/e2e.sh
