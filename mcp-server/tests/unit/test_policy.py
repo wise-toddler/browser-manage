@@ -95,6 +95,23 @@ def check_library_casefold() -> None:
     print("PASS [F2] ~/Library refused in any case, with HOME elsewhere too (the account's real home); Libraryx is not it")
 
 
+def check_no_passwd_entry() -> None:
+    """[R6-PY-S4] a uid without a passwd entry (containers) still gets the policy: $HOME's Library guarded, no KeyError."""
+    def missing(uid: int) -> pwd.struct_passwd:
+        """getpwuid for a uid the passwd database doesn't know."""
+        raise KeyError(f"getpwuid(): uid not found: {uid}")
+    home, real = tempfile.mkdtemp(), pwd.getpwuid
+    pwd.getpwuid = missing
+    try:
+        with env(HOME=home, **no_xdg()):
+            assert (os.path.join(home, "Library"), "~/Library") in guarded_dirs(kit.RUN)
+            assert LIBRARY in why(os.path.join(home, "Library", "LaunchAgents", "x.plist"))
+            assert why(os.path.join(home, "out.json")) == ""
+    finally:
+        pwd.getpwuid = real
+    print("PASS [R6-PY-S4] no passwd entry for the uid: $HOME's ~/Library still refused, other paths pass, no KeyError")
+
+
 def check_xdg_dirs() -> None:
     """[F2] non-hidden $XDG_CONFIG/DATA/STATE/RUNTIME dirs are guarded; one set to the home or a temp dir is ignored."""
     d = tempfile.mkdtemp()
@@ -211,7 +228,7 @@ def check_upload_reads_too() -> None:
 
 def main() -> None:
     """Run every check."""
-    kit.checks(check_hidden_parts, check_code_dirs, check_library_casefold, check_xdg_dirs, check_run_dir, check_given_and_real_path, check_inode_walk,
+    kit.checks(check_hidden_parts, check_code_dirs, check_no_passwd_entry, check_library_casefold, check_xdg_dirs, check_run_dir, check_given_and_real_path, check_inode_walk,
                check_out_path_error, check_upload_reads_too)
 
 

@@ -26,8 +26,11 @@ def _under(path: str, folder: str) -> bool:
 
 def guarded_dirs(run_dir: str, env: Mapping[str, str] = os.environ) -> list[tuple[str, str]]:
     """(folder, label) pairs no caller-given path may be in: ~/Library, the XDG config/data/state/runtime, run_dir."""
-    # $HOME's Library and the account's real one: overriding HOME must not move the guard
-    homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
+    # $HOME's Library and the account's real one: overriding HOME must not move the guard. A uid with no passwd entry
+    # (a container's) has no real one: $HOME's is guarded alone
+    homes = {os.path.expanduser("~")}
+    with contextlib.suppress(KeyError):
+        homes.add(pwd.getpwuid(os.getuid()).pw_dir)
     dirs = [(os.path.join(h, "Library"), "~/Library") for h in homes]
     # Linux keeps app config, autostart entries and systemd user units there (runtime units in
     # $XDG_RUNTIME_DIR/systemd). The defaults (~/.config, ~/.local/...) are hidden folders, refused anyway, but these
