@@ -5,7 +5,9 @@
 // entries stored in another browser session (another boot id: tab ids were renumbered) carry over only to a tab still
 // on their domain, their running focus dropped (r5); TK4 the decision log keeps at most DECISION_LOG_CAP entries.
 // The worker here starts with storage.local reads held (fake.hold), so events can arrive "before the load"; the
-// other-session case starts a worker of its own in a child (features-tracking-child.mjs).
+// other-session case starts a worker of its own in a child (features-tracking-child.mjs), and so do the loads that fail
+// or are slow (features-tracking-load-child.mjs): a failed load is tried again and never followed by a write that
+// would replace the stored history [R6-JS-1].
 import assert from 'node:assert';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +15,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL, URL } from 'node:url';
 import { DECISION_LOG_CAP } from '../../src/gen/contract.js';
 import { start } from './platform-kit.mjs';
-import { check, finish, flush, sleep, text, within, json, NATIVE, CLOCK_START } from './dispatch-kit.mjs';
+import { check, finish, flush, sleep, text, within, json, sameJson, NATIVE, CLOCK_START } from './dispatch-kit.mjs';
 
 const BOOT = 'boot-now';
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -164,6 +166,34 @@ await check(`[TK4] the decision log keeps the newest DECISION_LOG_CAP (${DECISIO
     [['five.example.com', 'extension'], ['user.example.com', 'manual']]);
   assert.strictEqual(log[0].domain, 'old3.example.com');
   assert.strictEqual(fake.state.storage.local.decisionLog.length, DECISION_LOG_CAP, 'storage holds more than the cap');
+});
+
+const LOAD_CHILD = fileURLToPath(new URL('./features-tracking-load-child.mjs', import.meta.url));
+function loadScenario(scenario) {
+  const out = spawnSync(process.execPath, [LOAD_CHILD, JSON.stringify(scenario)], { encoding: 'utf8', timeout: 60_000 });
+  const last = (out.stdout || '').trim().split('\n').pop();
+  try { return JSON.parse(last); } catch { throw new Error(`child failed: ${(out.stderr || '').trim().split('\n').slice(-3).join(' | ')}`); }
+}
+// Three stored entries of this session, each with history worth keeping
+const HISTORY = { 1: entry('a.com', { activationCount: 9, totalFocusMs: 123456 }),
+  2: entry('b.com', { activationCount: 9, totalFocusMs: 123456 }), 3: entry('c.com', { activationCount: 9 }) };
+const historyWorld = errors => ({
+  tabs: [tab(1, 'https://a.com/'), tab(2, 'https://b.com/'), tab(3, 'https://c.com/')], errors,
+  storage: { session: { bootId: BOOT }, local: { tabTracking: HISTORY, trackingBoot: BOOT } },
+});
+
+await check('[R6-JS-1] [TK2] a load that failed once is tried again: the next event counts on top of the stored history', async () => {
+  const { stored } = loadScenario({ mode: 'failedLoad', activate: 2,
+    world: historyWorld({ 'storage.local.get': { $seq: ['IO error: storage busy', null] } }) });
+  assert.deepStrictEqual(Object.keys(stored), ['1', '2', '3'], `the stored history was replaced: ${text(stored)}`);
+  assert.deepStrictEqual([stored[2].activationCount, stored[2].totalFocusMs], [10, 123456], text(stored[2]));
+  assert.strictEqual(stored[1].totalFocusMs, 123456, text(stored[1]));
+});
+
+await check('[R6-JS-1] [TK2] while every load fails, nothing writes the entries (the stored history stays as it was)', async () => {
+  const { stored } = loadScenario({ mode: 'failedLoad', activate: 2,
+    world: historyWorld({ 'storage.local.get': 'IO error: storage busy' }) });
+  sameJson(stored, HISTORY, 'a write after a failed load replaced the stored history');
 });
 
 finish('features-tracking.test');

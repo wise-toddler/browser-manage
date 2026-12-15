@@ -18,7 +18,8 @@ const SESSION_GAP_MINUTES = 30;
 const MS_PER_MINUTE = 60000;
 const SESSION_GAP_MS = SESSION_GAP_MINUTES * MS_PER_MINUTE;
 
-let initialized = false; // once the load is done, listeners run synchronously
+/** @type {Promise<void> | null} the load running now, or done; null after a failed one (the next caller tries again) */
+let loading = null;
 
 /**
  * Skip internal/noise pages from decision logging.
@@ -52,6 +53,7 @@ async function initTracking() {
   for (const [id, e] of Object.entries(stored)) if (theirs(id, e) && !state.tabTracking[id]) state.tabTracking[id] = e;
   restoreFocus(stored, sameSession ? storedActive : null);
   addLiveTabs(tabs);
+  state.loaded = true;
   persistTracking();
 }
 
@@ -84,24 +86,36 @@ function addLiveTabs(tabs) {
 function restoreFocus(stored, storedActive) {
   for (const [id, e] of Object.entries(stored)) {
     if (state.tabTracking[id] !== e || !e.focusStartedAt) continue; // a live entry won, or no focus was running
-    if (Number(id) === storedActive) state.activeTabId = storedActive;
+    // (an activation since an earlier failed load already set the active tab: its focus is the one running)
+    if (Number(id) === storedActive && state.activeTabId === null) state.activeTabId = storedActive;
     else e.focusStartedAt = null;
   }
 }
 
-// swallow: logged; tracking then starts from the live tabs' events
-export const ready = initTracking().catch(e => console.error('tab tracking init failed', e))
-  .finally(() => { initialized = true; });
+/**
+ * The stored entries' load (started at import): awaited by every listener and report. A failed load is logged and
+ * tried again by the next caller; until one succeeds, events still update the entries but nothing writes them.
+ * @returns {Promise<void>}
+ */
+export function ready() {
+  loading ??= initTracking().catch(e => {
+    // swallow: logged; the caller goes on with the live events, and the next one loads again
+    console.error('tab tracking init failed', e);
+    loading = null;
+  });
+  return loading;
+}
+ready();
 
 onTabEvent('created', async (/** @type {chrome.tabs.Tab} */ tab) => {
-  if (!initialized) await ready;
+  if (!state.loaded) await ready();
   state.tabTracking[/** @type {number} */ (tab.id)] = newTrackingEntry(tab);
   persistTracking();
 });
 
 onTabEvent('activated', async (/** @type {{ tabId: number }} */ activeInfo) => {
   const now = Date.now();
-  if (!initialized) await ready;
+  if (!state.loaded) await ready();
   endFocus(now);
   startFocus(activeInfo.tabId, now);
   state.activeTabId = activeInfo.tabId;
@@ -142,7 +156,7 @@ function startFocus(tabId, now) {
 }
 
 onTabEvent('removed', async (/** @type {number} */ tabId) => {
-  if (!initialized) await ready;
+  if (!state.loaded) await ready();
   // A tab closed while its close woke the worker is gone from the startup query: use its stored entry
   if (!state.tabTracking[tabId] && state.storedAtStart[tabId]) state.tabTracking[tabId] = state.storedAtStart[tabId];
   delete state.storedAtStart[tabId];
@@ -157,7 +171,7 @@ onTabEvent('removed', async (/** @type {number} */ tabId) => {
 
 // Redirects: a domain change within the same tab
 onTabEvent('updated', async (/** @type {number} */ tabId, /** @type {{ url?: string }} */ changeInfo) => {
-  if (!initialized) await ready;
+  if (!state.loaded) await ready();
   const entry = state.tabTracking[tabId];
   if (!changeInfo.url || !entry) return;
   const newDomain = domainOf(changeInfo.url);

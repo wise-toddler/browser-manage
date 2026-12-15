@@ -40,6 +40,9 @@ export const state = {
   storedAtStart: {},
   /** @type {string | null} this browser session's id, stored with the entries: their tab ids hold only in it */
   boot: null,
+  // One load of the stored entries succeeded: until then nothing writes them, since a write replaces the whole stored
+  // history with what this worker holds
+  loaded: false,
 };
 
 export const entries = keys(['tabTracking', 'activeTabId', 'trackingBoot'],
@@ -76,9 +79,12 @@ export function newTrackingEntry(tab) {
   };
 }
 
-/** Write the entries soon (batched, see PERSIST_MS). A failed write (quota) is logged; the next change writes again. */
+/**
+ * Write the entries soon (batched, see PERSIST_MS), once they were loaded. A failed write (quota) is logged; the next
+ * change writes again.
+ */
 export function persistTracking() {
-  if (state.persistTimer) return;
+  if (state.persistTimer || !state.loaded) return;
   state.persistTimer = setTimeout(() => {
     state.persistTimer = null;
     // activeTabId goes with the entries: a restarted worker must know whose focus (focusStartedAt) is still running
