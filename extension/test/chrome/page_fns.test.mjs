@@ -5,7 +5,7 @@
 // W1 one matcher (lib/text.js): click text= and wait_for agree on lower-case needles and keep v3.5.0's case split on
 // capitals, every server function parsing in a page and the five Sheets functions behaving as BASE's snippets (D7,
 // called through page_fns.js_call), and PV3 (no page function writes to the page's console). Also: download's page
-// fetch reads a body only up to its cap [R7-J-4].
+// fetch reads a body only up to its cap [R7-J-4], and a modified Enter never submits a form on the DOM path [R7-T-3].
 // Never the user's browser: a throwaway headless Chrome.
 import assert from 'node:assert';
 import console from 'node:console';
@@ -394,6 +394,21 @@ try {
     for (const path of Object.keys(STREAMS)) {
       assert.ok(streamed[path] < STREAM_TOTAL / 2, `${path}: the page read ${streamed[path]} of ${STREAM_TOTAL} bytes`);
     }
+  });
+  await check('[R7-T-3] DOM key: a modified Enter (Shift+Enter, Control+Enter) never submits the form; a plain one does',
+    async () => {
+    await page.goto(`${base}/`);
+    await page.eval(`(() => { window.__t3 = { submits: 0, keys: [] }; const f = document.getElementById("f"); `
+      + `f.addEventListener("submit", e => { e.preventDefault(); __t3.submits++; }); `
+      + `document.getElementById("in").addEventListener("keydown", e => __t3.keys.push([e.key, e.shiftKey, e.ctrlKey])); `
+      + 'return 1; })()');
+    for (const key of ['Shift+Enter', 'Control+Enter']) {
+      assert.strictEqual(await call('domAction', { action: 'key', selector: '#in', key }), 'ok', key);
+    }
+    assert.deepStrictEqual(await page.eval('window.__t3'), { submits: 0,
+      keys: [['Enter', true, false], ['Enter', false, true]] }, 'a modified Enter submitted the form');
+    assert.strictEqual(await call('domAction', { action: 'key', selector: '#in', key: 'Enter' }), 'ok');
+    assert.strictEqual(await page.eval('window.__t3.submits'), 1, 'a plain Enter did not submit the form');
   });
   await check('[PV3] no page function wrote to the page\'s console', () => {
     assert.deepStrictEqual(consoleCalls, []);
