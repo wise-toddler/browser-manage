@@ -13,8 +13,6 @@ import { STARTED_NOTE, STARTED_NOTE_NETWORK, STOPPED_NOTE, ensure } from './sess
 /** @typedef {Record<string, any>} Entry */
 /** @typedef {import('./events.js').Capture} Capture */
 
-// onlyFailed: a request that failed, or answered with this status or above
-
 /**
  * The newest limit entries: 0 (or less) returns none, a missing limit the default (DB3).
  * @template T
@@ -146,6 +144,7 @@ export async function readNetwork(p) {
 function requests({ cap, started }, p) {
   const { urlPattern, onlyFailed = false, limit = LIMITS.READ_LIMIT.value, clear = false } = p;
   const all = [...cap.network.values()];
+  // onlyFailed: a request that failed, or answered with an HTTP error status (HTTP_ERROR or above)
   const failed = (/** @type {Entry} */ e) => e.error || e.status >= HTTP_ERROR;
   const hits = all.filter(e => (!urlPattern || (e.url || '').includes(urlPattern)) && (!onlyFailed || failed(e)));
   /** @type {Record<string, any>} */

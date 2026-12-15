@@ -15,7 +15,6 @@ import { pageText, snapshotPage } from '../gen/page.js';
 /** @typedef {import('../gen/contract.js').GetPageTextPayload} GetPageTextPayload */
 /** @typedef {import('../gen/contract.js').WaitForPayload} WaitForPayload */
 
-
 /**
  * A page function's answer as the action's: nothing at all is the not-scriptable failure, an answer with an error is
  * that failure (its other fields kept, in their order), anything else the answer.
