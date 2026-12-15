@@ -55,13 +55,23 @@ function defaultMatch(url) {
 }
 
 /**
- * match: a URL substring, case-insensitive, where * stands for any run of characters.
+ * match: a URL substring, case-insensitive, where * stands for any run of characters. Matched part by part, each found
+ * after the one before (the leftmost find leaves the most room for the rest): linear in the URL's length, where the
+ * regex `.*a.*a.*…` it replaces backtracked polynomially in the number of stars on a long URL.
  * @param {unknown} match
  */
 function globMatcher(match) {
-  const literal = (/** @type {string} */ s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(String(match).toLowerCase().split('*').map(literal).join('.*'));
-  return (/** @type {unknown} */ url) => re.test(String(url || '').toLowerCase());
+  const parts = String(match).toLowerCase().split('*');
+  return (/** @type {unknown} */ url) => {
+    const s = String(url || '').toLowerCase();
+    let at = 0;
+    for (const part of parts) {
+      const i = s.indexOf(part, at);
+      if (i < 0) return false;
+      at = i + part.length;
+    }
+    return true;
+  };
 }
 
 // Tab ids bound in this browser session, so the frequent onUpdated events skip storage for every other tab
