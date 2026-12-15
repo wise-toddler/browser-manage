@@ -34,7 +34,7 @@ EXPECT_KEYS: tuple[tuple[str, Literal["expectText", "expectSelector", "expectUrl
 
 
 class Observe(TypedDict, total=False):
-    """The observe keys of the action and uploadFiles payloads: mypy holds their generated TypedDicts to these types."""
+    """The observe keys add_observe writes: mypy holds UploadFilesPayload to these types (browser_action's: a dict)."""
 
     timeoutMs: int | None
     paint: bool | None
