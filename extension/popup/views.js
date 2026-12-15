@@ -3,6 +3,7 @@
 // the html tag, which escapes it unless it is HTML another html`` built (spec PU1): a hostile tab title, URL or group
 // name stays text.
 import { MS_PER_MINUTE } from '../src/core/numbers.js';
+import { browserName } from '../src/core/urls.js';
 import { temperature, viewTabs } from './state.js';
 
 /**
@@ -170,6 +171,17 @@ export function tabList(state, env) {
  * @param {number} count
  */
 export const countLabel = (label, count) => html`${label} <span class="count">${count}</span>`;
+
+/**
+ * The profile badge's text: the browser (core/urls.js browserName, as identify names it to the host, capitalized) and
+ * this profile's id.
+ * @param {string} ua the user agent
+ * @param {string | null} profileId
+ */
+export function profileBadge(ua, profileId) {
+  const browser = browserName(ua);
+  return `${browser.charAt(0).toUpperCase()}${browser.slice(1)} · ${profileId || 'unknown'}`;
+}
 
 /**
  * An allowlist row's remove button.
