@@ -196,8 +196,9 @@ browser-manage/
 ├── docs/rewrite-notes.md      # how the 4.0.0 rewrite was built: each workstream's notes, the design's history
 ├── docs/releasing.md          # release steps, and the evidence a release PR carries
 ├── CHANGELOG.md               # one section per release
-└── .github/workflows/         # ci.yml (every PR and push to main, weekly; mutants on PRs and weekly), release.yml (on a v* tag:
-                               #   checks and mutants, the zip smoke-tested, then a draft release published last)
+└── .github/workflows/         # ci.yml (every PR and push to main, weekly; mutants on PRs into main and weekly),
+                               #   release.yml (on a v* tag: checks and mutants, the zip smoke-tested, then a draft
+                               #   release published last)
 ```
 
 ## Debug
