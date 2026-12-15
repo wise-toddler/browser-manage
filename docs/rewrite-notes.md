@@ -825,9 +825,10 @@ Each fix has a test titled with its item (`[R6-PY-…]`, `[R6-ST-…]`, `[R6-P4]
 before it; behaviour an agent can see has a `mcp-server/tests/golden/CHANGES.md` row (owner sign-off pending). Decisions:
 
 1. PY-C1/E2: an `unknown` PR state is kept `UNKNOWN_TTL_S` (60 s, on the same wall clock as the other entries), so a
-   cleanup report's tab loop reuses its prefetch's answer; the report warns `PR status unknown for N tab(s): ...` after
-   any `no predictions` warning. test_prs.py keeps its old summary line ("unknown never") because README's test table
-   is generated from it: the line changes with README's next regeneration (WS-C).
+   cleanup report's tab loop reuses its prefetch's answer; the prefetch re-dates its unknown answers when it ends, so
+   one that outlasts the TTL (more than ~48 PRs on a hung gh) isn't asked again tab by tab. The report warns
+   `PR status unknown for N tab(s): ...` after any `no predictions` warning, counting only tabs with a PR number (gh is
+   never asked about `/pull/new/<branch>`).
 2. PY-C2: each call gets its own `ToolContext` copy (`dataclasses.replace`) with a `cancelled` Event, set when its
    task is cancelled or when `App.close()` runs at the end of the stdio session (`serve()`'s `finally`). Checked
    between `browser_batch` steps and between `browser_wait_for` slices (a 10-minute wait was the other loop of
@@ -839,7 +840,7 @@ before it; behaviour an agent can see has a `mcp-server/tests/golden/CHANGES.md`
    `HEARTBEAT_S` (`Host.until_heartbeat`): monotonic so a wall clock stepped back can't hold it off, wall so the first
    ping after wake still goes at once. `last_seen` stays wall time (clients compare it with theirs).
 4. PY-C4: `core/profiles.no_profile(active)` is the one no-profile text (transport/profiles.resolve uses it);
-   `browser_record start` without a profile answers it before anything starts.
+   `browser_record start` without a profile, or with a blank one, answers it before anything starts.
 5. PY-E1: console/network rows format odd fields as text (`_cell`: a JSON null is the column's default, `?` for a
    method) or a dash (`_size`/`_clock` need a finite number; a timestamp past the platform's range is dashes too).
 6. PY-E3: a reply the host can't decode is still skipped (H3), but when its body starts `{"id": "<id>"` (the extension
@@ -847,7 +848,9 @@ before it; behaviour an agent can see has a `mcp-server/tests/golden/CHANGES.md`
    retryable: false}}` for it, so its client is answered at once; one that decodes but can't be encoded again
    (RecursionError one level short of the limit) gets the same error from `Host.relay`.
 7. PY-S1 (ambiguity, kept per the spec's wording): the code-folder rule is in `_named_error`, so it applies to reads
-   (`browser_upload`) as well as writes: one policy, as before. v4.0.0 allowed both.
+   (`browser_upload`) as well as writes: one policy, as before. v4.0.0 allowed both. The `*.pth` suffix rule was
+   dropped after the cross-review (coordinator's call): Python runs a `.pth` only from a site folder, which the folder
+   rule refuses; elsewhere it is usually a PyTorch checkpoint.
 8. PY-S2: before the socket's owner check the client `lstat`s its folder: a real directory of this user with no group
    or other write bit (the host's 0700 run dir or `/tmp/tab-manager-<uid>`), else refused without connecting.
 9. PY-T3: `client.TIMED_OUT` is `Sentinel.TIMED_OUT`; `send_to` returns `Any | Literal[Sentinel.TIMED_OUT]` (the
@@ -857,14 +860,19 @@ before it; behaviour an agent can see has a `mcp-server/tests/golden/CHANGES.md`
     its own `TOOL_MODULES = catalog.MODULES`.
 11. ST-E3: `tools/actions.py` builds `ACTION_SCHEMA` as a constant and raises at import when a property that would go
     into the payload isn't a key of the contract's `action` payload (`stray_props`).
-12. F5/F7 race (coordinator finding): `write_out` opens the file's folder once (`files/policy.FOLDER_FLAGS`:
-    search-only where the OS has it, so a write-only drop box still works), checks it by inode up to the root through
-    `..` (`held_folder_error`: the guarded folders, F4 on what is open), then opens, replaces (random temp name + rename,
-    both relative to that fd) and unlinks only through it. Upload bytes the server reads for the in-page fallback go
-    through `RunDirFiles.read` (the real path's folder, the same check, `O_NOFOLLOW`). Left as is: the paths
-    `browser_upload` sends for CDP's `DOM.setFileInputFiles` are opened by the browser by name; the quarantine tag
-    (`xattr`) is set by path; hidden and code folders are matched by name on the path and its realpath, not on the
-    folder held (the held-folder walk compares identities only).
+12. F5/F7 race (coordinator finding, completed after the cross-review): `write_out` opens the file's folder once, from
+    `/` one part of its real path at a time with `O_NOFOLLOW` (`files/policy.FOLDER_FLAGS`: search-only where the OS
+    has it, so a write-only drop box still works; a part swapped for a link since the realpath is refused), runs the
+    name checks (`named_error`: hidden, code folders, guarded dirs by name) on that real path and the inode walk up
+    through `..` (`held_folder_error`, F4 on what is open), then opens, replaces (random temp name + rename, both
+    relative to that fd) and unlinks only through it. A path ending in `/` keeps v4.0.0's texts (the slash stays on the
+    name opened). Upload bytes the server reads for the in-page fallback go through `RunDirFiles.read`: the whole
+    policy again on the real path read (a link re-pointed after the check), the same folder open, `O_NOFOLLOW`. Left as
+    is: the paths `browser_upload` sends for CDP's `DOM.setFileInputFiles` are opened by the browser by name. Risk 3
+    (no change): the quarantine tag (`xattr`) is set by path after the write through the fd, so a folder swapped in that
+    moment leaves the file untagged (F8) and may tag a file of the same name in the new target. Risk 4 (no change): the
+    `..` walk needs search permission on every real ancestor, so a folder mounted under a parent this user can't search
+    (a bind mount, a container) now fails with EACCES where v4.0.0 wrote.
 13. Recordings: `Recordings.start` swaps under its lock and returns the recording it replaced; `_start` deletes that
     one's frame folder (two starts of one tab at once left the loser's folder behind, unpruned and missed by
     `discard_all`).
