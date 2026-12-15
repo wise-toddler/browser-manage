@@ -34,6 +34,7 @@ import fakes  # noqa: E402
 import golden  # noqa: E402
 from fake_net import CLOSE, HANG, RESET, FakeNet, chunks, endless, raw, reply  # noqa: E402
 
+from browser_manage.core import profiles as core_profiles  # noqa: E402
 from browser_manage.core.reply import ExtFailure, Ok, from_wire  # noqa: E402
 from browser_manage.shared import contract as C  # noqa: E402
 from browser_manage.transport import budget, client, profiles  # noqa: E402
@@ -244,6 +245,20 @@ def check_match_order() -> None:
     assert {x.path for x in net.exchanges} == {a["sock"], b["sock"], d["sock"]}
     assert profiles.label(a) == "work (edge-a1)" and profiles.label(b) == "chrome-work9", (profiles.label(a), profiles.label(b))
     print("PASS [TR1] popup name, then exact key, then key part; labels 'name (key)' or the key")
+
+
+def check_exact_key_beats_containing() -> None:
+    """[TR1] [R6-P4] an exact key beats a key that contains it: edge-a names edge-a, not edge-ab too (the server's and the tools' match)."""
+    a, ab = entry("a", None), entry("ab", None)
+    clock, net, c = world([a, ab])
+    for want, asked in ((a, "edge-a"), (a, " EDGE-A "), (ab, "edge-ab")):
+        net.hosts.clear()
+        net.host(want["sock"], {"getTabs": [{"via": key(want)}]})
+        same(call(c, "getTabs", profile=asked), Ok({"via": key(want)}))
+    same(call(c, "getTabs", profile="edge"), failure(f"Profile 'edge' matches several: {[label(a), label(ab)]}; pass a full key or popup name"))
+    # The tools resolve a profile argument with the same function (core/profiles.py: record keys, search_all_tabs)
+    assert core_profiles.match("edge-a", [ab, a]) == [a] and core_profiles.match("dge-a", [ab, a]) == [ab, a]
+    print("PASS [TR1] [R6-P4] an exact key wins over a longer key holding it (edge-a vs edge-ab); a part of both stays ambiguous")
 
 
 def check_wrong_typed_entries() -> None:
@@ -684,7 +699,7 @@ def check_skew_hint() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_wrong_typed_entries, check_corrupt_registry,
+    checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_wrong_typed_entries, check_corrupt_registry,
               check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner,
               check_request_too_large, check_one_deadline, check_reply_still_arriving, check_newline_in_chunks, check_os_errors,
               check_bad_replies, check_wire_goldens, check_unsafe_never_resent, check_safe_unless_clear,
