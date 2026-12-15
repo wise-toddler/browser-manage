@@ -72,14 +72,15 @@ async function initTracking() {
 
 /**
  * A stored entry with what events recorded while the load kept failing (live: the entry they made then): the stored
- * history, their activations, focus and redirects added on top, their running focus and domain (the tab's now).
+ * history, their activations, focus and redirects added on top, their running focus, and their domain when they knew
+ * one (a navigation's; an activation's fresh entry has none, and the stored one stays).
  * @param {Entry} stored
  * @param {Entry} live
  * @returns {Entry}
  */
 function merged(stored, live) {
   /** @type {Entry} */
-  const out = { ...stored, focusStartedAt: live.focusStartedAt, domain: live.domain };
+  const out = { ...stored, focusStartedAt: live.focusStartedAt, domain: live.domain || stored.domain };
   for (const k of ADDED_UP) out[k] = count(stored[k]) + count(live[k]);
   out.lastVisitedAt = Math.max(count(stored.lastVisitedAt), count(live.lastVisitedAt));
   out.activationTimestamps = [...(stored.activationTimestamps || []), ...(live.activationTimestamps || [])]

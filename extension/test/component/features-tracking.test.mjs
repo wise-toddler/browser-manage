@@ -7,7 +7,8 @@
 // The worker here starts with storage.local reads held (fake.hold), so events can arrive "before the load"; the
 // other-session case starts a worker of its own in a child (features-tracking-child.mjs), and so do the loads that fail
 // or are slow (features-tracking-load-child.mjs): a failed load is tried again and never followed by a write that
-// would replace the stored history [R6-JS-1], and a report asked for while the load runs waits for it [R6-JS-2].
+// would replace the stored history [R6-JS-1] (a tab activated meanwhile keeps its stored domain [R7-J-1]), and a report
+// asked for while the load runs waits for it [R6-JS-2].
 import assert from 'node:assert';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
@@ -205,6 +206,15 @@ await check('[R6-JS-1] [TK2] tabs activated while the load keeps failing keep th
   assert.deepStrictEqual([stored[2].activationCount, stored[3].activationCount, stored[1].activationCount], [10, 10, 9]);
   assert.ok(stored[2].totalFocusMs > HISTORY[2].totalFocusMs, `2's focus while it failed was lost: ${text(stored[2])}`);
   assert.strictEqual(stored[2].createdAt, HISTORY[2].createdAt, 'the stored entry was replaced');
+});
+
+await check('[R7-J-1] [TK2] tabs activated while the load kept failing keep their stored domain once it loads, so a '
+  + 'close is logged on it', async () => {
+  const { stored, decisions, statsDomains } = loadScenario({ mode: 'activate', activate: 2, after: [3], recover: true,
+    close: [2], world: historyWorld({ 'storage.local.get': 'IO error: storage busy' }) });
+  assert.deepStrictEqual([1, 2, 3].map(id => stored?.[id]?.domain), ['a.com', 'b.com', 'c.com'], text(stored));
+  assert.deepStrictEqual(decisions, ['b.com'], 'the close logged no decision (an empty domain is not trackable)');
+  assert.deepStrictEqual(statsDomains, ['b.com']);
 });
 
 await check('[R6-JS-1] while storage keeps failing, tab events don\'t start a load each: the retries back off', async () => {
