@@ -118,7 +118,9 @@ def _start(args: Args, ctx: ToolContext, key: tuple[str, int]) -> Content:
         frames_dir = ctx.files.new_tmp_dir(f"{REC_PREFIX}{tab_id}-p{ctx.files.pid}-")
     except OSError as e:
         return fail(f"Error: couldn't create a folder for the frames in {ctx.files.run_dir}: {e.strerror or e}")
-    ctx.recordings.start(key, Recording(True, ctx.clock.time(), frames_dir))
+    if (replaced := ctx.recordings.start(key, Recording(True, ctx.clock.time(), frames_dir))):
+        # A start of the same tab that ran at the same time (after the discard above): its folder would never be pruned
+        ctx.files.release(replaced.dir)
     shot = screenshot(ctx, ShotRequest(tab_id, profile, label="start"))
     n = ctx.recordings.frame_count(key)
     # A failed first screenshot doesn't fail the start: its error is shown, the recording runs
