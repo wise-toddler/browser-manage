@@ -25,8 +25,14 @@ const PAGE_JS = join(ROOT, 'extension', 'src', 'gen', 'page.js');
 const READY_MS = 15000, FLUSH_MS = 10000, POLL_MS = 50, PARENT_POLL_MS = 2000;
 // How often the helper takes the pages' coverage on its own (a page navigating by itself loses what ran before)
 const TAKE_EVERY_MS = 1000;
+// A take never holds a test up: a page mid-navigation answers takePreciseCoverage only once it loads, so a take that
+// isn't back in TAKE_MS is given up (coverage is report-only; that page's counts since the last take are lost)
+const TAKE_MS = 2000;
 
 // ---------- the test process's side ----------
+
+/** p, or a rejection once ms pass first */
+const within = (p, ms) => Promise.race([p, new Promise((_, rej) => { setTimeout(() => rej(new Error(`no answer in ${ms}ms`)), ms); })]);
 
 // Start the helper on Chrome's DevTools endpoint; resolves once it has attached to the pages open now:
 // { take(), flush() }. take() (awaited before a navigation the bridge makes) has the helper fold what ran so far into its
@@ -56,7 +62,7 @@ export async function startPageCoverage(wsUrl, outFile) {
       const id = String(++seq);
       return new Promise(res => {
         const done = () => { acks.delete(id); clearTimeout(timer); res(); };
-        const timer = setTimeout(done, READY_MS);
+        const timer = setTimeout(done, TAKE_MS);
         acks.set(id, done);
         helper.stdin.write(`take ${id}\n`);
       });
@@ -164,7 +170,7 @@ async function helper(wsUrl, outFile, parentPid) {
   let taking = Promise.resolve();
   const take = () => (taking = taking.then(async () => {
     for (const s of [...sessions]) {
-      try { fold((await send('Profiler.takePreciseCoverage', {}, s)).result, known, acc); } catch {} // swallow: page gone
+      try { fold((await within(send('Profiler.takePreciseCoverage', {}, s), TAKE_MS)).result, known, acc); } catch {} // swallow: page gone or busy
     }
   }));
   // On request (before a navigation the test makes: the document's coverage goes with it), and every TAKE_EVERY_MS for
