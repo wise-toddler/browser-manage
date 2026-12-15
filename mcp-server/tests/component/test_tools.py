@@ -446,10 +446,14 @@ def check_download_folder_names() -> None:
                               ("attachment; filename=Conftest.PY", "text/plain", "Conftest.PY.download"),
                               ('attachment; filename="tool"', "text/x-python", "tool.py.download"),
                               ('attachment; filename="run.command"', "text/plain", "run.command.download"),
+                              ('attachment; filename="utils.ts"', "text/plain", "utils.ts.download"),
+                              ('attachment; filename="App.JSX"', "text/plain", "App.JSX.download"),
+                              ('attachment; filename="init.lua"', "text/plain", "init.lua.download"),
                               ('attachment; filename="data.csv"', "text/csv", "data.csv")):
         content, failed = downloaded(d, given, mime)
         assert not failed and json.loads(content[0])["path"] == os.path.join(d, want), (given, content)
-    assert sorted(os.listdir(d)) == sorted(["json.py.download", "Conftest.PY.download", "tool.py.download", "run.command.download", "data.csv"])
+    assert sorted(os.listdir(d)) == sorted(["json.py.download", "Conftest.PY.download", "tool.py.download", "run.command.download", "utils.ts.download",
+                                            "App.JSX.download", "init.lua.download", "data.csv"])
     with open(os.path.join(d, "conftest.txt"), "w", encoding="utf-8") as f:
         f.write("mine\n")
     for overwrite in (False, True):

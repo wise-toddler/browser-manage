@@ -45,10 +45,13 @@ BODY_SHOWN = 300
 SHOWN = 200
 TARGETS: tuple[Literal["url", "selector", "ref", "text"], ...] = ("url", "selector", "ref", "text")
 # Extensions an interpreter or the OS runs or loads by name: a page's bytes saved under one in a folder beside other
-# code (json.py next to a script that does `import json`, conftest.py, a LaunchAgents .plist) would run as code. In a
-# download into a folder the server picks the name, so such a name gets CODE_SUFFIX appended, as Safari does
-CODE_EXTS = (".py", ".pyc", ".pyo", ".pyw", ".pyd", ".pth", ".js", ".mjs", ".cjs", ".node", ".sh", ".bash", ".zsh",
-             ".command", ".tool", ".rb", ".pl", ".pm", ".so", ".dylib", ".plist")
+# code (json.py next to a script that does `import json`, conftest.py, a LaunchAgents .plist; utils.ts that Bun, tsx
+# or Deno resolve for an import without an extension; ./?.lua on Lua's default package.path) would run as code. In a
+# download into a folder the server picks the name, so such a name gets CODE_SUFFIX appended, as Safari does. Names
+# tools run with no extension (Makefile, Rakefile) are not covered
+CODE_EXTS = (".py", ".pyc", ".pyo", ".pyw", ".pyd", ".pth", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts",
+             ".cts", ".node", ".sh", ".bash", ".zsh", ".command", ".tool", ".rb", ".pl", ".pm", ".lua", ".so", ".dylib",
+             ".plist")
 CODE_SUFFIX = ".download"
 
 
