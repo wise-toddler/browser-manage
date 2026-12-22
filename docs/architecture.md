@@ -683,6 +683,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M50 | sign-off: any Approved cell that isn't empty or pending passes | M51 | release.yml: the golden sign-off step (M51a) or the mutation gate (M51b) checks nothing |
 | M52 | tracking: a report's load after an outage leaves the old retry armed (M52a), or two reports at once each merge the history (M52b) | M53 | mutate.py: a survivor is reported KILLED |
 | M60 | capture: the size limits' dpr read in the page's own world | M61 | capture: a tile's CSS size uncapped at a dpr below 1 |
+| M62 | download: a redirect off the allowlist gives its body back | M63 | page: a web component's own shadow content on top counts as covering it |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
 equivalent, with the reason. A new mutant takes the next free number (M41); IDs never reuse an invariant's (C1, C2…).

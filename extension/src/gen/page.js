@@ -531,6 +531,8 @@ export function selectorCenter(sel) {
     };
     return all.map(x => [score(x), x]).sort((a, b) => b[0] - a[0])[0][1];
   };
+  // e's parent, across an open shadow root to its host; null above <html>
+  const parentAcross = e => e.parentElement ?? e.getRootNode().host ?? null;
   // The element at x,y, followed into open shadow roots
   const deepPoint = (x, y) => {
     let top = document.elementFromPoint(x, y);
@@ -556,7 +558,10 @@ export function selectorCenter(sel) {
   // What a real click at that point would hit (through open shadow roots): the caller refuses to click when it's
   // something else covering the target, or nothing because the target is off-screen
   const top = deepPoint(x, y);
-  return {x, y, onTop: !!top && (top === e || e.contains(top)), top: top ? topName(top) : 'nothing (off-screen)'};
+  // Across open shadow roots (contains stops at one): a web component's own content on top is the component on top
+  let at = top;
+  while (at && at !== e) at = parentAcross(at);
+  return {x, y, onTop: !!at, top: top ? topName(top) : 'nothing (off-screen)'};
 }
 
 // What a real click at x,y will hit in this tab's own layout (the hidden-tab click's `hit`): tag, data-testid and
