@@ -194,6 +194,21 @@ await check('[R8-R1] [CP1] under a set_viewport dpr below 1 the limits are devic
   }, { 'Page.getLayoutMetrics': layout(30000, 8000) });
 });
 
+await check('[R8-B2] [CP1] in a zoomed-out tab (dpr below 1, no override) a crop past the viewport counts dpr as 1; one inside it doesn\'t', async () => {
+  const box = { x: 0, y: 0, width: MAX_SIDE_PX + 1, height: 100, sx: 0, sy: 0, inView: false };
+  await withPage({ viewportInfo: viewport(0.25), cropBox: box }, async () => {
+    for (const tabId of [5, 6]) {
+      const i = fake.log.length;
+      assert.strictEqual(text(await call('screenshot', { tabId, selector: '#big' })), text({ error: oversize(MAX_SIDE_PX + 1, 100) }));
+      assert.strictEqual(captures(i), 0, `tab ${tabId}`);
+    }
+  });
+  await withPage({ viewportInfo: viewport(0.25), cropBox: { ...box, inView: true } }, async () => {
+    const r = await call('screenshot', { tabId: 5, selector: '#big' });
+    assert.strictEqual(typeof r.data, 'string', text(r).slice(0, 300));
+  });
+});
+
 // The scroll save/restore of one call: [saves, restores, restore after the last capture and the save]
 function scrollSteps(i) {
   const steps = fake.log.slice(i).filter(e => e.fn === 'saveScroll' || e.fn === 'restoreScroll' || e.method === 'Page.captureScreenshot')

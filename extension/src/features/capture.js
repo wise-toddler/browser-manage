@@ -241,7 +241,7 @@ async function onScreenFirst(tabId, vis, shot) {
 async function cropArea(cmd, shot, scroll) {
   const b = await evalValue(cmd, pageCall(cropBox, shot.selector || null, shot.clip, scroll));
   if (!b.error) {
-    const big = oversize(b.width, b.height, shot.dpr);
+    const big = oversize(b.width, b.height, b.inView ? shot.dpr : shot.beyondDpr);
     return big ? fail(big) : b;
   }
   if (b.error === 'not found') return fail(shot.notFound);

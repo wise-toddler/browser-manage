@@ -1136,6 +1136,17 @@
    "tests": [
     "extension/test/component/features-capture.test.mjs"
    ]
+  },
+  {
+   "id": "M67",
+   "row": "capture: a zoomed-out tab's crop past the viewport counts its dpr below 1",
+   "file": "extension/src/features/capture.js",
+   "find": "b.inView ? shot.dpr : shot.beyondDpr",
+   "replace": "shot.dpr",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-capture.test.mjs"
+   ]
   }
  ],
  "removed": [
