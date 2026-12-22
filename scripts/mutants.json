@@ -885,7 +885,7 @@
    ]
   },
   {
-   "id": "M41",
+   "id": "M45",
    "row": "results: a lone surrogate reaches the MCP writer",
    "file": "mcp-server/browser_manage/core/results.py",
    "find": "text=s.encode(\"utf-16-le\", \"surrogatepass\").decode(\"utf-16-le\", \"replace\"))",
@@ -896,7 +896,7 @@
    ]
   },
   {
-   "id": "M42",
+   "id": "M46",
    "row": "store: a failed first open removes the old file",
    "file": "mcp-server/browser_manage/files/store.py",
    "find": "    existed = True\n    try:",
