@@ -901,6 +901,13 @@
    "file": "mcp-server/browser_manage/files/store.py",
    "find": "    existed = True\n    try:",
    "replace": "    existed = False\n    try:",
+   "more": [
+    {
+     "file": "mcp-server/browser_manage/files/store.py",
+     "find": "            fd = os.open(at.name, flags, dir_fd=at.folder)",
+     "replace": "            existed = True\n            fd = os.open(at.name, flags, dir_fd=at.folder)"
+    }
+   ],
    "target": "py",
    "tests": [
     "mcp-server/tests/unit/test_store.py"
