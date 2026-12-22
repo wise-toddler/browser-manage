@@ -375,7 +375,7 @@ the server (§1.2). Host `main()`: umask 077, private run dir or exit 1 with std
 ### 2.3 Server (`mcp-server/browser_manage/`)
 | Module (from) | API | Invariants |
 |---|---|---|
-| `core/results.py` (tools/results.py) | `Content`, `Failed`, `text`, `as_json`, `fail(message, fields)` | **R1** `fail` puts `Error: …` first, then non-`error` fields as one JSON line (BASE) |
+| `core/results.py` (tools/results.py) | `Content`, `Failed`, `text`, `as_json`, `fail(message, fields)` | **R1** `fail` puts `Error: …` first, then non-`error` fields as one JSON line (BASE); **R2** every text block goes through `text`, which makes a lone UTF-16 surrogate U+FFFD (the MCP writer can't encode one, and its error ends the server) |
 | `core/numbers.py` | `clamp(v, lo, hi, default)` — the only clamp (7 inline copies in BASE); `clamp_float`; `is_finite` (a finite int or float, no bool: a TypeGuard) | layout test: no `min(max(` in `tools/` |
 | `core/clock.py` | `Clock` protocol (`monotonic`, `time`, `sleep`), `SYSTEM` | only module importing `time` for those |
 | `core/profiles.py` | `key`, `label`, `match`, `no_profile(active)` (the one no-profile text) | `transport/profiles.py` and `browser_record` use them, no copies |
@@ -660,6 +660,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M35 | download into a folder: a server's code extension kept (M35a); the check for an existing file dropped (M35b) | M38 | policy: `__pycache__` is no code folder |
 | M36 | context: a cancelled call's next extension call is still sent | M39 | args: a shell's `'1'` no longer coerces to true |
 | M37 | prs: a PR URL on any host makes a PR tab | M40 | actions: the import-time guard lets through a payload key no schema property sends |
+| M41 | results: a lone surrogate reaches the MCP writer | | |
 | R7J1 | tracking: an activation during a failed load empties the tab's stored domain | R7M6 | capture: two offscreen captures of a tab interleave their scroll save |
 | R7J2 | download: any timed-out text ends a page-mode download | R7M9 | download: an HTTP error body is read whole to quote it |
 | R7J3 | tracking: reports answer from partial state while the load fails | R7M10 | debug: a one-shot whose tab closed answers superseded |

@@ -4,6 +4,11 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (the release workflow checks
 the tag matches the manifest and the version has a section here).
 
+## Unreleased
+
+- Server: a lone UTF-16 surrogate in a tool's answer (half an emoji, where the extension cut a long `raw=true` result,
+  a response body or an alert's text) is sent as U+FFFD; it ended the MCP server.
+
 ## 4.0.2 (2026-12-16)
 
 - Extension: the reports built on tab tracking (`browser_tab_report` activity, stale and predictions,
