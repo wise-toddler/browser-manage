@@ -418,7 +418,7 @@ The invariants of the rows marked (below), one a line:
   same way (the whole policy again on the real path read)
 - **F6** refuse non-regular, hard-linked, pre-existing executable (not new files: FAT)
 - **F7** 0600; overwrite via a random temp name + rename, both through the folder held open; a created file never stays
-  behind on failure
+  behind on failure, and only a file this call created is removed (a failed first open leaves the old one)
 - **F8** quarantine xattr on darwin
 - **F9** prune never deletes another live server's recording; it removes an overwrite's temp file a crash left in the
   run dir (`.tab-manager-<hex>.tmp`) once older than the TTL
@@ -660,7 +660,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M35 | download into a folder: a server's code extension kept (M35a); the check for an existing file dropped (M35b) | M38 | policy: `__pycache__` is no code folder |
 | M36 | context: a cancelled call's next extension call is still sent | M39 | args: a shell's `'1'` no longer coerces to true |
 | M37 | prs: a PR URL on any host makes a PR tab | M40 | actions: the import-time guard lets through a payload key no schema property sends |
-| M41 | results: a lone surrogate reaches the MCP writer | | |
+| M41 | results: a lone surrogate reaches the MCP writer | M42 | store: a failed first open removes the old file |
 | R7J1 | tracking: an activation during a failed load empties the tab's stored domain | R7M6 | capture: two offscreen captures of a tab interleave their scroll save |
 | R7J2 | download: any timed-out text ends a page-mode download | R7M9 | download: an HTTP error body is read whole to quote it |
 | R7J3 | tracking: reports answer from partial state while the load fails | R7M10 | debug: a one-shot whose tab closed answers superseded |

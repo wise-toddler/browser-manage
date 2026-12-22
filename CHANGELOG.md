@@ -8,6 +8,8 @@ the tag matches the manifest and the version has a section here).
 
 - Server: a lone UTF-16 surrogate in a tool's answer (half an emoji, where the extension cut a long `raw=true` result,
   a response body or an alert's text) is sent as U+FFFD; it ended the MCP server.
+  A write with `overwrite=true` whose first open fails (out of file descriptors, an I/O error) leaves the old file; it
+  was deleted.
 
 ## 4.0.2 (2026-12-16)
 

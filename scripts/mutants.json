@@ -894,6 +894,17 @@
    "tests": [
     "mcp-server/tests/unit/test_core.py"
    ]
+  },
+  {
+   "id": "M42",
+   "row": "store: a failed first open removes the old file",
+   "file": "mcp-server/browser_manage/files/store.py",
+   "find": "    existed = True\n    try:",
+   "replace": "    existed = False\n    try:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_store.py"
+   ]
   }
  ],
  "removed": [
