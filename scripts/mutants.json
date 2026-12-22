@@ -1070,6 +1070,17 @@
    "tests": [
     "extension/test/component/features-capture.test.mjs"
    ]
+  },
+  {
+   "id": "M62",
+   "row": "download: extension mode gives back a body from a host off the allowlist that a redirect led to",
+   "file": "extension/src/features/download.js",
+   "find": "  const refused = await notAllowed(new URL(r.url || url));",
+   "replace": "  const refused = await notAllowed(new URL(url));",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-download.test.mjs"
+   ]
   }
  ],
  "removed": [
