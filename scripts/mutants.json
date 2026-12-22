@@ -828,6 +828,28 @@
    "tests": [
     "mcp-server/tests/unit/test_signoff.py"
    ]
+  },
+  {
+   "id": "R8P3a",
+   "row": "release.yml: the golden sign-off step checks nothing",
+   "file": ".github/workflows/release.yml",
+   "find": "run: python3 scripts/check_signoff.py \"$CHANGES\"",
+   "replace": "run: true",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
+   "id": "R8P3b",
+   "row": "release.yml: the mutation gate only checks the mutants' texts",
+   "file": ".github/workflows/release.yml",
+   "find": "run: python3 scripts/mutate.py\n",
+   "replace": "run: python3 scripts/mutate.py --check\n",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
   }
  ],
  "removed": [

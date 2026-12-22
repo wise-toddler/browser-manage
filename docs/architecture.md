@@ -666,10 +666,11 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | R7J5 | handles: a name reads Object.prototype members | R7M11 | worker: any sender's runtime message runs as the popup |
 | R7M3 | worker: every start re-creates the checkpoint alarm | R7M18 | store: a write caches over a change made meanwhile |
 | R7S5 | page.mjs: a helper named only on a `//` line passes silently | R7T3 | page: a modified Enter submits the form on the DOM path |
+| R8P2 | sign-off: any Approved cell that isn't empty or pending passes | R8P3 | release.yml: the golden sign-off step (R8P3a) or the mutation gate (R8P3b) checks nothing |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
 equivalent, with the reason. A new mutant takes the next free number (M41); IDs never reuse an invariant's (C1, C2…).
-Round 7's extension mutants are named after the rescore item each guards (`R7J1` for J-1, `R7M6` for md6, …).
+Round 7's extension mutants are named after the rescore item each guards (`R7J1` for J-1, `R7M6` for md6, …), and so are round 8's (`R8P2` for P-2, `R8T1` for T-1).
 A mutant that survives blocks the merge; an equivalent mutant is removed from the list with a one-line reason.
 
 ### 4.8 BASE's suite
