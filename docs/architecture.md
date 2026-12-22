@@ -663,7 +663,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M37 | prs: a PR URL on any host makes a PR tab | M40 | actions: the import-time guard lets through a payload key no schema property sends |
 | M45 | results: a lone surrogate reaches the MCP writer | M46 | store: a failed first open removes the old file |
 | M47 | sheets: a cancel before Enter leaves the editor open | M48 | download: a charset that only raises UnicodeError ends the download |
-| M49 | registry: a huge `last_seen` (M49a) or pid (M49b) raises on every call | | |
+| M49 | registry: a huge `last_seen` (M49a) or pid (M49b) raises on every call | M49c | client: a reply nested past json's limit raises RecursionError |
 | R7J1 | tracking: an activation during a failed load empties the tab's stored domain | R7M6 | capture: two offscreen captures of a tab interleave their scroll save |
 | R7J2 | download: any timed-out text ends a page-mode download | R7M9 | download: an HTTP error body is read whole to quote it |
 | R7J3 | tracking: reports answer from partial state while the load fails | R7M10 | debug: a one-shot whose tab closed answers superseded |

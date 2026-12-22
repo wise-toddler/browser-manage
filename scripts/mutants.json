@@ -956,6 +956,17 @@
    "tests": [
     "mcp-server/tests/unit/test_transport.py"
    ]
+  },
+  {
+   "id": "M49c",
+   "row": "client: a reply nested past json's limit raises RecursionError",
+   "file": "mcp-server/browser_manage/transport/client.py",
+   "find": "    except (ValueError, RecursionError) as e:",
+   "replace": "    except ValueError as e:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_transport.py"
+   ]
   }
  ],
  "removed": [
