@@ -1,6 +1,6 @@
 // In-page functions behind browser_action's input (actions.js) and download's text target (download.js)
 import { deepActive, isEditable, pick, shadowRoots } from './lib/dom.js';
-import { parentAcross } from './lib/geometry.js';
+import { MAX_CLIMB, lineage, parentOf } from './lib/geometry.js';
 import { deepPoint, domClick, domKey, domScroll, domTarget, domType, missedClick, topName } from './lib/input.js';
 import { normText, textClickTarget } from './lib/text.js';
 
@@ -61,9 +61,7 @@ export function selectorCenter(sel) {
   // something else covering the target, or nothing because the target is off-screen
   const top = deepPoint(x, y);
   // Across open shadow roots (contains stops at one): a web component's own content on top is the component on top
-  let at = top;
-  while (at && at !== e) at = parentAcross(at);
-  return {x, y, onTop: !!at, top: top ? topName(top) : 'nothing (off-screen)'};
+  return {x, y, onTop: lineage(top).includes(e), top: top ? topName(top) : 'nothing (off-screen)'};
 }
 
 // What a real click at x,y will hit in this tab's own layout (the hidden-tab click's `hit`): tag, data-testid and
@@ -88,7 +86,7 @@ export function markEditor() {
   const a = deepActive();
   if (!a) return false;
   let root = a;
-  for (let e = a; e; e = e.parentElement) if (e.isContentEditable) root = e;
+  for (let e = a, up = 0; e && up < MAX_CLIMB; e = parentOf(e), up++) if (e.isContentEditable) root = e;
   root.setAttribute('data-bm-typing', '1');
   return true;
 }

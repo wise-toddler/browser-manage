@@ -44,14 +44,29 @@ export function cropBox(sel, clip, scroll) {
     }
     return roots;
   };
-  // e's parent, across an open shadow root to its host; null above <html>
-  const parentAcross = e => e.parentElement ?? e.getRootNode().host ?? null;
+  // The most elements a climb visits: only a page that replaced the DOM's own getters gets that far
+  const MAX_CLIMB = 10000;
+  // e's parent element by the DOM's own getter: a form's named fields shadow its properties, so with <input
+  // name="parentElement"> in it form.parentElement is that input, whose parent is the form, and a climb never ends
+  const parentOf = e => Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get.call(e);
+  // e and its ancestors, nearest first, across open shadow roots to their hosts, up to <html>
+  const lineage = e => {
+    const rootOf = Node.prototype.getRootNode;
+    const out = [];
+    for (let at = e; at && out.length < MAX_CLIMB;) {
+      out.push(at);
+      const root = rootOf.call(at);
+      at = parentOf(at) ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    return out;
+  };
   // Whether a box overflows (it can scroll)
   const overflows = e => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
   // Whether a scrolling (or clipping) ancestor of e hides part of it (across open shadow roots)
   const scrollClipped = e => {
     const b = e.getBoundingClientRect();
-    for (let p = parentAcross(e); p && p !== document.body && p !== document.documentElement; p = parentAcross(p)) {
+    for (const p of lineage(e).slice(1)) {
+      if (p === document.body || p === document.documentElement) break;
       const cs = getComputedStyle(p);
       if (!/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) continue;
       const pb = p.getBoundingClientRect();
@@ -69,7 +84,7 @@ export function cropBox(sel, clip, scroll) {
   const scrollsTold = e => {
     const { body, documentElement: root } = document;
     const boxes = [];
-    if (e) for (let p = parentAcross(e); p; p = parentAcross(p)) boxes.push(p);
+    if (e) boxes.push(...lineage(e).slice(1));
     else for (const r of shadowRoots()) boxes.push(...r.querySelectorAll('*'));
     for (const b of boxes) if (b !== body && b !== root && overflows(b)) b.dispatchEvent(new Event('scroll'));
     document.dispatchEvent(new Event('scroll', { bubbles: true }));
@@ -531,8 +546,22 @@ export function selectorCenter(sel) {
     };
     return all.map(x => [score(x), x]).sort((a, b) => b[0] - a[0])[0][1];
   };
-  // e's parent, across an open shadow root to its host; null above <html>
-  const parentAcross = e => e.parentElement ?? e.getRootNode().host ?? null;
+  // The most elements a climb visits: only a page that replaced the DOM's own getters gets that far
+  const MAX_CLIMB = 10000;
+  // e's parent element by the DOM's own getter: a form's named fields shadow its properties, so with <input
+  // name="parentElement"> in it form.parentElement is that input, whose parent is the form, and a climb never ends
+  const parentOf = e => Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get.call(e);
+  // e and its ancestors, nearest first, across open shadow roots to their hosts, up to <html>
+  const lineage = e => {
+    const rootOf = Node.prototype.getRootNode;
+    const out = [];
+    for (let at = e; at && out.length < MAX_CLIMB;) {
+      out.push(at);
+      const root = rootOf.call(at);
+      at = parentOf(at) ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    return out;
+  };
   // The element at x,y, followed into open shadow roots
   const deepPoint = (x, y) => {
     let top = document.elementFromPoint(x, y);
@@ -559,9 +588,7 @@ export function selectorCenter(sel) {
   // something else covering the target, or nothing because the target is off-screen
   const top = deepPoint(x, y);
   // Across open shadow roots (contains stops at one): a web component's own content on top is the component on top
-  let at = top;
-  while (at && at !== e) at = parentAcross(at);
-  return {x, y, onTop: !!at, top: top ? topName(top) : 'nothing (off-screen)'};
+  return {x, y, onTop: lineage(top).includes(e), top: top ? topName(top) : 'nothing (off-screen)'};
 }
 
 // What a real click at x,y will hit in this tab's own layout (the hidden-tab click's `hit`): tag, data-testid and
@@ -600,12 +627,17 @@ export function markEditor() {
     while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
     return a;
   };
+  // The most elements a climb visits: only a page that replaced the DOM's own getters gets that far
+  const MAX_CLIMB = 10000;
+  // e's parent element by the DOM's own getter: a form's named fields shadow its properties, so with <input
+  // name="parentElement"> in it form.parentElement is that input, whose parent is the form, and a climb never ends
+  const parentOf = e => Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get.call(e);
   // end of shared helpers
   document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
   const a = deepActive();
   if (!a) return false;
   let root = a;
-  for (let e = a; e; e = e.parentElement) if (e.isContentEditable) root = e;
+  for (let e = a, up = 0; e && up < MAX_CLIMB; e = parentOf(e), up++) if (e.isContentEditable) root = e;
   root.setAttribute('data-bm-typing', '1');
   return true;
 }

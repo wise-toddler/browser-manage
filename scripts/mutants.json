@@ -1085,9 +1085,9 @@
   {
    "id": "M63",
    "row": "page: a web component with its own shadow content on top counts as covered",
-   "file": "extension/page-src/input.js",
-   "find": "  while (at && at !== e) at = parentAcross(at);",
-   "replace": "  while (at && at !== e) at = at.parentElement;",
+   "file": "extension/page-src/lib/geometry.js",
+   "find": "    at = parentOf(at) ?? (root instanceof ShadowRoot ? root.host : null);",
+   "replace": "    at = parentOf(at);",
    "target": "chrome",
    "tests": [
     "extension/test/chrome/page_fns.test.mjs"
@@ -1102,6 +1102,17 @@
    "target": "js",
    "tests": [
     "extension/test/component/services-visible.test.mjs"
+   ]
+  },
+  {
+   "id": "M65",
+   "row": "page: a climb reads parentElement off the element, where a form's field of that name shadows it",
+   "file": "extension/page-src/lib/geometry.js",
+   "find": "Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get.call(e);",
+   "replace": "e.parentElement;",
+   "target": "chrome",
+   "tests": [
+    "extension/test/chrome/page_fns.test.mjs"
    ]
   }
  ],

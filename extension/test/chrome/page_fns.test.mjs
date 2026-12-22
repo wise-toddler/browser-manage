@@ -453,6 +453,26 @@ try {
       await page.eval('document.getElementById("wc").remove(); 1');
     }
   });
+  await check('[R8-B1] a form whose field is named parentElement never traps a climb: hit test, crop box, typing mark; nor '
+    + 'does a page that replaced the getter', async () => {
+    await page.eval(`document.body.insertAdjacentHTML('beforeend', '<div id="clob" style="position:fixed;top:0;left:0;z-index:9;width:200px">'
+      + '<form style="height:60px;background:#eee"><input name="parentElement" id="cf" style="width:20px"></form></div>'
+      + '<div id="under" style="position:fixed;top:0;left:0;width:200px;height:60px">under</div>'); 1`);
+    try {
+      assert.strictEqual((await call('selectorCenter', '#clob')).onTop, true, 'the form is the target\'s own content');
+      assert.strictEqual((await call('selectorCenter', '#under')).onTop, false, 'the form covers it');
+      assert.strictEqual((await call('cropBox', '#cf', null, true)).width > 0, true);
+      await page.eval('document.getElementById("cf").focus(); 1');
+      assert.strictEqual(await call('markEditor'), true);
+      await call('clearEditorMark');
+      await page.eval(`window.realParent = Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement');
+        Object.defineProperty(Node.prototype, 'parentElement', { configurable: true, get() { return this; } }); 1`);
+      assert.strictEqual((await call('selectorCenter', '#under')).onTop, false);
+    } finally {
+      await page.eval(`if (window.realParent) Object.defineProperty(Node.prototype, 'parentElement', window.realParent);
+        document.getElementById('clob').remove(); document.getElementById('under').remove(); 1`);
+    }
+  });
   await check('[PV3] no page function wrote to the page\'s console', () => {
     assert.deepStrictEqual(consoleCalls, []);
   });
