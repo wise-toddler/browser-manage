@@ -61,7 +61,9 @@ export function selectorCenter(sel) {
   // something else covering the target, or nothing because the target is off-screen
   const top = deepPoint(x, y);
   // Across open shadow roots (contains stops at one): a web component's own content on top is the component on top
-  return {x, y, onTop: lineage(top).includes(e), top: top ? topName(top) : 'nothing (off-screen)'};
+  // (or slotted into it: a component's inner button shows its host's own children)
+  const onTop = lineage(top).some(n => n === e || lineage(n.assignedSlot).includes(e));
+  return {x, y, onTop, top: top ? topName(top) : 'nothing (off-screen)'};
 }
 
 // What a real click at x,y will hit in this tab's own layout (the hidden-tab click's `hit`): tag, data-testid and

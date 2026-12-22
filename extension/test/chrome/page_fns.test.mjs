@@ -453,6 +453,18 @@ try {
       await page.eval('document.getElementById("wc").remove(); 1');
     }
   });
+  await check('[R8-R2] a button inside a web component is on top when the child slotted into it is; a slot elsewhere is not', async () => {
+    await page.eval(`document.body.insertAdjacentHTML('beforeend', '<x-slot id="sl" style="position:fixed;top:0;left:0;z-index:9">'
+        + '<span style="display:block;width:80px;height:40px"><b style="display:block;width:80px;height:40px">Save</b></span></x-slot>');
+      document.getElementById('sl').attachShadow({ mode: 'open' }).innerHTML = '<button id="slin"><slot></slot></button>'
+        + '<i id="slout" style="position:fixed;top:0;left:0;width:80px;height:40px;z-index:-1"></i>'; 1`);
+    try {
+      assert.strictEqual((await call('selectorCenter', '#slin')).onTop, true);
+      assert.strictEqual((await call('selectorCenter', '#slout')).onTop, false);
+    } finally {
+      await page.eval('document.getElementById("sl").remove(); 1');
+    }
+  });
   await check('[R8-B1] a form whose field is named parentElement never traps a climb: hit test, crop box, typing mark; nor '
     + 'does a page that replaced the getter', async () => {
     await page.eval(`document.body.insertAdjacentHTML('beforeend', '<div id="clob" style="position:fixed;top:0;left:0;z-index:9;width:200px">'

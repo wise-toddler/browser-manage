@@ -1147,6 +1147,17 @@
    "tests": [
     "extension/test/component/features-capture.test.mjs"
    ]
+  },
+  {
+   "id": "M69",
+   "row": "page: a child slotted into a component's button counts as covering it",
+   "file": "extension/page-src/input.js",
+   "find": "n === e || lineage(n.assignedSlot).includes(e)",
+   "replace": "n === e",
+   "target": "chrome",
+   "tests": [
+    "extension/test/chrome/page_fns.test.mjs"
+   ]
   }
  ],
  "removed": [
