@@ -60,8 +60,8 @@ export async function listTabs() {
 
 /**
  * The tab's JS heap in MB (tenths). keep=false: a whole-browser scan shouldn't leave every tab attached for the idle
- * window. Rejects when the tab can't be measured (debugger refused or missing, DevTools open on it, a timeout): a
- * failure is not 0 MB.
+ * window. No onDrop: it never removes another extension's frame from a tab no one named. Rejects when the tab can't
+ * be measured (debugger refused or missing, DevTools open on it, a timeout): a failure is not 0 MB.
  * @param {number} tabId
  */
 async function tabMemoryMb(tabId) {

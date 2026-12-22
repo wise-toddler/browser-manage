@@ -6,6 +6,13 @@ the tag matches the manifest and the version has a section here).
 
 ## Unreleased
 
+- Extension: a tab where another extension has a frame (a password manager's inline menu on a focused field) no longer
+  loses every debugger tool. Chrome refuses the debugger there; the extension now removes other extensions' frames
+  (closed shadow roots included) and attaches again for a call that acts on the page (`browser_run_script`, click, type,
+  key and scroll, `browser_upload`, `browser_screenshot`), and the answer's `warning` says which extensions' frames went.
+  Calls that only read or watch (waits, captures, paint, the memory report) leave them and answer as before.
+  Before, `browser_run_script` fell back to page eval, which a strict page CSP refuses, and `type`, clicks and
+  screenshots failed.
 - Server: a lone UTF-16 surrogate in a tool's answer (half an emoji, where the extension cut a long `raw=true` result,
   a response body or an alert's text) is sent as U+FFFD; it ended the MCP server.
   A write with `overwrite=true` whose first open fails (out of file descriptors, an I/O error) leaves the old file; it

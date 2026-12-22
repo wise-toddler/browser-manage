@@ -108,7 +108,9 @@ page-src/  popup/  test/{harness,unit,component,chrome,smoke,golden}/
 Rules (enforced by `test/unit/layers.test.mjs`, which parses `import … from` lines, no deps, plus ESLint `no-restricted-properties`
 per directory for `chrome.*`): a module imports only its own layer or lower; L3 → L3 forbidden; no cycles; `chrome.debugger`
 only in `platform/cdp.js`, `chrome.scripting` only in `platform/scripting.js`, `chrome.tabs|windows|tabGroups` only in
-`platform/tabs.js`, `chrome.storage` only in `platform/store.js`, `chrome.runtime.connectNative` only in `platform/native.js`;
+`platform/tabs.js`, `chrome.storage` only in `platform/store.js`, `chrome.runtime.connectNative` only in `platform/native.js`,
+`chrome.dom` only in `gen/page.js` (page-src `lib/frames.js`: it exists only in a content script's isolated world, where
+`countForeignFrames`/`dropForeignFrames` run; nothing in the worker calls it);
 `.pendingUrl` only in `core/urls.js`; `Runtime.evaluate` expressions only from `pageCall()` or a module constant. The
 entry wires `chrome.runtime.onMessage` and `chrome.alarms` itself (a review item: no ESLint owner names them), and the
 popup calls `chrome.runtime.sendMessage`/`getURL` from `popup/api.js`.
@@ -172,7 +174,7 @@ The invariants of the rows marked (below), one a line:
 **L1 platform** (tested against `test/harness/fake-chrome.mjs`)
 | Module (from) | API | Invariants |
 |---|---|---|
-| `platform/cdp.js` (cdp.js) | `withDebugger(tabId, fn, {keep, allowDialog})`, `pin/unpin(tabId, owner)`, `getDialog/clearDialog`, `onDebuggerEvent/onDetach`, `sendDebuggerCommand`, `evalValue`, `pageCall`, `HAS_DEBUGGER`, `onLeftoverCleanup` | C1–C10 (below) |
+| `platform/cdp.js` (cdp.js) | `withDebugger(tabId, fn, {keep, allowDialog, onDrop})`, `pin/unpin(tabId, owner)`, `getDialog/clearDialog`, `onDebuggerEvent/onDetach`, `sendDebuggerCommand`, `evalValue`, `pageCall`, `HAS_DEBUGGER`, `onLeftoverCleanup` | C1–C11 (below) |
 | `platform/scripting.js` (cdp.js inPage/inEveryFrame) | `runInPage(tabId, fn, args, {ms, world})`, `runInFrames`; `ISOLATED` (the options of a page function that only reads the page: the extension's isolated world, where the page's own globals can't change what it sees, within `CDP_MS`) | **S1** an empty injection result → `PageScriptError('page returned nothing (not scriptable)')`; **S2** bounded → `TimeoutError` |
 | `platform/tabs.js` (util.js, tabs.js, handles.js, main.js chrome.tabs/windows/tabGroups) | `getTab` (null when gone), `queryTabs`, `editTabs` (drag retry), `isPainting`, `waitForComplete`, `focusTab` (the only call that sets active/focused), group ops | T1–T4 (below) |
 | `platform/store.js` (handles.js, tracking.js, script.js storage code) | `key(name, {area, fallback, validate})` → `{get, update(fn), set}`; `bootId()` (storage.session) | **ST1** concurrent `update`s on one key lose nothing. **ST2** a failed write rejects `update` and leaves the cached value as it was; a write caches a key only when no change to it was reported while storage took it (another page may have written it: the next read asks storage). **ST3** a value failing `validate` reads as `fallback` |
@@ -192,6 +194,14 @@ The invariants of the rows marked (below), one a line:
 - **C8** any other timeout drops the session at last release (last unpin when pinned)
 - **C9** worker start: leftover cleanups then detach every attached target, before the first acquire
 - **C10** no API → `DebuggerUnavailableError('missing')` from every entry; subscriptions no-op
+- **C11** an attach refused by another extension's frame, for a caller that gave `onDrop`, counts other extensions'
+  frames (page-src `countForeignFrames`, read-only, isolated world, closed shadow roots included, not waiting for
+  frames still loading); none, a failed count or drop, or a second attach that fails for any reason →
+  `DebuggerUnavailableError('foreign-frame')`; else drops them, tells every such caller of that attach which
+  extensions' (`onDrop(ids)`) and attaches once more, count, drop and second attach within the first attach's `CDP_MS`
+  (so no action's worst case grows, BU1); without `onDrop` (reads, waits, pins, the memory scan) nothing is counted or
+  dropped; a caller with it that joins an attach under way, or comes right after a refusal that dropped nothing, still
+  gets the drop
 
 `platform/tabs.js`:
 - **T1** drag errors retried ≤ ~5 s, others thrown
@@ -219,6 +229,7 @@ The invariants of the rows marked (below), one a line:
 | `services/wait.js` (read.js waitFor) | `waitFor(tabId, p)` | **W1** one matcher with click `text=` (page-src `lib/text.js`); **W2** probe errors other than a gone tab are reported, `lastError` kept only while nothing was compared |
 | `services/navigation.js` (navigation.js afterNavigation/followNavigation) | `afterNavigation`, `followNavigation` | **NV1** waits load then settle within the budget; not finishing is a warning, not an error; warnings joined with `; ` |
 | `services/report.js` (report.js) | `reportAround(tabId, q, act, opts)`, `expectation`, `expectError`, `expectFailure`, `assemble` | RP1–RP3 (below) |
+| `services/foreign-frames.js` | `tellingDrops(run)`, `dropWarning(ids)` | **FF1** only run_script, click/type/key/scroll, upload and screenshot may remove other extensions' frames (C11), and each that did says so in its `warning`, after its own, in a Failure too |
 | `services/evaluate.js` (script.js run path) | `runScriptCapped`, the `scriptAllowlist`/`scriptLog` keys, `isScriptTimeout` (a run's answer that is its script's own timeout, DL1) | run_script's path, shared by script and download (SC1–SC4 test it through them) |
 
 The invariants of the rows marked (below), one a line:
@@ -246,7 +257,7 @@ The invariants of the rows marked (below), one a line:
 | `features/download.js` | `download` | **DL1** one budget for find + fetch; in page mode only the page script's own timeout times the download out, any other on its way (an attach, a host check) falls back to extension mode with what is left; **DL2** size cap from contract both modes, a body read only up to it and an HTTP error's text only as far as the start it quotes (page mode through page-src `lib/body.js`, the worker's reader's rule); blob: refused in extension mode only (as BASE: page mode still fetches blob: URLs the page made) |
 | `features/debug/{events,session,read}.js` | `debugCapture` (session.js: start/stop/status, the pinned session), `readConsole`, `readNetwork` (read.js); events.js folds the debugger's events into a capture | **DB1** a one-shot timer stops only its own capture; one whose tab closed meanwhile says so (its capture went with the tab); **DB2** `clear` resets dropped counts; **DB3** `limit` clamps (≤0 → []) |
 | `features/handles.js` | `tabHandle`, `resolveTab`, row `handle` | **HD1** boot id: ids from another browser session are re-found by URL; **HD2** default match drops a trailing slash; **HD3** re-pointing keeps a custom match that covers the new URL; **HD4** ≤ 100 handles, LRU. A name is read as an own key only (`constructor`, a valid name, is no handle until made) |
-| `features/tabs.js` | listing, open/close/group, memory | **TB1** memory scan ≤ 4 attaches at once, `keep: false`, skips unloaded/discarded/browser pages; **TB2** gone ids in close are `alreadyClosed`, not an error |
+| `features/tabs.js` | listing, open/close/group, memory | **TB1** memory scan ≤ 4 attaches at once, `keep: false`, skips unloaded/discarded/browser pages, no `onDrop`; **TB2** gone ids in close are `alreadyClosed`, not an error |
 | `features/tracking/{state,listeners,reports}.js` | activity, stale, decisions, domains, cleanup record, checkpoint | TK1–TK4 (below) |
 | `features/profile.js` (main.js getBrowserInfo/setProfileName) | identity, `setProfileName` (popup-only) | identify's browser name from `core/urls.js` `browserName` (PF1) |
 | `features/runtime.js` (main.js ping/reloadExtension) | `ping`, `reloadExtension` | the reload acks first, then reloads through `platform/runtime.js` |
@@ -328,7 +339,8 @@ unknown action. The checkpoint alarm is created only when there is none with its
 the period, so a worker restarted more often would never reach one).
 
 **page-src**: entries by caller (`capture.js`, `input.js`, `observe.js`, `read.js`, `script.js`, `upload.js`,
-`visible.js`: fake visible mode's `spoof`/`unspoof`), shared helpers in `lib/` (`dom.js`, `snapshot.js`, `state.js`,
+`visible.js`: fake visible mode's `spoof`/`unspoof`; `frames.js`: the debugger attach's `countForeignFrames`/
+`dropForeignFrames`), shared helpers in `lib/` (`dom.js`, `frames.js`, `snapshot.js`, `state.js`,
 `input.js`, `input-keys.js`: `KEYS`, the keyboard tables, also written to `src/gen/keys.js` for core/keys.js; `text.js`:
 `normText`, `textMatch(hay, needle, smartCase)`, the one matcher for click `text=`, `wait_for`/`expect_text` (smart
 case) and the find fallback; `geometry.js`: cropBox's element and clip boxes, its in-view test, the scroll events of CP2;
@@ -661,6 +673,8 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M35 | download into a folder: a server's code extension kept (M35a); the check for an existing file dropped (M35b) | M38 | policy: `__pycache__` is no code folder |
 | M36 | context: a cancelled call's next extension call is still sent | M39 | args: a shell's `'1'` no longer coerces to true |
 | M37 | prs: a PR URL on any host makes a PR tab | M40 | actions: the import-time guard lets through a payload key no schema property sends |
+| M41 | cdp: foreign frames dropped with none counted; the leave to drop lost by a joining caller, kept past its attach, or its slot freed late | M43 | cdp: a failed second attach escapes as its raw error |
+| M42 | cdp: the count and drop, the second attach, or all of them get a `CDP_MS` of their own; the count waits for every frame to load | M44 | tabs: the memory scan drops other extensions' frames (M44a), a call that removed them doesn't say so (M44b), download's page mode removes them (M44c), a tiled full page drops its tiles' warnings (M44d), a screenshot fallback that throws loses the warning (M44e), the warning lists every id (M44f) |
 | M45 | results: a lone surrogate reaches the MCP writer | M46 | store: a failed first open removes the old file |
 | M47 | sheets: a cancel before Enter leaves the editor open | M48 | download: a charset that only raises UnicodeError ends the download |
 | M49 | registry: a huge `last_seen` (M49a) or pid (M49b) raises on every call | M49c | client: a reply nested past json's limit raises RecursionError |
