@@ -28,6 +28,10 @@ def check_disposition_name() -> None:
         ("ATTACHMENT; FILENAME=Upper.CSV", "Upper.CSV"),
         ("attachment; filename*=bogus; filename=ok.pdf", "ok.pdf"),  # malformed filename*: the plain one
         ("attachment; filename*=x-nope''abc.pdf; filename=ok2.pdf", "ok2.pdf"),  # unknown charset
+        ("attachment; filename*=undefined''a%20b.txt; filename=ok3.txt", "ok3.txt"),  # a codec that only raises UnicodeError
+        # Charsets that decode to a lone surrogate, which no file name can hold
+        ("attachment; filename*=unicode_escape''%5Cud83d.txt; filename=ok4.txt", "ok4.txt"),
+        ("attachment; filename*=utf-7''%2B2D0-.txt", None),
         ("inline", None), (None, None),
     ]
     for header, want in cases:

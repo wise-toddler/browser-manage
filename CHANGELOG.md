@@ -11,6 +11,7 @@ the tag matches the manifest and the version has a section here).
   A write with `overwrite=true` whose first open fails (out of file descriptors, an I/O error) leaves the old file; it
   was deleted.
   A `browser_sheets_write` cancelled just before an Enter sends Escape, so no cell editor stays open with the value.
+  `browser_download` into a folder ignores a `filename*` whose charset can't be decoded to a usable name.
 
 ## 4.0.2 (2026-12-16)
 

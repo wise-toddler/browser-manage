@@ -916,6 +916,17 @@
    "tests": [
     "mcp-server/tests/component/test_tools.py"
    ]
+  },
+  {
+   "id": "M48",
+   "row": "download: a charset that only raises UnicodeError ends the download",
+   "file": "mcp-server/browser_manage/tools/download.py",
+   "find": "            except (LookupError, UnicodeError):",
+   "replace": "            except (LookupError, UnicodeDecodeError):",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_tool_helpers.py"
+   ]
   }
  ],
  "removed": [

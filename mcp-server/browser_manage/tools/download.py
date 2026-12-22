@@ -66,8 +66,12 @@ def disposition_name(header: str | None) -> str | None:
         if sep and encoded:
             try:
                 # lookup: an unknown charset is refused even when nothing is percent-encoded
-                return unquote(encoded, encoding=codecs.lookup(charset or "utf-8").name, errors="strict")
-            except (LookupError, UnicodeDecodeError):
+                name = unquote(encoded, encoding=codecs.lookup(charset or "utf-8").name, errors="strict")
+                # unicode_escape and utf-7 can give a lone surrogate, which no file name holds: UnicodeEncodeError
+                name.encode()
+                return name
+            # UnicodeError itself: the `undefined` codec raises no narrower one
+            except (LookupError, UnicodeError):
                 pass
     plain = PLAIN_RE.search(header)
     if not plain:
