@@ -1092,6 +1092,17 @@
    "tests": [
     "extension/test/chrome/page_fns.test.mjs"
    ]
+  },
+  {
+   "id": "M64",
+   "row": "viewport: a failed first set leaves its override on a tab another capture holds",
+   "file": "extension/src/services/viewport.js",
+   "find": "      await withDebugger(tabId, cmd => clearOverride(cmd, CLEANUP_MS), { allowDialog: true }).catch(() => {});",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/services-visible.test.mjs"
+   ]
   }
  ],
  "removed": [
