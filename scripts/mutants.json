@@ -927,6 +927,28 @@
    "tests": [
     "mcp-server/tests/unit/test_tool_helpers.py"
    ]
+  },
+  {
+   "id": "M49a",
+   "row": "registry: a huge last_seen raises on every call",
+   "file": "mcp-server/browser_manage/shared/runtime.py",
+   "find": "            or not abs(seen) <= sys.float_info.max:",
+   "replace": "            or seen != seen or float(seen) in (float('inf'), float('-inf')):",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_transport.py"
+   ]
+  },
+  {
+   "id": "M49b",
+   "row": "registry: a huge pid raises on every call",
+   "file": "mcp-server/browser_manage/transport/profiles.py",
+   "find": "    except (OSError, OverflowError):  # gone",
+   "replace": "    except OSError:  # gone",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_transport.py"
+   ]
   }
  ],
  "removed": [

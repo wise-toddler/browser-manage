@@ -12,6 +12,7 @@ the tag matches the manifest and the version has a section here).
   was deleted.
   A `browser_sheets_write` cancelled just before an Enter sends Escape, so no cell editor stays open with the value.
   `browser_download` into a folder ignores a `filename*` whose charset can't be decoded to a usable name.
+  A registry entry with a huge `last_seen` or `pid` is skipped; it failed every call.
 
 ## 4.0.2 (2026-12-16)
 

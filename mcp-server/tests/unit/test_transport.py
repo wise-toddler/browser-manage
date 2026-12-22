@@ -285,6 +285,17 @@ def check_wrong_typed_entries() -> None:
     print("PASS [TR1] wrong-typed registry entries (last_seen, pid, sock, name, browser, non-dicts) skipped, the good one used")
 
 
+def check_huge_entry_numbers() -> None:
+    """[TR1] [R8-P5] an entry whose last_seen or pid is too big for the OS or a float is skipped or not running; the others still work."""
+    good = entry("a1", "work")
+    clock, net, c = world({"bad1": entry("b1", "b1", last_seen=10**400), "bad2": entry("b2", "b2", pid=10**30, last_seen=1), key(good): good})
+    net.host(good["sock"], {"getTabs": [TABS]})
+    same(call(c, "getTabs", profile="work"), Ok(TABS))
+    for name in ("b1", "b2"):
+        same(call(c, "getTabs", profile=name), failure(f"Profile '{name}' not found. Active: {[label(good)]}"))
+    print("PASS [TR1] [R8-P5] a last_seen of 10**400 or a pid of 10**30 costs only its own entry, no OverflowError")
+
+
 def check_corrupt_registry() -> None:
     """[TR1] a registry that is missing, not JSON or not an object means no profiles, not an exception."""
     for content in (b"{not json", b"[1, 2]", b"null", b"\"x\"", None):
@@ -755,7 +766,7 @@ def check_skew_hint() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_wrong_typed_entries, check_corrupt_registry, check_deep_registry,
+    checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_wrong_typed_entries, check_huge_entry_numbers, check_corrupt_registry, check_deep_registry,
               check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner, check_socket_folder, check_timed_out_sentinel,
               check_request_too_large, check_one_deadline, check_reply_still_arriving, check_newline_in_chunks, check_os_errors,
               check_bad_replies, check_wire_goldens, check_unsafe_never_resent, check_safe_unless_clear,
