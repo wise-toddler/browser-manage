@@ -921,7 +921,7 @@
    "id": "M48",
    "row": "download: a charset that only raises UnicodeError ends the download",
    "file": "mcp-server/browser_manage/tools/download.py",
-   "find": "            except (LookupError, UnicodeError):",
+   "find": "            except (LookupError, ValueError):",
    "replace": "            except (LookupError, UnicodeDecodeError):",
    "target": "py",
    "tests": [
