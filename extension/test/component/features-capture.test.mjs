@@ -154,6 +154,29 @@ await check('[CP1] a page wider than one image is cut to the width that fits, an
   }, { 'Page.getLayoutMetrics': layout(width, 3 * FULL_PAGE_MAX_HEIGHT) });
 });
 
+await check('[R8-F1] [CP1] the dpr and viewport the limits use are read in an isolated world, never in the page\'s own', async () => {
+  for (const tabId of [5, 6]) {
+    const sent = [];
+    const { sendCommand } = fake.chrome.debugger;
+    fake.chrome.debugger.sendCommand = (t, method, params) => { sent.push({ method, params }); return sendCommand(t, method, params); };
+    try {
+      await withPage({}, async () => { await call('screenshot', { tabId }); },
+        { 'Page.getFrameTree': { frameTree: { frame: { id: 'F1' } } }, 'Page.createIsolatedWorld': { executionContextId: 77 } });
+    } finally { fake.chrome.debugger.sendCommand = sendCommand; }
+    assert.strictEqual(sent.find(c => c.method === 'Page.createIsolatedWorld')?.params.frameId, 'F1', `tab ${tabId}`);
+    const measures = sent.filter(c => c.method === 'Runtime.evaluate' && c.params.expression.includes('devicePixelRatio'));
+    assert.deepStrictEqual(measures.map(c => c.params.contextId), [77], `tab ${tabId}`);
+  }
+});
+
+await check('[R8-F1] [CP1] a tile is at most the one-image limits in CSS px too, however small the dpr', async () => {
+  await withPage({ viewportInfo: viewport(0.01) }, async () => {
+    const r = await call('screenshot', { tabId: 6, fullPage: true });
+    assertTallestTile(r, { width: 120000, height: 3 * FULL_PAGE_MAX_HEIGHT, dpr: 1 });
+    assert.strictEqual(r.truncatedWidth, true);
+  }, { 'Page.getLayoutMetrics': layout(120000, 3 * FULL_PAGE_MAX_HEIGHT) });
+});
+
 // The scroll save/restore of one call: [saves, restores, restore after the last capture and the save]
 function scrollSteps(i) {
   const steps = fake.log.slice(i).filter(e => e.fn === 'saveScroll' || e.fn === 'restoreScroll' || e.method === 'Page.captureScreenshot')

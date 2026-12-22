@@ -10,7 +10,7 @@ import {
   DebuggerUnavailableError, fail, isDebuggerUnavailable, isFailure, messageOf, unavailableReason,
 } from '../core/errors.js';
 import { MIB, clampNumber } from '../core/numbers.js';
-import { evalValue, pageCall, withDebugger } from '../platform/cdp.js';
+import { evalIsolated, evalValue, pageCall, withDebugger } from '../platform/cdp.js';
 import { runInPageMaybe } from '../platform/scripting.js';
 import { captureVisibleTab, getWindow, requireTab } from '../platform/tabs.js';
 import { tellingDrops } from '../services/foreign-frames.js';
@@ -47,7 +47,8 @@ const SETTLE_FRAMES = 2;
 // A capture without captureBeyondViewport that doesn't answer this soon is taken again with it (paint.js
 // flaglessCapture: a browser that renders no frame of a hidden tab for it costs this once, never a failure)
 const FLAGLESS_MS = CDP_MS / 2;
-// The page's own measures: visibility, dpr (image px per CSS px) and the viewport
+// The tab's measures: visibility, dpr (image px per CSS px) and the viewport. Read in an isolated world: the size
+// limits rest on them, and a page that redefined devicePixelRatio got an oversized capture that crashed the browser
 const VIEWPORT_INFO = '({ vis: document.visibilityState, dpr: devicePixelRatio, iw: innerWidth, ih: innerHeight })';
 // One offscreen capture of a tab at a time: each saves the page's scroll positions in the page's one slot and puts them
 // back, so two at once (two agents, or a resend after a timeout) would leave the page scrolled. One that waited
@@ -162,7 +163,7 @@ function badClip(clip) {
  * @param {{ tileY: unknown, viewport: unknown }} opts
  */
 async function captureWith(tabId, cmd, shot, { tileY, viewport }) {
-  const { vis, dpr, iw, ih } = await evalValue(cmd, VIEWPORT_INFO);
+  const { vis, dpr, iw, ih } = await evalIsolated(cmd, VIEWPORT_INFO);
   shot.dpr = dpr;
   // The viewport itself (an emulated one too) must fit in one image before either path captures it
   const big = !shot.fullPage && !shot.crop && oversize(iw, ih, dpr);
@@ -372,7 +373,8 @@ async function remeasure(cmd, shot, b, rescroll) {
 
 /**
  * The full-page tile starting at tileY (pure): its clip and the tile facts for the result, or a Failure. Within the
- * one-image limits at dpr: a very wide page is cut to the width that fits (and says so), and gets shorter tiles.
+ * one-image limits at dpr, and in CSS px too when dpr is below 1 (a zoomed-out page): a very wide page is cut to the
+ * width that fits (and says so), and gets shorter tiles.
  * @param {{ width: number, height: number }} content
  * @param {unknown} tileY
  * @param {number} [dpr]
@@ -382,9 +384,10 @@ function fullPageTile(content, tileY, dpr = 1) {
   const y = Math.max(0, Math.round(Number(tileY) || 0));
   if (y >= pageHeight) return fail(`tileY ${y} is past the page height ${pageHeight}`);
   const pageWidth = Math.round(content.width);
-  const width = Math.max(1, Math.min(pageWidth, Math.floor(MAX_SIDE_PX / dpr)));
+  const scale = Math.max(1, dpr);
+  const width = Math.max(1, Math.min(pageWidth, Math.floor(MAX_SIDE_PX / scale)));
   const maxHeight = Math.max(1,
-    Math.min(FULL_PAGE_MAX_HEIGHT, Math.floor(MAX_SIDE_PX / dpr), Math.floor(MAX_AREA_PX / (width * dpr * dpr))));
+    Math.min(FULL_PAGE_MAX_HEIGHT, Math.floor(MAX_SIDE_PX / scale), Math.floor(MAX_AREA_PX / (width * scale * scale))));
   const h = Math.min(pageHeight - y, maxHeight);
   const truncated = pageHeight > maxHeight ? { truncated: y + h < pageHeight } : {};
   const narrowed = width < pageWidth ? {

@@ -1048,6 +1048,28 @@
    "tests": [
     "extension/test/component/services-foreign-frames.test.mjs"
    ]
+  },
+  {
+   "id": "M60",
+   "row": "capture: the size limits' dpr and viewport are read in the page's own world",
+   "file": "extension/src/features/capture.js",
+   "find": "await evalIsolated(cmd, VIEWPORT_INFO)",
+   "replace": "await evalValue(cmd, VIEWPORT_INFO)",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-capture.test.mjs"
+   ]
+  },
+  {
+   "id": "M61",
+   "row": "capture: a tile's CSS size has no cap of its own at a dpr below 1",
+   "file": "extension/src/features/capture.js",
+   "find": "  const scale = Math.max(1, dpr);",
+   "replace": "  const scale = dpr;",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-capture.test.mjs"
+   ]
   }
  ],
  "removed": [
