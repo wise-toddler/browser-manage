@@ -850,6 +850,28 @@
    "tests": [
     "mcp-server/tests/unit/test_release_gate.py"
    ]
+  },
+  {
+   "id": "R8T1a",
+   "row": "tracking: a report's load leaves the failed load's retry armed (history merged twice)",
+   "file": "extension/src/features/tracking/listeners.js",
+   "find": "  clearTimeout(retryTimer);\n",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-tracking.test.mjs"
+   ]
+  },
+  {
+   "id": "R8T1b",
+   "row": "tracking: two reports at once after an outage each load and merge the history",
+   "file": "extension/src/features/tracking/listeners.js",
+   "find": "  retryTimer = undefined;\n",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-tracking.test.mjs"
+   ]
   }
  ],
  "removed": [
