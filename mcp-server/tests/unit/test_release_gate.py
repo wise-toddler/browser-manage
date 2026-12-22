@@ -149,6 +149,9 @@ def wiring_problems(text: str) -> list[str]:
     # Whole lines: `mutate.py --check` runs no mutant, and `|| true` would swallow a failure
     lines = {line.strip() for line in js.get("checks", "").splitlines()}
     out += [f"checks has no line `{step}`" for step in CHECKS_STEPS if step not in lines]
+    # Either key can skip a gate or let it fail; no job or step of this workflow needs one
+    out += [f"{name} has `{line.strip()}`" for name, body in js.items() for line in body.splitlines()
+            if re.match(r"(?:- )?(?:if|continue-on-error):", line.strip())]
     return out
 
 
@@ -171,6 +174,12 @@ def check_release_checks_steps() -> None:
         assert text.count(step + "\n") == 1, step
         for weaker in ("run: true", step + " --check", step + " || true"):
             assert wiring_problems(text.replace(step + "\n", weaker + "\n")), f"{step} -> {weaker}"
+    # A gate switched off beside its own line: on the step (first or later key), on its job, or on publish
+    for old, new in (("        run: scripts/test.sh all\n", "        if: false\n        run: scripts/test.sh all\n"),
+                     ("        run: python3 scripts/mutate.py\n", "        continue-on-error: true\n        run: python3 scripts/mutate.py\n"),
+                     ("      - name: Every golden change", "      - if: false\n        name: Every golden change"),
+                     ("\n  checks:\n", "\n  checks:\n    continue-on-error: true\n"), ("\n  publish:\n", "\n  publish:\n    if: always()\n")):
+        assert text.count(old) == 1 and wiring_problems(text.replace(old, new)), new
     print(f"PASS [R8-RELEASE] release.yml: the checks job's {len(CHECKS_STEPS)} gate lines are there, whole")
 
 
