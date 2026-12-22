@@ -71,12 +71,30 @@ def check_the_rest_passes() -> None:
     print("PASS [R8-P-1] other changes and new goldens need no row; a base git doesn't know exits 2")
 
 
+def check_merge_parent_is_the_base() -> None:
+    """[R8-P-1] on a pull request's merge commit, HEAD^1 leaves out what main gained since: another PR's row doesn't count for this one."""
+    with tempfile.TemporaryDirectory() as root:
+        git(root, "init", "-q", "-b", "main")
+        fork = commit(root, dict(BASE))
+        git(root, "checkout", "-q", "-b", "pr")
+        commit(root, {JS: "2\n"})
+        git(root, "checkout", "-q", "main")
+        commit(root, {PY: "2\n", gate.CHANGES: ROW})
+        git(root, "merge", "-q", "--no-edit", "pr")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            assert gate.main(["check_golden_rows.py", "HEAD^1"], root) == 1
+        assert JS in out.getvalue() and PY not in out.getvalue(), out.getvalue()
+        # Why ci.yml doesn't pass the event's base commit: one main has moved past lets main's row through
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert gate.main(["check_golden_rows.py", fork], root) == 0
+    print("PASS [R8-P-1] against the merge commit's first parent, a row from main doesn't cover this PR's golden")
+
+
 def check_ci_runs_it() -> None:
-    """[R8-P-1] ci.yml's lint job runs the check on a pull request's base."""
+    """[R8-P-1] ci.yml's lint job runs the check on a pull request's merge commit, against its first parent (main)."""
     with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
         lint = f.read().split("\n  lint:\n", 1)[1].split("\n  node-unit:\n", 1)[0]
-    for line in ("if: github.event_name == 'pull_request'", "BASE_SHA: ${{ github.event.pull_request.base.sha }}",
-                 'run: python3 scripts/check_golden_rows.py "$BASE_SHA"', "fetch-depth: 0"):
+    for line in ("if: github.event_name == 'pull_request'", "run: python3 scripts/check_golden_rows.py HEAD^1\n", "fetch-depth: 0"):
         assert line in lint, line
     print("PASS [R8-P-1] ci.yml's lint job runs the check on a pull request")
 
@@ -84,7 +102,7 @@ def check_ci_runs_it() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_change_needs_a_row, check_the_rest_passes, check_ci_runs_it):
+    for check in (check_change_needs_a_row, check_the_rest_passes, check_merge_parent_is_the_base, check_ci_runs_it):
         try:
             check()
         except Exception:
