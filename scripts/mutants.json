@@ -1097,7 +1097,7 @@
    "id": "M64",
    "row": "viewport: a failed first set leaves its override on a tab another capture holds",
    "file": "extension/src/services/viewport.js",
-   "find": "      await withDebugger(tabId, cmd => clearOverride(cmd, CLEANUP_MS), { allowDialog: true }).catch(() => {});",
+   "find": "      await withDebugger(tabId, cmd => clearOverride(cmd, CLEANUP_MS), { keep: false, allowDialog: true })\n        .catch(() => {});",
    "replace": "",
    "target": "js",
    "tests": [
@@ -1113,6 +1113,17 @@
    "target": "chrome",
    "tests": [
     "extension/test/chrome/page_fns.test.mjs"
+   ]
+  },
+  {
+   "id": "M66",
+   "row": "viewport: the cleanup of a set the user cancelled keeps the debugger attached",
+   "file": "extension/src/services/viewport.js",
+   "find": "{ keep: false, allowDialog: true }",
+   "replace": "{ allowDialog: true }",
+   "target": "js",
+   "tests": [
+    "extension/test/component/services-visible.test.mjs"
    ]
   }
  ],

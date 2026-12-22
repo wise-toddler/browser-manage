@@ -184,6 +184,18 @@ await check('[R8-F4] [VP1] a first set that fails while a capture holds the sess
   cdp.unpin(11, 'capture');
 });
 
+await check('[R8-B3] [VP1] a first set the user cancels (the debugger bar) does not leave the debugger attached', async () => {
+  fake.hold('Emulation.setDeviceMetricsOverride');
+  const set = viewport.setViewport(12, { width: 390, height: 844 });
+  await flush(10);
+  fake.state.attached.delete(12);
+  fake.events.debuggerDetach.fire({ tabId: 12 }, 'canceled_by_user');
+  fake.release('Emulation.setDeviceMetricsOverride');
+  assert.strictEqual(typeof wire(await set).error, 'string');
+  await flush();
+  assert.ok(!attached(12), 'the cleanup\'s own session stayed');
+});
+
 await check('viewport: a viewport out of bounds is refused before any CDP call', async () => {
   const i = fake.log.length;
   const r = wire(await viewport.setViewport(10, { width: 40000, height: 600 }));

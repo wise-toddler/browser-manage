@@ -111,8 +111,10 @@ async function applyViewport(tabId, p) {
   } catch (e) {
     if (!current) {
       // The override may be in already, and another owner's pin (a capture, visible mode) keeps the session, so the
-      // unpin alone wouldn't end it. swallow: the set's own failure is the answer
-      await withDebugger(tabId, cmd => clearOverride(cmd, CLEANUP_MS), { allowDialog: true }).catch(() => {});
+      // unpin alone wouldn't end it. keep: false: when the user cancelled the set's session, this one ends at once.
+      // swallow: the set's own failure is the answer
+      await withDebugger(tabId, cmd => clearOverride(cmd, CLEANUP_MS), { keep: false, allowDialog: true })
+        .catch(() => {});
       unpin(tabId, 'viewport');
     }
     throw e;
