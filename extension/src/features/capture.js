@@ -33,7 +33,7 @@ import { cropBox, restoreScroll, saveScroll } from '../gen/page.js';
  * noFrames: not taken on screen first (onScreenFirst), so for a crop a tab that renders no frames of its own; frames
  * and mode: the settle frames made and how the offscreen capture was taken (the worker log's note)
  * @typedef {Target & { fullPage: boolean | null, format: string, q: { quality?: number }, crop: boolean,
- *   dpr?: number, noFrames?: boolean, frames?: number, mode?: string }} Shot
+ *   dpr?: number, beyondDpr?: number, noFrames?: boolean, frames?: number, mode?: string }} Shot
  */
 
 const FORMATS = ['jpeg', 'png'];
@@ -70,6 +70,15 @@ function oversize(w, h, dpr = 1) {
     + `(max ${MAX_SIDE_PX} device px per side, ${MAX_AREA_PX / MIB}M px in all); `
     + 'crop a smaller element or clip, or use full_page (tiled)';
 }
+
+/**
+ * The dpr the limits count for a capture reaching past the viewport. Measured: under a set_viewport dpr of 0.5 a
+ * 30000x8000 page is captured whole, but in a tab zoomed out to 25% or 50% (its dpr is below 1 too) an image over the
+ * limits in CSS px made the capture time out, so without an override dpr counts as at least 1.
+ * @param {number} dpr
+ * @param {unknown} viewport the tab's emulated one, if any
+ */
+const beyondDpr = (dpr, viewport) => (viewport ? dpr : Math.max(1, dpr));
 
 /** @param {Box} b */
 const rounded = b => ({
@@ -165,6 +174,7 @@ function badClip(clip) {
 async function captureWith(tabId, cmd, shot, { tileY, viewport }) {
   const { vis, dpr, iw, ih } = await evalIsolated(cmd, VIEWPORT_INFO);
   shot.dpr = dpr;
+  shot.beyondDpr = beyondDpr(dpr, viewport);
   // The viewport itself (an emulated one too) must fit in one image before either path captures it
   const big = !shot.fullPage && !shot.crop && oversize(iw, ih, dpr);
   if (big) return fail(big);
@@ -321,7 +331,7 @@ async function offscreenClip(cmd, shot, tileY) {
     return { clip: pageClip(b), extra: { crop: rounded(b) }, inView: b.inView && (b.scale ?? 1) === 1 };
   }
   const { cssContentSize: c, cssVisualViewport: v } = await cmd('Page.getLayoutMetrics');
-  if (shot.fullPage) return fullPageTile(c, tileY, shot.dpr);
+  if (shot.fullPage) return fullPageTile(c, tileY, shot.beyondDpr);
   const clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale: 1 };
   const big = oversize(clip.width, clip.height, shot.dpr);
   return big ? fail(big) : { clip, extra: {}, inView: (v.scale ?? 1) === 1 };
@@ -373,8 +383,8 @@ async function remeasure(cmd, shot, b, rescroll) {
 
 /**
  * The full-page tile starting at tileY (pure): its clip and the tile facts for the result, or a Failure. Within the
- * one-image limits at dpr, and in CSS px too when dpr is below 1 (a zoomed-out page): a very wide page is cut to the
- * width that fits (and says so), and gets shorter tiles.
+ * one-image limits at dpr (the shot's beyondDpr): a very wide page is cut to the width that fits (and says so), and
+ * gets shorter tiles.
  * @param {{ width: number, height: number }} content
  * @param {unknown} tileY
  * @param {number} [dpr]
@@ -384,10 +394,9 @@ function fullPageTile(content, tileY, dpr = 1) {
   const y = Math.max(0, Math.round(Number(tileY) || 0));
   if (y >= pageHeight) return fail(`tileY ${y} is past the page height ${pageHeight}`);
   const pageWidth = Math.round(content.width);
-  const scale = Math.max(1, dpr);
-  const width = Math.max(1, Math.min(pageWidth, Math.floor(MAX_SIDE_PX / scale)));
+  const width = Math.max(1, Math.min(pageWidth, Math.floor(MAX_SIDE_PX / dpr)));
   const maxHeight = Math.max(1,
-    Math.min(FULL_PAGE_MAX_HEIGHT, Math.floor(MAX_SIDE_PX / scale), Math.floor(MAX_AREA_PX / (width * scale * scale))));
+    Math.min(FULL_PAGE_MAX_HEIGHT, Math.floor(MAX_SIDE_PX / dpr), Math.floor(MAX_AREA_PX / (width * dpr * dpr))));
   const h = Math.min(pageHeight - y, maxHeight);
   const truncated = pageHeight > maxHeight ? { truncated: y + h < pageHeight } : {};
   const narrowed = width < pageWidth ? {

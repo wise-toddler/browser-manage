@@ -177,6 +177,23 @@ await check('[R8-F1] [CP1] a tile is at most the one-image limits in CSS px too,
   }, { 'Page.getLayoutMetrics': layout(120000, 3 * FULL_PAGE_MAX_HEIGHT) });
 });
 
+await check('[R8-R1] [CP1] under a set_viewport dpr below 1 the limits are device px at that dpr: a 30000 px page and crop are captured whole', async () => {
+  const box = { x: 0, y: 0, width: 30000, height: 8000, sx: 0, sy: 0, inView: false };
+  const info = { vis: 'hidden', dpr: 0.5, iw: 1000, ih: 800 };
+  await withPage({ viewportInfo: info, cropBox: box }, async () => {
+    await call('setViewport', { tabId: 6, width: 1000, height: 800, dpr: 0.5 });
+    try {
+      const r = await call('screenshot', { tabId: 6, fullPage: true });
+      assert.strictEqual(r.truncatedWidth, undefined, text(r).slice(0, 300));
+      assertTallestTile(r, { width: 30000, height: 8000, dpr: 0.5 });
+      const crop = await call('screenshot', { tabId: 6, selector: '#big' });
+      assert.strictEqual(typeof crop.data, 'string', text(crop).slice(0, 300));
+    } finally {
+      await call('setViewport', { tabId: 6, reset: true });
+    }
+  }, { 'Page.getLayoutMetrics': layout(30000, 8000) });
+});
+
 // The scroll save/restore of one call: [saves, restores, restore after the last capture and the save]
 function scrollSteps(i) {
   const steps = fake.log.slice(i).filter(e => e.fn === 'saveScroll' || e.fn === 'restoreScroll' || e.method === 'Page.captureScreenshot')
