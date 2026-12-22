@@ -817,6 +817,17 @@
    "tests": [
     "mcp-server/tests/component/test_contract_calls.py"
    ]
+  },
+  {
+   "id": "R8P2",
+   "row": "sign-off: any Approved cell that isn't empty or pending passes (not approved, TBD)",
+   "file": "scripts/check_signoff.py",
+   "find": "    return bool(APPROVED.search(cell)) and not PENDING.search(cell)",
+   "replace": "    return bool(cell) and not PENDING.search(cell)",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_signoff.py"
+   ]
   }
  ],
  "removed": [
