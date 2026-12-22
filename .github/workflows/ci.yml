@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the golden rows check diffs against the PR's base commit
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -34,6 +36,11 @@ jobs:
           cache-dependency-path: scripts/lint/package-lock.json
       - name: ruff + mypy (pinned in test.sh; ruff.toml, mypy.ini), ESLint + tsc (scripts/lint), shellcheck, the style gates, generated files and README tables (gen/all --check), invariants (CT6), the mutants' texts
         run: scripts/test.sh lint
+      - name: A changed golden comes with an added or changed row in mcp-server/tests/golden/CHANGES.md
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/check_golden_rows.py "$BASE_SHA"
 
   node-unit:
     runs-on: ubuntu-24.04

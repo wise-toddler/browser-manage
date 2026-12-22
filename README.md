@@ -355,6 +355,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 | `mcp-server/tests/unit/test_docs.py` | py | [CT5] README's tables and the tools/list golden are docs.py's; removal promises name a later version. |
 | `mcp-server/tests/unit/test_gen_contract.py` | py | The generated Python contract (browser_manage/shared/contract.py, its native-host copy, gen/contract_types.py) and core/reply.py, against contract/*.json. |
 | `mcp-server/tests/unit/test_golden_base.py` | py | The goldens recorded on BASE (§4.2) against the contract (the rewrite replays them: tests/component/test_tool_goldens.py, extension/test/component/dispatch-goldens.test.mjs). |
+| `mcp-server/tests/unit/test_golden_rows.py` | py | [R8-P-1] scripts/check_golden_rows.py: a changed golden needs a CHANGES.md row. |
 | `mcp-server/tests/unit/test_host.py` | py, py39 | The native host's classes in-process (ExtensionLink, ClientHub, Pending, RegistryFile, Listener, Log, Host), stdlib only: runs on Python 3.9. |
 | `mcp-server/tests/unit/test_layers.py` | py | The server package's layers (architecture.md §1.5) and its layout rules (X1, X2, the one clamp), from each module's AST. |
 | `mcp-server/tests/unit/test_mutate.py` | py | [R6-TP-T5] scripts/mutate.py --only-touched: which curated mutants a change touches. |
