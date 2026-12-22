@@ -492,6 +492,8 @@ try {
       const c = document.createElement('canvas'); c.getContext('2d').fillRect(0, 0, 5, 5); c.toBlob(b => chain.push('blob ' + (b.size > 0))); }), 100); }); 1`);
     const pt = await act(2, { action: 'paint', ms: 1500 });
     assert.deepStrictEqual([pt.ok, pt.method], [true, 'screencast'], JSON.stringify(pt));
+    // The chain ends without painting too, only later: the frames say that paint streamed
+    assert.ok(pt.frames > 0, JSON.stringify(pt));
     // Painting on until the chain ends: a busy runner may render too few frames in one 1.5 s paint
     const chain = await until(async () => {
       const c = await evaluate(2, 'chain');
