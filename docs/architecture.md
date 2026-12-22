@@ -429,7 +429,8 @@ The invariants of the rows marked (below), one a line:
   no further step, `browser_wait_for` sends no further slice; the extension call in flight still ends); `close()` at the
   stdio session's end sets every running call's flag and drops the queued calls. Once the flag is set, `ask`/`ask_raw`
   answer a retryable `cancelled` without sending, so every handler that makes several extension calls stops at its next
-  one; Sheets' Escape out of an edit the call opened goes through `cleanup_raw`, which is sent all the same
+  one; Sheets' Escape out of an edit the call opened (also in place of an Enter the cancel stopped) goes through
+  `cleanup_raw`, which is sent all the same
 
 `tools/context.py` binds `ask`, `ask_raw` and `reply_fields` through the generated `Ask[ToolContext, Failed]`,
 `AskRaw[ToolContext, Reply]` and `ReplyFields` (CT7), so mypy holds each payload to its action's `<Action>Payload`.
@@ -661,6 +662,8 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M36 | context: a cancelled call's next extension call is still sent | M39 | args: a shell's `'1'` no longer coerces to true |
 | M37 | prs: a PR URL on any host makes a PR tab | M40 | actions: the import-time guard lets through a payload key no schema property sends |
 | M45 | results: a lone surrogate reaches the MCP writer | M46 | store: a failed first open removes the old file |
+| M47 | sheets: a cancel before Enter leaves the editor open | M48 | download: a charset that only raises UnicodeError ends the download |
+| M49 | registry: a huge `last_seen` (M49a) or pid (M49b) raises on every call | | |
 | R7J1 | tracking: an activation during a failed load empties the tab's stored domain | R7M6 | capture: two offscreen captures of a tab interleave their scroll save |
 | R7J2 | download: any timed-out text ends a page-mode download | R7M9 | download: an HTTP error body is read whole to quote it |
 | R7J3 | tracking: reports answer from partial state while the load fails | R7M10 | debug: a one-shot whose tab closed answers superseded |

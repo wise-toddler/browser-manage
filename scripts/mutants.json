@@ -905,6 +905,17 @@
    "tests": [
     "mcp-server/tests/unit/test_store.py"
    ]
+  },
+  {
+   "id": "M47",
+   "row": "sheets: a cancel before Enter leaves the editor open",
+   "file": "mcp-server/browser_manage/tools/sheets.py",
+   "find": "    if err and sh.ctx.cancelled.is_set():",
+   "replace": "    if False:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tools.py"
+   ]
   }
  ],
  "removed": [

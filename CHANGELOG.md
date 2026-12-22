@@ -10,6 +10,7 @@ the tag matches the manifest and the version has a section here).
   a response body or an alert's text) is sent as U+FFFD; it ended the MCP server.
   A write with `overwrite=true` whose first open fails (out of file descriptors, an I/O error) leaves the old file; it
   was deleted.
+  A `browser_sheets_write` cancelled just before an Enter sends Escape, so no cell editor stays open with the value.
 
 ## 4.0.2 (2026-12-16)
 
