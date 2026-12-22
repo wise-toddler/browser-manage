@@ -358,6 +358,7 @@ browser, one background tab in the personal profile: manual, run once per releas
 | `mcp-server/tests/unit/test_host.py` | py, py39 | The native host's classes in-process (ExtensionLink, ClientHub, Pending, RegistryFile, Listener, Log, Host), stdlib only: runs on Python 3.9. |
 | `mcp-server/tests/unit/test_layers.py` | py | The server package's layers (architecture.md §1.5) and its layout rules (X1, X2, the one clamp), from each module's AST. |
 | `mcp-server/tests/unit/test_mutate.py` | py | [R6-TP-T5] scripts/mutate.py --only-touched: which curated mutants a change touches. |
+| `mcp-server/tests/unit/test_mutate_run.py` | py | [R8-T-2] scripts/mutate.py's verdicts and exit codes. |
 | `mcp-server/tests/unit/test_policy.py` | py | files/policy.py: the path policy every caller-given path passes, read or write (F1-F4). |
 | `mcp-server/tests/unit/test_prs.py` | py | analysis/prs.py: a PR tab's state through gh (the argv), cached per PR (final states for good, open for the TTL, unknown for a minute). |
 | `mcp-server/tests/unit/test_release_gate.py` | py | [R7-T-4] scripts/check_release.py: the release's provenance gate (the tagged commit is main's and CI passed on it). |

@@ -667,6 +667,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | R7M3 | worker: every start re-creates the checkpoint alarm | R7M18 | store: a write caches over a change made meanwhile |
 | R7S5 | page.mjs: a helper named only on a `//` line passes silently | R7T3 | page: a modified Enter submits the form on the DOM path |
 | R8P2 | sign-off: any Approved cell that isn't empty or pending passes | R8P3 | release.yml: the golden sign-off step (R8P3a) or the mutation gate (R8P3b) checks nothing |
+| R8T1 | tracking: a report's load after an outage leaves the old retry armed (R8T1a), or two reports at once each merge the history (R8T1b) | R8T2 | mutate.py: a survivor is reported KILLED |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
 equivalent, with the reason. A new mutant takes the next free number (M41); IDs never reuse an invariant's (C1, C2…).
