@@ -10,6 +10,8 @@ import sys
 
 DEFAULT = "mcp-server/tests/golden/CHANGES.md"
 PENDING = re.compile(r"\bpending\b", re.IGNORECASE)
+# Words that take an approval back, wherever they are in its cell: before the last `;` or in the note
+REFUSED = re.compile(r"\b(?:pending|not|tbd|reject(?:ed|s)?|revoked)\b", re.IGNORECASE)
 # The whole of an approval, from the cell's start or its last `;` to its end: nothing else can follow it
 APPROVED = re.compile(r"(?:^|;)\s*approved(?: by the owner)?(?: \d{4}-\d\d-\d\d)?(?: \([^()]*\))?$", re.IGNORECASE)
 # A table cell boundary: a pipe not escaped with a backslash
@@ -27,7 +29,7 @@ def cells(line: str) -> list[str]:
 
 def approved(cell: str) -> bool:
     """Whether an Approved cell says so, after an optional 'Round 7 WS-A; ': approved [by the owner] [date] [(note)]."""
-    return bool(APPROVED.search(cell)) and not PENDING.search(cell)
+    return bool(APPROVED.search(cell)) and not REFUSED.search(cell)
 
 
 def unapproved(text: str) -> tuple[list[tuple[int, str]], bool]:

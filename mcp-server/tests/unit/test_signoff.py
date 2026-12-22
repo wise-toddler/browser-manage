@@ -54,7 +54,10 @@ def check_only_an_approval_passes() -> None:
                  "Crop follow-up; approved by the owner 2026-12-16"):
         assert run(HEAD + f"| case | x | y | z | {cell} |\n") == 0, cell
     refused = ("not approved", "Round 8; not approved", "unapproved", "TBD", "rejected by the owner", "awaiting the owner", "-",
-               "Round 8 WS-A", "to be approved", "approved?", "approved; rejected 2026-12-22", "approved (sign-off pending)")
+               "Round 8 WS-A", "to be approved", "approved?", "approved; rejected 2026-12-22", "approved (sign-off pending)",
+               # A refusal before the approval or in its note
+               "rejected; approved", "not; approved", "TBD; approved", "approved (not yet)", "Approved (TBD)", "approved (rejected 2026-12-22)",
+               "approved 2026-12-22 (revoked)")
     for cell in refused:
         assert run(HEAD + SIGNED + f"| case | x | y | z | {cell} |\n") == 1, cell
         assert run(HEAD + SIGNED + f"\n| case | x | y | z | {cell} |\n") == 1, f"after a blank line: {cell}"

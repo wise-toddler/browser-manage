@@ -822,7 +822,7 @@
    "id": "M50",
    "row": "sign-off: any Approved cell that isn't empty or pending passes (not approved, TBD)",
    "file": "scripts/check_signoff.py",
-   "find": "    return bool(APPROVED.search(cell)) and not PENDING.search(cell)",
+   "find": "    return bool(APPROVED.search(cell)) and not REFUSED.search(cell)",
    "replace": "    return bool(cell) and not PENDING.search(cell)",
    "target": "py",
    "tests": [
