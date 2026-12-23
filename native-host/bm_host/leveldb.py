@@ -1,7 +1,8 @@
 """The current value of one key in a LevelDB directory (Chromium's tables with Snappy blocks, and its logs)."""
 
 # The files are the browser's own, open and changing while they are read, and nothing here trusts them: whatever they
-# hold, current_value answers a value or None, within WORK_MAX and a few times MAX_FILE_SIZE of memory
+# hold, current_value answers a value or None, within WORK_MAX and a few times MAX_FILE_SIZE of memory. Only not being
+# allowed to read them is an error (PermissionError)
 from __future__ import annotations
 
 import os
@@ -262,7 +263,7 @@ def newest(directory: str, user_key: bytes, budget: Budget) -> tuple[int, int, b
 
 
 def current_value(directory: str, user_key: bytes) -> bytes | None:
-    """user_key's value in its newest record in directory; None when absent, deleted, or a file can't be read whole."""
+    """user_key's value in its newest record in directory, else None; PermissionError when we may not read there."""
     # One unreadable file and the answer is None: skipping it could bring back a value it replaced
     budget = Budget()
     for _ in range(LISTINGS):
@@ -270,6 +271,9 @@ def current_value(directory: str, user_key: bytes) -> bytes | None:
             record = newest(directory, user_key, budget)
         except FileNotFoundError:
             continue
+        except PermissionError:
+            # Not damage, and no later try gets past it: the caller must know
+            raise
         except (OSError, Corrupt):
             return None
         return record[2] if record and record[1] == TYPE_VALUE else None

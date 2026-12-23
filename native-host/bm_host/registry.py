@@ -85,7 +85,8 @@ class NamesFile(RegistryFile):
         """Whether old is entry's profile under an earlier id: the extension was removed and added again."""
         if entry["folder"] or old.get("folder"):
             return bool(entry["folder"] == old.get("folder"))
-        # No folder tells them apart (Firefox, whose temporary add-on is new after each restart): the popup name does.
+        # No folder tells them apart (Firefox, whose temporary add-on is new after each restart; any browser on
+        # current macOS): the popup name does.
         # Two profiles that share it are still told as ambiguous while both are connected
         return bool(entry["name"]) and (entry["browser"], entry["name"]) == (old.get("browser"), old.get("name"))
 

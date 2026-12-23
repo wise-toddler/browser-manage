@@ -32,6 +32,8 @@ STDIN, LISTENER, BROWSER_NAME = "stdin", "listener", "browser-name"
 PING_ID = "ping"
 # The names file is written when a name changes, and this often so a connected profile's entry never expires
 REMEMBER_EVERY_S = 24 * 3600
+NAMES_DENIED = ("macOS or file permissions don't let this host read the browser's profile names; a popup name for the "
+                "profile works")
 REQUEST_TOO_LARGE = ("request too large: native messaging carries at most 1MB per message to the extension (send less "
                      "code or smaller files)")
 
@@ -153,6 +155,14 @@ class Host:
             entry["browser_name"] = self.browser_name.name
         return entry
 
+    def browser_name_ready(self) -> None:
+        """A lookup of the browser's name ended: register what changed, or say once that it isn't allowed."""
+        if self.browser_name.take():
+            self.register()
+        elif self.browser_name.denied:
+            # Once: after a refusal no lookup starts, so none ends
+            self.log.line(NAMES_DENIED)
+
     def recall(self) -> None:
         """Start from the browser's name an earlier host found: a call naming the profile right now finds it."""
         assert self.identity is not None
@@ -225,8 +235,7 @@ class Host:
                 if self.listener.sock is not None:
                     self.clients.accept(self.listener.sock)
             elif key.data == BROWSER_NAME:
-                if self.browser_name.take():
-                    self.register()
+                self.browser_name_ready()
             else:
                 self.client_ready(cast(socket.socket, key.fileobj), events)
 

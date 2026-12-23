@@ -711,6 +711,48 @@ def check_added_again() -> None:
     print("PASS [H15] [NM1] an add-on added again is found by its popup name; two online are ambiguous; offline, no other profile is taken")
 
 
+def check_denied_folder() -> None:
+    """[H13] [H15] an Edge whose data the host may not read (macOS): one log line, and popup names do all they did, added again too."""
+    run, edge = run_dir("d"), Browser({"Default": "Personal"})
+    DIRS.append(edge.udd)
+    for profile in ("old", "new"):
+        edge.make(profile, profile, ext_id=EXTENSION_ID)
+    os.chmod(os.path.join(edge.udd, "Local State"), 0)
+    client = ExtensionClient(clock=SystemClock(), run_dir=run)
+    said = "popup name"
+
+    def refusals() -> int:
+        return sum(said in text for text in host_log(run).splitlines())
+    ext = Ext(run, "old", name="work", browser="edge", browsers=edge.udd)
+    try:
+        started(ext, "edge-old")
+        assert wait_for(lambda: refusals() == 1), host_log(run)
+        before = registry(run)["edge-old"]["last_seen"]
+        ext.send({"id": "ping", "result": {}})
+        assert wait_for(lambda: registry(run)["edge-old"]["last_seen"] > before)
+        assert client.call("getTabs", {"n": 1}, profile="work") == Ok({"n": 1}) and "browser_name" not in registry(run)["edge-old"]
+        ext.close()
+        exited(ext)
+        # Offline, its name is still its own: a connected Chrome whose id merely holds the word doesn't get the call
+        ext = Ext(run, "work", name=None, browser="chrome", browsers=edge.udd)
+        started(ext, "chrome-work")
+        got = client.call("getTabs", {}, profile="work")
+        assert isinstance(got, ExtFailure) and got.message == "Profile 'work' not found. Active: ['chrome-work']", got
+        ext.close()
+        exited(ext)
+        # Removed and added again: a new id without a name, until the user types it in the popup again
+        ext = Ext(run, "new", name=None, browser="edge", browsers=edge.udd)
+        started(ext, "edge-new")
+        ext.send({"action": "rename", "payload": {"name": "work"}})
+        assert wait_for(lambda: registry(run)["edge-new"]["name"] == "work"), registry(run)
+        assert wait_for(lambda: client.call("getTabs", {"n": 2}, profile="work") == Ok({"n": 2})), client.call("getTabs", {}, profile="work")
+        assert wait_for(lambda: refusals() == 3), "one line per host: " + host_log(run)
+    finally:
+        ext.close()
+        exited(ext)
+    print("PASS [H13] [H15] a host refused the browser's data says so once; popup names, offline ones and a re-added Edge still work")
+
+
 def main() -> None:
     """Run every check against one long-lived pair of hosts, then the ones that need their own host; list the failures."""
     failed = []
@@ -725,7 +767,7 @@ def main() -> None:
         except Exception:
             failed.append(check.__name__)
             print(f"FAIL {check.__name__}\n{traceback.format_exc()}")
-    for solo in (check_exact_cap, check_epipe, check_corrupt_length, check_bad_run_dir, check_browser_name, check_added_again):
+    for solo in (check_exact_cap, check_epipe, check_corrupt_length, check_bad_run_dir, check_browser_name, check_added_again, check_denied_folder):
         try:
             solo()
         except Exception:

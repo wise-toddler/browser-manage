@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -386,6 +387,60 @@ def check_browser_name() -> None:
     bad.look(("brave", WORK_ID))
     assert not finish(bad) and bad.name is None
     print("PASS [H13] the lookup runs beside its caller; found once, renamed by Local State, retried less and less")
+
+
+@contextlib.contextmanager
+def unreadable(path: str, code: int = 0) -> Iterator[None]:
+    """path and what is under it can't be opened or listed: by its mode, or (code) as macOS refuses an app's data (EPERM)."""
+    if not code:
+        mode = os.stat(path).st_mode
+        os.chmod(path, 0)
+        try:
+            yield
+        finally:
+            os.chmod(path, mode)
+        return
+
+    def refusing(real: Any) -> Any:
+        def call(p: Any, *a: Any, **k: Any) -> Any:
+            if isinstance(p, str) and (p + "/").startswith(path + "/"):
+                raise PermissionError(code, os.strerror(code), p)
+            return real(p, *a, **k)
+        return call
+    # json.load's file comes from the builtin open, the database files from os.open
+    with mock.patch("builtins.open", refusing(open)), mock.patch.object(os, "open", refusing(os.open)), \
+            mock.patch.object(os, "listdir", refusing(os.listdir)):
+        yield
+
+
+def check_denied() -> None:
+    """[H13] a browser's data this host may not read ends the lookup for its life; what is merely not there is looked for again."""
+    b = three_profiles()
+    state, storage = os.path.join(b.udd, "Local State"), b.storage("Work")
+    for path, code in ((state, 0), (state, errno.EPERM), (storage, 0), (storage, errno.EPERM), (os.path.join(storage, "000005.ldb"), 0)):
+        n = BrowserName(EXT_ID, lambda _: [b.udd])
+        with unreadable(path, code):
+            n.look(("edge", WORK_ID))
+            assert not finish(n) and n.denied and n.name is None, (path, code)
+        for identity in (("edge", WORK_ID), ("edge", PERSONAL_ID)):
+            n.look(identity)
+            assert n._thread is None and n.denied, "readable again, but this host was refused: no further lookup"
+    known = BrowserName(EXT_ID, lambda _: [b.udd])
+    known.look(("edge", WORK_ID))
+    assert finish(known) and known.name == "Work"
+    os.utime(state, ns=(9, 9))
+    with unreadable(state, errno.EPERM):
+        known.look(("edge", WORK_ID))
+        assert not finish(known) and known.denied and known.name == "Work", "refused later: the name it found stays"
+    other = three_profiles()
+    n = BrowserName(EXT_ID, lambda _: [b.udd, other.udd])
+    with unreadable(state):
+        n.look(("edge", WORK_ID))
+        assert finish(n) and n.name == "Work" and not n.denied, "found in a folder it may read (another channel's)"
+    gone = BrowserName(EXT_ID, lambda _: [b.udd])
+    gone.look(("edge", LOST_ID))
+    assert not finish(gone) and not gone.denied, "not there is not refused"
+    print("PASS [H13] refused by permissions: one lookup, then none for this host's life; not found: tried again")
 
 
 # ---------------------------------------------------------------- the names file and the host
