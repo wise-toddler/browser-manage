@@ -32,8 +32,12 @@ class BrowserName:
         self._place: tuple[str, str] | None = None
         self._state = LocalState()
         self._thread: threading.Thread | None = None
+        self._refused = False
         self._found: tuple[Identity, tuple[str, str] | None, str | None] | None = None
         self._skip, self._wait = 0, 1
+        # The system refused to let this process read the browser's data: it will again, so nothing more is looked up.
+        # On macOS (TCC) that is the rule for a host its browser started, without the user being asked
+        self.denied = False
         # The thread writes a byte when it is done, so the event loop wakes for the result
         self._done, self._signal = os.pipe()
         os.set_blocking(self._done, False)
@@ -48,7 +52,7 @@ class BrowserName:
             self.identity, self.folder, self._place = identity, None, None
             self.name = GECKO_NAMES.get(identity[0])
             self._skip, self._wait = 0, 1
-        if self.ext_id is None or self._thread is not None:
+        if self.ext_id is None or self.denied or self._thread is not None:
             return
         if self._skip > 0:
             self._skip -= 1
@@ -67,6 +71,8 @@ class BrowserName:
         try:
             place = place or find_profile(self.user_data_dirs(identity[0]), identity[1], self.ext_id, self._state)
             name = self._state.names(place[0]).get(place[1]) if place else None
+        except PermissionError:
+            place, self._refused = None, True
         except (OSError, ValueError):
             # e.g. a malformed $BROWSER_MANAGE_USER_DATA_DIRS: no name
             place = None
@@ -79,6 +85,7 @@ class BrowserName:
         with contextlib.suppress(BlockingIOError):
             os.read(self._done, 1)
         found, self._found, self._thread = self._found, None, None
+        self.denied = self._refused
         if found is None or self.identity is None:
             return False
         identity, place, name = found

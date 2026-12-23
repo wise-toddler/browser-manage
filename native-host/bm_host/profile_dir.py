@@ -48,7 +48,7 @@ class LocalState:
         self._read: dict[str, tuple[int, dict[str, str | None]]] = {}
 
     def names(self, user_data_dir: str) -> dict[str, str | None]:
-        """Profile folder -> its name in the browser's menu; {} when Local State is missing, too big or not one."""
+        """Profile folder -> its name in the browser's menu; {} without a usable Local State; or PermissionError."""
         path = os.path.join(user_data_dir, LOCAL_STATE)
         try:
             st = os.stat(path)
@@ -56,6 +56,8 @@ class LocalState:
             if cached and cached[0] == st.st_mtime_ns:
                 return cached[1]
             names = self._parse(path) if st.st_size <= LOCAL_STATE_MAX_BYTES else {}
+        except PermissionError:
+            raise
         except (OSError, ValueError, RecursionError):
             return {}
         self._read[user_data_dir] = (st.st_mtime_ns, names)
@@ -85,12 +87,31 @@ def stored_profile_id(profile_dir: str, ext_id: str) -> str | None:
     return stored if isinstance(stored, str) else None
 
 
+def _holds(profile_dir: str, ext_id: str, profile_id: str, refused: list[PermissionError]) -> bool:
+    """Whether our extension's storage in profile_dir holds profile_id; a refusal is noted and counts as no."""
+    try:
+        return stored_profile_id(profile_dir, ext_id) == profile_id
+    except PermissionError as e:
+        refused.append(e)
+        return False
+
+
 def find_profile(user_data_dirs: list[str], profile_id: str, ext_id: str | None,
                  state: LocalState) -> tuple[str, str] | None:
     """(user data dir, folder) of the one profile whose storage of our extension holds profile_id, else None."""
+    # PermissionError when it wasn't found and some of it may not be read: looking again won't help
     if ext_id is None:
         return None
-    found = [(udd, folder) for udd in user_data_dirs for folder in state.names(udd)
-             if stored_profile_id(os.path.join(udd, folder), ext_id) == profile_id]
+    found: list[tuple[str, str]] = []
+    refused: list[PermissionError] = []
+    for udd in user_data_dirs:
+        try:
+            folders = state.names(udd)
+        except PermissionError as e:
+            refused.append(e)
+            continue
+        found += [(udd, f) for f in folders if _holds(os.path.join(udd, f), ext_id, profile_id, refused)]
+    if refused and not found:
+        raise refused[0]
     # Two folders with one id (a copied profile): either name could be the wrong one
     return found[0] if len(found) == 1 else None

@@ -1471,6 +1471,17 @@
    ]
   },
   {
+   "id": "M89b",
+   "row": "host: a refused lookup of the browser's name is tried again",
+   "file": "native-host/bm_host/browser_name.py",
+   "find": "if self.ext_id is None or self.denied or self._thread is not None:",
+   "replace": "if self.ext_id is None or self._thread is not None:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_host_names.py"
+   ]
+  },
+  {
    "id": "M90",
    "row": "profiles: an offline winner's name goes to the runner-up",
    "file": "mcp-server/browser_manage/core/profiles.py",

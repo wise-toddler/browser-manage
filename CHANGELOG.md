@@ -23,6 +23,8 @@ the tag matches the manifest and the version has a section here).
   extension's own storage folder, beside its other work, and reads nothing else there. A name keeps meaning its profile
   while that profile's browser is closed (for 30 days): the call says not found, it never goes to another profile of
   that name. A tool call looks its profile up once, so a rename in the middle can't split it. (Contributed by Abhinav, #71.)
+  On current macOS the system doesn't let the host read the browser's data: there a profile needs a popup name (or its
+  id), and the host's log says so once. The browser's own name works on Linux and wherever the system allows the read.
 - Tests: a headless Chrome the browser tests start is killed, with its throwaway dir, when its test process is killed
   outright (SIGKILL runs no exit handler): a detached reaper per Chrome watches the test's pid. Two leaked Chromes had
   run for 13 h, each with a search item in the macOS menu bar.
