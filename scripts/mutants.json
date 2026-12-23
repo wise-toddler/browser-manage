@@ -1482,6 +1482,17 @@
    ]
   },
   {
+   "id": "M89c",
+   "row": "host: the registry entry is written before the names",
+   "file": "native-host/bm_host/host.py",
+   "find": "        for what, write in ((\"Names file\", self.remember), (\"Registry\", self.put_entry)):\n",
+   "replace": "        for what, write in ((\"Registry\", self.put_entry), (\"Names file\", self.remember)):\n",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_host_names.py"
+   ]
+  },
+  {
    "id": "M90",
    "row": "profiles: an offline winner's name goes to the runner-up",
    "file": "mcp-server/browser_manage/core/profiles.py",

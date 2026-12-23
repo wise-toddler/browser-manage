@@ -191,12 +191,19 @@ class Host:
         """Write this profile's entry once identified; a failed write is logged, never fatal (the next pong retries)."""
         if self.identity is None:
             return
-        try:
-            self.registry.put(runtime.entry_key(*self.identity), self.entry())
-            self.remember()
-        except OSError as e:
-            # Disk full or the dir went away: connected clients keep being served
-            self.log.line(f"Registry update failed: {e}")
+        # The names first: active before its earlier id is forgotten, a re-added profile's name would match both. In
+        # between it is not found, which sends no call anywhere (the server reads the registry first, then the names)
+        for what, write in (("Names file", self.remember), ("Registry", self.put_entry)):
+            try:
+                write()
+            except OSError as e:
+                # Disk full or the dir went away: connected clients keep being served
+                self.log.line(f"{what} update failed: {e}")
+
+    def put_entry(self) -> None:
+        """Write this profile's registry entry; OSError when it can't."""
+        assert self.identity is not None
+        self.registry.put(runtime.entry_key(*self.identity), self.entry())
 
     def unregister(self) -> None:
         """Remove this profile's entry, only while it still names this process (a newer host may own it)."""

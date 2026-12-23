@@ -551,6 +551,39 @@ def check_host() -> None:
     print("PASS [H13] [H15] Host: registered at once, the browser's name follows, remembered past its exit")
 
 
+def check_names_first() -> None:
+    """[H15] the names file is written before the registry entry (a re-added id is never active beside its old one); a failed one stops nothing."""
+    run, b = runtime.private_dir(tempfile.mkdtemp(prefix="r", dir="/tmp")), three_profiles()
+    me = {"browser": "firefox", "name": "research"}
+
+    def registered() -> set[str]:
+        return set(RegistryFile(runtime.registry_path(run)).entries())
+    try:
+        with host(run, b) as h:
+            h.identify({**me, "profile": "old"})
+        with host(run, b) as h:
+            real, active = h.known.remember, []
+
+            def remember(key: str, entry: dict[str, Any]) -> None:
+                active.append(key in registered())
+                real(key, entry)
+            with mock.patch.object(h.known, "remember", remember):
+                h.identify({**me, "profile": "new"})
+            assert active == [False] and registered() == {"firefox-new"}, (active, registered())
+            assert set(names_of(run)) == {"firefox-new"}, names_of(run)
+        with host(run, b) as h:
+            with mock.patch.object(h.known, "remember", side_effect=OSError(errno.ENOSPC, "disk full")):
+                h.identify({**me, "profile": "third"})
+            assert registered() == {"firefox-third"}, "the names file can't be written: registered all the same"
+            with open(os.path.join(run, "log")) as f:
+                assert "disk full" in f.read()
+            h.register()
+            assert set(names_of(run)) == {"firefox-third"}, "the next pong writes the names"
+    finally:
+        shutil.rmtree(run, ignore_errors=True)
+    print("PASS [H15] names first, then the registry entry; a failed names write is logged, tried again and stops nothing")
+
+
 def main() -> None:
     """Run every check in a temp dir of its own; list the failures at the end."""
     failed = []
