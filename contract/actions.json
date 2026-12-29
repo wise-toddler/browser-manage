@@ -44,7 +44,9 @@
     "reply": {"is": "obj", "fields": {
       "ok": "bool?", "action": "str?", "tab_id": "int?", "url": "str|null?", "title": "str?", "ready": "str?", "mode": "str?",
       "hit": "str?", "at": "obj?", "warning": "str?", "textMatches": "int?", "painted": "bool?", "tabClosed": "bool?",
-      "changed": "obj?", "expect": "obj?", "settled_ms": "num?", "loading": "bool?"}}
+      "changed": "obj?", "expect": "obj?", "settled_ms": "num?", "loading": "bool?",
+      "accepted": "bool?", "dialog": "obj?", "visible": "bool?", "method": "str?", "page": "str?", "frames": "int?", "ms": "int?",
+      "note": "str?", "stopped": "bool?"}}
   },
   "screenshot": {
     "source": "native", "inPage": true, "resend": "safe", "focus": null,
@@ -101,8 +103,9 @@
     "worstCase": {},
     "payload": {},
     "reply": {"is": "list<obj>", "fields": {
-      "id": "int", "url": "str?", "title": "str?", "created_at": "num?", "last_visited_at": "num?", "open_duration_mins": "num?",
-      "idle_duration_mins": "num?"}}
+      "id": "int", "windowId": "int?", "title": "str?", "url": "str?", "groupId": "int?", "groupInfo": "obj|null?",
+      "active": "bool?", "pinned": "bool?", "discarded": "bool?", "status": "str?", "created_at": "num?", "last_visited_at": "num?",
+      "open_duration_mins": "num?", "idle_duration_mins": "num?"}}
   },
   "getStaleTabs": {
     "source": "native", "inPage": false, "resend": "safe", "focus": null,
@@ -110,8 +113,9 @@
     "worstCase": {},
     "payload": {"thresholdHours": "num?"},
     "reply": {"is": "list<obj>", "fields": {
-      "id": "int", "url": "str?", "title": "str?", "created_at": "num?", "last_visited_at": "num?", "open_duration_mins": "num?",
-      "idle_duration_mins": "num?"}}
+      "id": "int", "windowId": "int?", "title": "str?", "url": "str?", "groupId": "int?", "groupInfo": "obj|null?",
+      "active": "bool?", "pinned": "bool?", "discarded": "bool?", "status": "str?", "created_at": "num?", "last_visited_at": "num?",
+      "open_duration_mins": "num?", "idle_duration_mins": "num?"}}
   },
   "getDecisionLog": {
     "source": "native", "inPage": false, "resend": "unsafe", "focus": null,
@@ -192,7 +196,8 @@
       "paint": "bool?", "report": "bool?", "waitUntil": "str?", "expectText": "str?", "expectSelector": "str?", "expectUrl": "str?",
       "expectGone": "bool?"},
     "reply": {"is": "obj", "fields": {
-      "ok": "bool?", "uploaded": "int?", "mode": "str?", "changed": "obj?", "expect": "obj?", "warning": "str?"}}
+      "ok": "bool?", "uploaded": "int?", "mode": "str?", "changed": "obj?", "expect": "obj?", "warning": "str?",
+      "target": "str?"}}
   },
   "debugCapture": {
     "source": "native", "inPage": {"equals": {"mode": "start"}}, "resend": "unsafe", "focus": null,
@@ -239,7 +244,8 @@
       "open": "bool?", "waitUntil": "str?", "timeoutMs": "int?", "paint": "bool?"},
     "reply": {"is": "obj", "fields": {
       "tab_id": "int?", "name": "str?", "how": "str?", "url": "str?", "title": "str?", "group": "str|null?", "ready": "str?",
-      "matches": "int?", "warning": "str?", "handles": "list<obj>?", "forgotten": "bool?"}}
+      "matches": "int?", "warning": "str?", "handles": "list<obj>?", "forgotten": "bool?", "settled_ms": "num?",
+      "painted": "bool?"}}
   },
   "resolveTab": {
     "source": "native", "inPage": false, "resend": "safe", "focus": null,
