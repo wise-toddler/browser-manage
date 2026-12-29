@@ -143,7 +143,12 @@ def cmd_predictions(ctx: ToolContext, profile: str) -> None:
             continue
         marker = 'X' if prob > LIKELY else '~' if prob > MAYBE else '.'
         print(f'{prob:>4.0%} {marker} {p.get("confidence", "?"):>10} {p.get("domain", ""):<40} '
-              f'{p.get("title", "")[:TITLE_CHARS]}')
+              f'{_shown(p.get("title", "")[:TITLE_CHARS])}')
+
+
+def _shown(title: str) -> str:
+    """A page's title for the terminal: a character that isn't printable (an escape sequence's, a newline) as U+FFFD."""
+    return "".join(c if c.isprintable() else "\ufffd" for c in title)
 
 
 def _domain(url: str) -> str:
@@ -240,7 +245,7 @@ def cmd_tabs(ctx: ToolContext, profile: str) -> None:
         gid = t.get('groupId', -1)
         group = f'grp-{gid}' if gid != -1 else 'ungrouped'
         # Per-tab tracking isn't in this listing: the domain only
-        print(f'{group:<12} {"":>6} {t.get("title", "")[:TAB_TITLE_CHARS]:<40} '
+        print(f'{group:<12} {"":>6} {_shown(t.get("title", "")[:TAB_TITLE_CHARS]):<40} '
               f'{_domain(t.get("url", ""))[:TAB_DOMAIN_CHARS]:<35}')
 
 

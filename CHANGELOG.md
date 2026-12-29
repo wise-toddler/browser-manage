@@ -11,6 +11,7 @@ the tag matches the manifest and the version has a section here).
 - `out_path` of `browser_run_script` and `browser_read_network` writes text that holds half an emoji (as U+FFFD) instead
   of failing.
 - `browser_sheets_write` reports the frames of other extensions that any of its steps removed, not only its page scripts.
+- `bm tabs` and `bm predictions` print a page's title without terminal control characters.
 
 ## 4.1.0 (2026-12-23)
 

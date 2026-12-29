@@ -132,6 +132,20 @@ def check_seed_kept_skips_browser_pages() -> None:
     print(f"PASS [R7-S-4] seed-kept skips {len(skipped)} browser and extension pages by the contract's rule, seeds about:blank and web pages")
 
 
+def check_titles_printable() -> None:
+    """[D8] `bm tabs` and `bm predictions` print a page's title with every character a terminal could act on replaced, one line a tab."""
+    title = "a\x1b]0;pwn\x07\x1b[2J\r\nfake\u202e\x9b\ud83d é \U0001f600"
+    want = "a�]0;pwn��[2J��fake��� é \U0001f600"
+    tabs = [{**TABS[0], "title": title}]
+    out, code = bm(kit.fake(("getTabs", tabs)), "tabs", "edge-x")
+    assert code == 0 and want in out and len(out.splitlines()) == 3, ascii(out)
+    preds = kit.fake(("getTabs", tabs), ("getDecisionLog", {"data": DECISIONS}), ("getDomainStats", {"data": STATS}), ("getTabTracking", {"data": {}}))
+    out, code = bm(preds, "predictions", "edge-x")
+    assert code == 0 and want in out and len(out.splitlines()) == 3, ascii(out)
+    out.encode()
+    print("PASS [D8] tabs and predictions: ESC, CSI, line breaks, bidi controls and half an emoji in a title print as U+FFFD")
+
+
 def check_tool_error_exits() -> None:
     """[D8] a failed tool call ends the command with the tool's message, not a traceback."""
     with aliases(ALIASES):
@@ -142,7 +156,7 @@ def check_tool_error_exits() -> None:
 
 def main() -> None:
     """Run every check."""
-    kit.checks(check_help_and_unknown, check_aliases_from_env, check_every_command, check_seed_kept_skips_browser_pages, check_tool_error_exits)
+    kit.checks(check_help_and_unknown, check_aliases_from_env, check_every_command, check_seed_kept_skips_browser_pages, check_titles_printable, check_tool_error_exits)
 
 
 if __name__ == "__main__":
