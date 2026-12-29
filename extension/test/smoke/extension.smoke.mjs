@@ -6,7 +6,8 @@
 // renders, the host registers in a temp run dir, and the server's real transport
 // (browser_manage.transport.client.ExtensionClient) sends ping and getTabs through it, then a real page action: a click
 // on a fixture page served from 127.0.0.1 (browser_action's `action` through the loaded extension's debugger path) and
-// getPageText reading its effect back. When Chrome goes, the host must remove its socket and registry entry. Never touches the user's browser, profiles, NativeMessagingHosts or the live
+// getPageText reading its effect back, and [C11] runScript on a page where a second extension (other-extension/) holds
+// frames in closed shadow roots, which Chrome refuses the debugger over until they are gone. When Chrome goes, the host must remove its socket and registry entry. Never touches the user's browser, profiles, NativeMessagingHosts or the live
 // hosts' run dir.
 // Env: CFT (required), EXT_DIR (load this unpacked extension instead of extension/, e.g. the unzipped release),
 //      BM_PYTHON (a Python 3.10+ for the transport client; default python3), BM_HOST_PYTHON (the host's interpreter,
@@ -34,6 +35,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..', '..');
 const EXT = process.env.EXT_DIR ? resolve(process.env.EXT_DIR) : join(REPO, 'extension');
 if (!existsSync(join(EXT, 'manifest.json'))) { console.error(`extension.smoke: no manifest.json in ${EXT} (EXT_DIR)`); process.exit(1); }
+// Another extension, whose frames block the debugger on /foreign.html (C11)
+const OTHER = join(HERE, 'other-extension');
 const MANIFEST = JSON.parse(readFileSync(join(EXT, 'manifest.json'), 'utf8'));
 const HOST = process.env.BM_HOST ? resolve(process.env.BM_HOST) : join(REPO, 'native-host', 'host.py');
 const py = spawnSync(process.env.BM_PYTHON || 'python3', ['-c', 'import sys; print(sys.executable); sys.exit(sys.version_info < (3, 10))'], { encoding: 'utf8' });
@@ -80,7 +83,7 @@ async function until(what, fn, ms = 30000) {
 const port = await new Promise(res => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const getJson = async path => (await globalThis.fetch(`http://127.0.0.1:${port}${path}`, { signal: globalThis.AbortSignal.timeout(5000) })).json();
 const chrome = spawn(CFT, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(dir, 'profile')}`,
-  '--no-first-run', '--no-default-browser-check', `--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`, 'about:blank'],
+  '--no-first-run', '--no-default-browser-check', `--load-extension=${EXT},${OTHER}`, `--disable-extensions-except=${EXT},${OTHER}`, 'about:blank'],
 { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, TAB_MANAGER_DIR: tm } });
 let stderr = '';
 chrome.stderr.on('data', d => { stderr = (stderr + d).slice(-4000); });
@@ -110,15 +113,19 @@ key = f"{active[0]['browser']}-{active[0]['profile']}"
 plain = lambda r: {"ok": r.value} if isinstance(r, Ok) else {"error": r.message, "fields": r.fields}
 tabs = client.call("getTabs", {}, profile=key)
 # A page action on the fixture tab: click its button, then read the page's text and title back
-fixture = next((t["id"] for t in (tabs.value if isinstance(tabs, Ok) else []) if t.get("url") == sys.argv[4]), None)
+tab_at = lambda url: next((t["id"] for t in (tabs.value if isinstance(tabs, Ok) else []) if t.get("url") == url), None)
+fixture, foreign = tab_at(sys.argv[4]), tab_at(sys.argv[5])
 page = {} if fixture is None else {
     "click": plain(client.call("action", {"tabId": fixture, "action": "click", "selector": "#go"}, profile=key)),
     "text": plain(client.call("getPageText", {"tabId": fixture}, profile=key))}
+# Twice: the first run removes the other extension's frames and says so, the second finds none
+script = {"tabId": foreign, "code": "document.title"}
+blocked = [] if foreign is None else [plain(client.call("runScript", script, profile=key)) for _ in range(2)]
 print(json.dumps({"key": key, "entry": active[0], "ping": plain(client.call("ping", {}, profile=key)),
-                  "tabs": plain(tabs), "fixture": fixture, "page": page}))
+                  "tabs": plain(tabs), "fixture": fixture, "page": page, "blocked": blocked}))
 `;
-const transport = (waitS, fixtureUrl) => new Promise((res, rej) => {
-  const p = spawn(PYTHON, ['-c', CLIENT, join(REPO, 'mcp-server'), String(waitS), tm, fixtureUrl], { env: { ...process.env, TAB_MANAGER_DIR: tm }, stdio: ['ignore', 'pipe', 'pipe'] });
+const transport = (waitS, fixtureUrl, foreignUrl) => new Promise((res, rej) => {
+  const p = spawn(PYTHON, ['-c', CLIENT, join(REPO, 'mcp-server'), String(waitS), tm, fixtureUrl, foreignUrl], { env: { ...process.env, TAB_MANAGER_DIR: tm }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';
   p.stdout.on('data', d => { out += d; });
   p.stderr.on('data', d => { err += d; });
@@ -131,13 +138,19 @@ const FIXTURE = '<!doctype html><title>smoke fixture</title><p>smoke fixture pag
   + '<button id="go" onclick="document.title = \'clicked\'">Go</button>';
 // A page whose subframe never finishes loading (its request is never answered)
 const LOADING = '<!doctype html><title>loading fixture</title><iframe src="/never"></iframe>';
+// Pages the other extension puts a frame of its own in, the second inside the first
+const FOREIGN = {
+  '/foreign.html': '<!doctype html><title>foreign fixture</title><p>page</p><iframe src="/foreign-sub.html"></iframe>',
+  '/foreign-sub.html': '<!doctype html><title>foreign subframe</title><p>subframe</p>',
+};
 const site = http.createServer((req, res) => {
   if (req.url === '/never') return;
   res.setHeader('content-type', 'text/html');
-  res.end(req.url === '/loading.html' ? LOADING : FIXTURE);
+  res.end(FOREIGN[req.url] ?? (req.url === '/loading.html' ? LOADING : FIXTURE));
 });
 await new Promise(res => site.listen(0, '127.0.0.1', res));
 const fixtureUrl = `http://127.0.0.1:${site.address().port}/fixture.html`;
+const foreignUrl = new URL('/foreign.html', fixtureUrl).href;
 let hostPid = null;
 process.on('exit', cleanup);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
@@ -188,6 +201,13 @@ try {
   const shown = await until('the popup to render its tab count', async () => Number(await evaluate("document.getElementById('stat-total').textContent")) || null, 10000);
   assert.ok(shown >= 1, `popup shows ${shown} tabs`);
 
+  // The page with another extension's frames, in a background tab once the fixture's is in front
+  const foreign = await send('Target.createTarget', { url: foreignUrl });
+  const { sessionId: foreignSession } = await send('Target.attachToTarget', { targetId: foreign.targetId, flatten: true });
+  const menus = "[document, document.querySelector('iframe').contentDocument].filter(d => d.documentElement.dataset.menu).length";
+  const foreignEval = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, foreignSession)).result.value;
+  await until('the other extension\'s frames in the page and its subframe', async () => (await foreignEval(menus)) === 2);
+
   // The fixture page, in a tab of its own (in front: a page action on it needs no hidden-tab painting)
   const fixture = await send('Target.createTarget', { url: fixtureUrl });
   const { sessionId: fixtureSession } = await send('Target.attachToTarget', { targetId: fixture.targetId, flatten: true });
@@ -195,7 +215,7 @@ try {
   await until('the fixture page to load', async () => (await fixtureEval('document.readyState')) === 'complete');
 
   // The native host round trip: the worker's connectNative started the host, which registered in the test's run dir
-  const via = await transport(60, fixtureUrl);
+  const via = await transport(60, fixtureUrl, foreignUrl);
   hostPid = via.entry.pid;
   assert.strictEqual(dirname(via.entry.sock), tm, `socket outside the run dir: ${JSON.stringify(via.entry)}`);
   assert.strictEqual(statSync(via.entry.sock).mode & 0o777, 0o600);
@@ -208,6 +228,15 @@ try {
   assert.strictEqual(via.page.click?.ok?.ok, true, JSON.stringify(via.page));
   assert.ok(via.page.text?.ok?.title === 'clicked' && via.page.text.ok.text.includes('smoke fixture page'), JSON.stringify(via.page));
   assert.strictEqual(await fixtureEval('document.title'), 'clicked');
+
+  // [C11] Chrome refused the debugger over the other extension's frames, in the page and in its subframe: runScript took
+  // both away, ran, and says so (its id: Chrome's for an unpacked extension); then the debugger attaches as usual
+  const [dropped, after] = via.blocked;
+  assert.strictEqual(dropped?.ok?.result, 'foreign fixture', JSON.stringify(via.blocked));
+  assert.strictEqual(dropped.ok.mode, undefined, 'ran without the debugger, which still did not attach');
+  assert.strictEqual(dropped.ok.warning, `removed 2 frame(s) of other extensions (${idOf(OTHER)}) so the debugger could attach; `
+    + 'that extension may add them back');
+  assert.deepStrictEqual([after.ok?.result, after.ok?.warning], ['foreign fixture', undefined], JSON.stringify(via.blocked));
 
   // The host's reader on files this Chrome wrote itself (H14): the profile is found by its id in the extension's storage.
   // Read here, not awaited in the registry: Chrome writes Local State some seconds after it starts, and the host looks
@@ -248,7 +277,7 @@ print(place[1], state.names(place[0])[place[1]]) if place else sys.exit(1)`;
   console.log(`extension.smoke OK (${worker.url.replace(origin, '')}${process.env.EXT_DIR ? ` from ${EXT}` : ''}; popup page: ping, `
     + `getTabs (${tabs.length}), getDecisionLog, render; native host ${HOST.replace(`${REPO}/`, '')} ${via.key}: ping, getTabs `
     + `(${via.tabs.ok.length}), action click (${via.page.click.ok.mode ?? 'ok'}) + getPageText on a fixture page through `
-    + 'transport.client; [C11] frames counted while one still loads; cleaned up on exit)');
+    + 'transport.client; [C11] another extension\'s frames removed for runScript, frames counted while one still loads; cleaned up on exit)');
 } catch (e) {
   let hostLog = '';
   try { hostLog = readFileSync(join(tm, 'tab-manager-host.log'), 'utf8').slice(-2000); } catch { /* swallow: no log yet */ }
