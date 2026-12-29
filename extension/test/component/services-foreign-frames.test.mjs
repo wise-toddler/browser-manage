@@ -49,6 +49,16 @@ await check('[FF1] each of them says which frames went, on the debugger, on the 
   }
 });
 
+await check('[C12] the first command of each only reads, so it can run again after a frame that came in under it', async () => {
+  let tabId = 25;
+  for (const [action, p] of samplePayloads(0).filter(([a, q]) => MAY_DROP.includes(nameOf(a, q)))) {
+    const i = fake.log.length;
+    await call(action, { ...p, tabId: tabId++ });
+    const first = fake.log.slice(i).find(e => e.api === 'debugger.sendCommand' && e.method !== 'Page.enable');
+    assert.strictEqual(first?.mutating, false, `${nameOf(action, p)}: ${JSON.stringify(first)}`);
+  }
+});
+
 await check('[FF1] a screenshot whose visible-window fallback throws still says which frames went', async () => {
   const r = await blocked(() => {
     world.errors['windows.get'] = 'No window with id: 1.';

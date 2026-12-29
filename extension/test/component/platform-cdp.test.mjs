@@ -1,7 +1,7 @@
 // Run: node extension/test/component/platform-cdp.test.mjs
 // platform/cdp.js (architecture.md §2.1 L1, §3.3) on FakeChrome: the one owner of chrome.debugger. One attachment per tab shared by
 // every caller (refcounted), kept for IDLE_DETACH_MS after its last use unless pinned; pins per owner; JS dialogs known
-// from the Page events; timeouts. Invariants C1–C8 (C9 worker start: platform-cdp-start.test.mjs; C10 no debugger API:
+// from the Page events; timeouts. Invariants C1–C8, C11–C12 (C9 worker start: platform-cdp-start.test.mjs; C10 no debugger API:
 // platform-cdp-missing.test.mjs). withDebugger(tabId, fn(cmd), { keep, allowDialog }); cmd(method, params, ms, label).
 import assert from 'node:assert';
 import {
@@ -702,6 +702,88 @@ await check('[C11] ... a pin never drops: refused, nothing counted', async () =>
     delete world.page.countForeignFrames;
   }
   assert.deepStrictEqual(fake.log.slice(i).filter(e => /ForeignFrames$/.test(e.fn ?? '')), []);
+});
+
+// The nth command sent on tab gets Chrome's detach (another extension's frame came in, or reason says otherwise)
+async function detachedAt(tab, nth, fn, { reason = 'target_closed', frames = 1 } = {}) {
+  fake.addTab({ id: tab, url: `https://site${tab}.example/`, title: `Tab ${tab}` });
+  const { sendCommand } = fake.chrome.debugger;
+  let n = 0;
+  fake.chrome.debugger.sendCommand = (target, method, params) => {
+    if (target.tabId !== tab || method === 'Page.enable' || ++n !== nth) return sendCommand(target, method, params);
+    chromeDetaches(tab, reason);
+    world.errors = attachErrors(FOREIGN_FRAME, null);
+    return Promise.reject(new Error('Detached while handling command.'));
+  };
+  world.page.countForeignFrames = frames;
+  world.page.dropForeignFrames = ['aaaa'];
+  try {
+    return await fn();
+  } finally {
+    fake.chrome.debugger.sendCommand = sendCommand;
+    delete world.errors;
+    delete world.page.countForeignFrames;
+    delete world.page.dropForeignFrames;
+  }
+}
+// A call of two commands that may drop frames: how it ended, how often it ran, the frames it was told of
+async function twoCommands(tab, nth, opts, may = true) {
+  let runs = 0;
+  const told = [];
+  const onDrop = may ? ids => told.push(...ids) : undefined;
+  const r = await detachedAt(tab, nth, () => outcome(cdp.withDebugger(tab, async cmd => {
+    runs += 1;
+    await cmd('Runtime.enable');
+    await cmd('Log.enable');
+    return 'ran';
+  }, { onDrop })), opts);
+  return [r.value ?? r.error.message, runs, told];
+}
+const DETACHED = 'Detached while handling command.';
+
+await check('[C12] another extension\'s frame appearing under a call\'s first command: dropped, told, and the call runs once more', async () => {
+  assert.deepStrictEqual(await twoCommands(70, 1), ['ran', 2, ['aaaa']]);
+  assert.strictEqual(attaches(70), 3, 'the first attach, the refused one, the one after the drop');
+});
+
+await check('[C12] ... under a later command (input may have gone in): never run again', async () => {
+  assert.deepStrictEqual(await twoCommands(71, 2), [DETACHED, 1, []]);
+  assert.strictEqual(attaches(71), 1);
+});
+
+await check('[C12] ... nor when the user cancelled the infobar, no such frame is there, or the call may not drop any', async () => {
+  assert.deepStrictEqual(await twoCommands(72, 1, { reason: 'canceled_by_user' }), [DETACHED, 1, []]);
+  assert.deepStrictEqual(await twoCommands(73, 1, { frames: 0 }), [DETACHED, 1, []]);
+  assert.deepStrictEqual(await twoCommands(74, 1, {}, false), [DETACHED, 1, []]);
+  assert.deepStrictEqual([72, 73, 74].map(attaches), [1, 1, 1]);
+});
+
+await check('[C12] [BU1] ... the second run\'s attach gets only the rest of the first one\'s CDP_MS', async () => {
+  let done = false;
+  clock.pause();
+  try {
+    const run = detachedAt(75, 1, async () => {
+      // The attach after the detach never answers
+      const { attach } = fake.chrome.debugger;
+      let n = 0;
+      fake.chrome.debugger.attach = t => (++n === 1 ? attach(t) : new Promise(() => {}));
+      try {
+        return await outcome(cdp.withDebugger(75, async cmd => {
+          if (n === 1) await sleep(CDP_MS * 3 / 4);
+          return cmd('Runtime.enable');
+        }, MAY));
+      } finally {
+        fake.chrome.debugger.attach = attach;
+      }
+    }).finally(() => { done = true; });
+    await flush();
+    await clock.advance(CDP_MS + 10);
+    await flush();
+    assert.ok(done, 'the second attach got a CDP_MS of its own');
+    assert.ok((await run).error instanceof TimeoutError);
+  } finally {
+    clock.resume();
+  }
 });
 
 await check('cdp: HAS_DEBUGGER is true with the API present', () => {

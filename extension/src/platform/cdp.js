@@ -6,7 +6,9 @@
 // refusal with unsupported: true).
 import { CDP_MS, IDLE_DETACH_MS } from '../gen/contract.js';
 import { withTimeout } from '../core/async.js';
-import { DebuggerUnavailableError, PageScriptError, isTimeout, messageOf } from '../core/errors.js';
+import {
+  DebuggerUnavailableError, FOREIGN_FRAME_RE, PageScriptError, isTimeout, messageOf,
+} from '../core/errors.js';
 import { countForeignFrames, dropForeignFrames } from '../gen/page.js';
 import { runInFrames } from './scripting.js';
 
@@ -14,11 +16,11 @@ import { runInFrames } from './scripting.js';
 /** @typedef {{ type: string, message?: string, url?: string }} Dialog */
 /** @typedef {(ids: string[]) => void} OnDrop told of the frames dropped: the id of the extension each was from */
 /**
- * @typedef {{ tabId: number, refs: number, pinners: Set<string>, attached: boolean,
+ * @typedef {{ tabId: number, refs: number, pinners: Set<string>, attached: boolean, detached?: string,
  *   attaching: Promise<void> | null, idleTimer: ReturnType<typeof setTimeout> | undefined,
  *   dropAfter: boolean, droppers: Set<OnDrop>,
- *   attachBy: number }} Session (droppers: the callers of the attach under way that may drop
- *   other extensions' frames, C11; attachBy: when that attach, a drop and second try included, must have ended)
+ *   attachBy: number }} Session (detached: why Chrome ended it; droppers: the callers of the attach under way that may
+ *   drop other extensions' frames, C11; attachBy: when that attach, a drop and second try included, must have ended)
  */
 
 // --- The debugger API, or its absence ---
@@ -26,11 +28,12 @@ const api = globalThis.chrome?.debugger;
 export const HAS_DEBUGGER = !!api;
 const MISSING = 'the debugger isn\'t available in this browser (no chrome.debugger API)';
 const missing = () => new DebuggerUnavailableError('missing', MISSING);
-// debugger.attach refuses any tab holding another extension's frame (e.g. an injected overlay iframe), which kills
-// every CDP tool on that tab
-const FOREIGN_FRAME_RE = /URL of different extension/;
 // This extension's own origin (chrome-extension://<id>/): its frames are never dropped
 const OWN_ORIGIN = new URL('/', import.meta.url).href;
+// What a command gets when Chrome detached under it, or right before it
+const DETACHED_RE = /^(Detached while handling command|Debugger is not attached to the tab)/;
+// The detach reason of a tab that took another extension's frame (also of a closed tab), not of a user's Cancel
+const TARGET_CLOSED = 'target_closed';
 const DEBUGGER_VERSION = '1.3';
 // A startup cleanup command on a leftover attachment: short, a tab blocked by a dialog must not hold up the first call
 const LEFTOVER_CMD_MS = 2000;
@@ -50,7 +53,7 @@ export function onDebuggerEvent(fn) {
 /**
  * Detaches (tab closed, navigated to a non-debuggable page, the user hit Cancel on the infobar): fn gets ({ tabId }).
  * Returns the unsubscribe.
- * @param {(source: { tabId?: number }) => void} fn
+ * @param {(source: { tabId?: number }, reason: string) => void} fn
  */
 export function onDetach(fn) {
   api?.onDetach.addListener(fn);
@@ -150,8 +153,9 @@ function sessionFor(tabId) {
 /**
  * @param {number} tabId
  * @param {OnDrop} [onDrop] given: a refusal over another extension's frame may drop such frames, and tells it (C11)
+ * @param {number} [by] when the attach, a drop and second try included, must have ended
  */
-async function acquire(tabId, onDrop) {
+async function acquire(tabId, onDrop, by = Date.now() + CDP_MS) {
   if (!api) throw missing();
   await reconciled;
   const s = sessionFor(tabId);
@@ -161,7 +165,7 @@ async function acquire(tabId, onDrop) {
     if (!s.attached) {
       // A caller joining an attach under way can still allow the drop: the refusal reads it when it comes
       if (onDrop) s.droppers.add(onDrop);
-      s.attaching ||= attach(s);
+      s.attaching ||= attach(s, by);
       await s.attaching;
     }
     return s;
@@ -174,15 +178,16 @@ async function acquire(tabId, onDrop) {
 
 /**
  * @param {Session} s
+ * @param {number} by
  * @returns {Promise<void>}
  */
-function attach(s) {
+function attach(s, by) {
   const { tabId } = s;
   const d = /** @type {typeof chrome.debugger} */ (api);
-  s.attachBy = Date.now() + CDP_MS;
+  s.attachBy = by;
   const raw = d.attach({ tabId }, DEBUGGER_VERSION);
   // Bounded: an attach that never settles (tab mid-navigation, busy renderer) would hang the whole command
-  const attaching = withTimeout(raw, CDP_MS, 'debugger attach')
+  const attaching = withTimeout(raw, by - Date.now(), 'debugger attach')
     .catch(e => attachFailed(tabId, raw, e, s))
     .then(() => {
       s.attached = true;
@@ -299,9 +304,10 @@ function detachNow(s) {
 }
 
 // Tab closed, navigated to a non-debuggable page, or the user hit Cancel on the infobar
-onDetach(({ tabId }) => {
+onDetach(({ tabId }, reason) => {
   const s = tabId == null ? undefined : sessions.get(tabId);
   if (!s) return;
+  s.detached = reason;
   clearTimeout(s.idleTimer);
   s.attached = false;
   sessions.delete(s.tabId);
@@ -316,19 +322,59 @@ onDetach(({ tabId }) => {
  * open fails the call at once with what it says, unless allowDialog (the call that handles it); a timeout with a
  * dialog open is reported as that dialog and keeps the session, so the dialog can be answered. onDrop: an
  * attach refused over another extension's frame may remove such frames, and tells onDrop; without it they stay (calls
- * that only read or watch the page).
+ * that only read or watch the page). Such a call's first command only reads: when another extension's frame appears
+ * under it, which detaches the debugger, nothing was done yet, and fn runs once more (C12).
  * @template T
  * @param {number} tabId
  * @param {(cmd: Cmd) => Promise<T>} fn
  * @param {{ keep?: boolean, allowDialog?: boolean, onDrop?: OnDrop }} [opts]
  * @returns {Promise<T>}
  */
-export async function withDebugger(tabId, fn, { keep = true, allowDialog = false, onDrop } = {}) {
-  const s = await acquire(tabId, onDrop);
+export async function withDebugger(tabId, fn, opts = {}) {
+  const by = Date.now() + CDP_MS;
+  /** @type {Use} */
+  const use = { sent: 0 };
+  try {
+    return await inSession(tabId, fn, { ...opts, by, use });
+  } catch (e) {
+    if (!opts.onDrop || use.sent > 1 || !DETACHED_RE.test(messageOf(e)) || !(await lostToFrame(use.s, by))) throw e;
+    return inSession(tabId, fn, { ...opts, by, use });
+  }
+}
+
+/** @typedef {{ sent: number, s?: Session }} Use the commands a withDebugger call sent, and its session */
+
+/**
+ * Whether Chrome ended session s because another extension's frame came into the tab: not when the user cancelled the
+ * infobar, and only while such a frame is there and the first attach's time (by) isn't up.
+ * @param {Session | undefined} s
+ * @param {number} by
+ */
+async function lostToFrame(s, by) {
+  if (!s || Date.now() >= by) return false;
+  const opts = { ms: by - Date.now(), world: /** @type {const} */ ('ISOLATED'), now: true };
+  // swallow: a tab that takes no scripts (closed, a browser page) wasn't lost to a frame
+  const found = await runInFrames(s.tabId, countForeignFrames, [OWN_ORIGIN], opts).catch(() => []);
+  return s.detached === TARGET_CLOSED && found.some(n => n > 0) && Date.now() < by;
+}
+
+/**
+ * withDebugger's one run of fn. by: when an attach it needs must have ended; use: filled in as it goes.
+ * @template T
+ * @param {number} tabId
+ * @param {(cmd: Cmd) => Promise<T>} fn
+ * @param {{ keep?: boolean, allowDialog?: boolean, onDrop?: OnDrop, by: number, use: Use }} opts
+ * @returns {Promise<T>}
+ */
+async function inSession(tabId, fn, { keep = true, allowDialog = false, onDrop, by, use }) {
+  const s = await acquire(tabId, onDrop, by);
+  use.s = s;
   const d = /** @type {typeof chrome.debugger} */ (api);
   /** @type {Cmd} */
-  const cmd = (method, params, ms = CDP_MS, label = method) =>
-    withTimeout(d.sendCommand({ tabId }, method, params), ms, label);
+  const cmd = (method, params, ms = CDP_MS, label = method) => {
+    use.sent++;
+    return withTimeout(d.sendCommand({ tabId }, method, params), ms, label);
+  };
   try {
     const open = dialogs.get(tabId);
     if (!allowDialog && open) throw new Error(dialogError(open));
