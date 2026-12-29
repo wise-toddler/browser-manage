@@ -14,7 +14,7 @@ import { evalIsolated, evalValue, pageCall, withDebugger } from '../platform/cdp
 import { runInPageMaybe } from '../platform/scripting.js';
 import { canCaptureTab, captureTab, captureVisibleTab, getWindow, requireTab } from '../platform/tabs.js';
 import { tellingDrops } from '../services/foreign-frames.js';
-import { flaglessCapture, pumpFrameAt } from '../services/paint.js';
+import { acrossReloads, flaglessCapture, pumpFrameAt } from '../services/paint.js';
 import { getViewportOverride, setViewport as emulate } from '../services/viewport.js';
 import { isVisibleMode } from '../services/visible.js';
 import { notFound, targetSelector } from '../services/targets.js';
@@ -180,7 +180,7 @@ async function captureWith(tabId, cmd, shot, { tileY, viewport }) {
   if (big) return fail(big);
   shot.noFrames = !(await onScreenFirst(tabId, vis, shot));
   const onScreen = shot.noFrames ? null : await captureOnScreen(cmd, shot);
-  const out = onScreen || await offscreenOf(tabId, () => captureOffscreen(cmd, shot, tileY));
+  const out = onScreen || await offscreenOf(tabId, () => captureOffscreen(tabId, cmd, shot, tileY));
   // The path taken, for a live check in the worker's log (never in the reply)
   if (!isFailure(out)) console.debug(`screenshot tab ${tabId}: ${onScreen ? 'on screen' : shot.mode}`);
   return isFailure(out) ? out : { ...out, format: shot.format, dpr, ...(viewport ? { viewport } : {}) };
@@ -273,15 +273,16 @@ async function captureOnScreen(cmd, shot) {
  * which clamps 100vh app-shell scrollers (Grafana, GCP) to the top, so every scroll position is saved first and put
  * back afterwards, on every path (CP2). A box that lies inside the viewport (a crop after cropBox scrolled it in, the
  * view itself) is captured by its clip without that resize (offscreenShot).
+ * @param {number} tabId
  * @param {Cmd} cmd
  * @param {Shot} shot
  * @param {unknown} tileY
  */
-async function captureOffscreen(cmd, shot, tileY) {
+async function captureOffscreen(tabId, cmd, shot, tileY) {
   await cmd('Runtime.evaluate', { expression: pageCall(saveScroll) });
   let out, restored;
   try {
-    out = await offscreenShot(cmd, shot, tileY);
+    out = await acrossReloads(tabId, cmd, c => offscreenShot(c, shot, tileY));
   } finally {
     await sleep(RESTORE_PAUSE_MS);
     restored = await cmd('Runtime.evaluate', { expression: pageCall(restoreScroll) }).then(() => true, () => false);

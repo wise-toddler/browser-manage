@@ -4,7 +4,7 @@
 // made with tiny captures (a pump) or a tiny screencast; visible mode's own stream is used while it is on.
 import { LIMITS, OFFSCREEN_SHOT_MS, SETTLE_MAX_MS, SETTLE_QUIET_MS, SNAPSHOT_MS } from '../gen/contract.js';
 import { sleep, withTimeout } from '../core/async.js';
-import { isTimeout, messageOf } from '../core/errors.js';
+import { fail, isTimeout, messageOf } from '../core/errors.js';
 import { clampTo } from '../core/numbers.js';
 import { isBrowserPage } from '../core/urls.js';
 import { HAS_DEBUGGER, SCREENCAST_TINY, ackFrame, onDebuggerEvent, withDebugger } from '../platform/cdp.js';
@@ -24,6 +24,10 @@ const PUMP_MS = 3000;
 // browser that won't render a hidden tab's frame for it, as a plain capture hung in Edge, bb2397a): a late answer is
 // a slow frame (a busy page), and proves they work
 let flagless = true;
+// A capture under way when its page is replaced (a reload, a navigation) never answers: it is taken again of the new
+// page once that loaded (waited for at most this long), and no new one starts this long after the first
+const RELOADED_WAIT_MS = 1000;
+const RETAKE_MS = 4000;
 // action=paint method=pump: a tiny capture this often
 const PAINT_PUMP_MS = 50;
 // settle polls this often; this many failed probes in a row mean the page takes no scripts
@@ -53,6 +57,65 @@ export async function flaglessCapture(cmd, params, ms, what) {
       console.debug(`${what}: none in ${OFFSCREEN_SHOT_MS}ms either; captures use the flag from now on`);
     });
     return null;
+  }
+}
+
+/**
+ * The tab's top frame watched for a new document: happened() whether one committed, within(p) p or a rejection the
+ * moment one does, loaded() once it loaded (at most RELOADED_WAIT_MS).
+ * @param {number} tabId
+ */
+function watchReload(tabId) {
+  let count = 0;
+  /** @type {(e: Error) => void} */
+  let lose = () => {};
+  /** @type {() => void} */
+  let load = () => {};
+  /** @type {Promise<never>} */
+  const lost = new Promise((_, rej) => { lose = rej; });
+  lost.catch(() => {}); // swallow: only marks it handled; within reports it
+  /** @type {Promise<void>} */
+  const loaded = new Promise(res => { load = res; });
+  const stop = onDebuggerEvent(({ tabId: t }, method, params) => {
+    if (t !== tabId) return;
+    if (method === 'Page.frameNavigated' && !params?.frame?.parentId) {
+      count++;
+      lose(new Error('the page was replaced'));
+    }
+    if (method === 'Page.loadEventFired' && count) load();
+  });
+  return {
+    stop, happened: () => count > 0,
+    /** @type {<T>(p: Promise<T>) => Promise<T>} */
+    within: p => Promise.race([p, lost]),
+    loaded: () => Promise.race([loaded, sleep(RELOADED_WAIT_MS)]),
+  };
+}
+
+/**
+ * take(cmd), a capture (its measures included), again each time the page is replaced under it, for RETAKE_MS; then a
+ * Failure says so.
+ * @template T
+ * @param {number} tabId
+ * @param {Cmd} cmd
+ * @param {(cmd: Cmd) => Promise<T>} take
+ */
+export async function acrossReloads(tabId, cmd, take) {
+  const end = Date.now() + RETAKE_MS;
+  for (let tries = 1; ; tries++) {
+    const watch = watchReload(tabId);
+    try {
+      return await take((...args) => watch.within(watch.happened() ? new Promise(() => {}) : cmd(...args)));
+    } catch (e) {
+      if (!watch.happened()) throw e;
+      await watch.loaded();
+    } finally {
+      watch.stop();
+    }
+    if (Date.now() >= end) {
+      return fail(`the page keeps reloading or navigating itself: it was replaced during each of ${tries} captures; `
+        + 'nothing captured. Try again, or stop the reloads first');
+    }
   }
 }
 

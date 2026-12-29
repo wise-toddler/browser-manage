@@ -278,6 +278,50 @@ for (const [name, payload, page, cdp, ok] of OFFSCREEN_PATHS) {
   });
 }
 
+// Page.captureScreenshot's first n calls never answer: the page is replaced under each (its load event after it)
+async function replacedUnder(n, fn) {
+  const { sendCommand } = fake.chrome.debugger;
+  let left = n;
+  fake.chrome.debugger.sendCommand = (target, method, params) => {
+    if (method !== 'Page.captureScreenshot' || left-- <= 0) return sendCommand(target, method, params);
+    const { tabId } = target;
+    setTimeout(() => fake.cdpEvent(tabId, 'Page.frameNavigated', { frame: { id: 'F1' } }), 10);
+    setTimeout(() => fake.cdpEvent(tabId, 'Page.loadEventFired', {}), 30);
+    return new Promise(() => {});
+  };
+  try {
+    return await fn();
+  } finally {
+    fake.chrome.debugger.sendCommand = sendCommand;
+  }
+}
+
+await check('[CP2] a capture whose page is replaced under it (a reload) is taken again of the new page at once', async () => {
+  for (const p of [{}, { clip: { width: 10, height: 10 } }, { fullPage: true }]) {
+    const t0 = Date.now();
+    const r = await replacedUnder(2, () => call('screenshot', { tabId: 6, ...p }));
+    assert.strictEqual(typeof r.data, 'string', text(r).slice(0, 300));
+    assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0}ms`);
+  }
+});
+
+await check('[CP2] ... a page replaced under every capture fails soon and says so; a frame in it navigating does not count', async () => {
+  const t0 = Date.now();
+  const r = await replacedUnder(Infinity, () => call('screenshot', { tabId: 6 }));
+  assert.match(String(r.error), /^the page keeps reloading or navigating itself: it was replaced during each of \d+ captures/);
+  assert.ok(Date.now() - t0 < CDP_MS, `took ${Date.now() - t0}ms`);
+  // The lost captures didn't turn the quick ones off (as one that never answers does)
+  fake.hold('Page.captureScreenshot');
+  const shot = call('screenshot', { tabId: 6 });
+  await sleep(100);
+  const i = shots.length;
+  fake.cdpEvent(6, 'Page.frameNavigated', { frame: { id: 'F2', parentId: 'F1' } });
+  await sleep(100);
+  fake.release('Page.captureScreenshot');
+  assert.strictEqual(typeof (await shot).data, 'string');
+  assert.deepStrictEqual([shots.length, shots.at(-1).captureBeyondViewport], [i, undefined], 'taken again for a subframe');
+});
+
 await check('[CP2] an off-screen crop of the painting tab goes offscreen, and is put back there too', async () => {
   // Below the window's fold: cropBox scrolls no window, so it is still out of view when measured for the capture
   const box = { x: 0, y: 900, width: 100, height: 50, sx: 0, sy: 0 };
