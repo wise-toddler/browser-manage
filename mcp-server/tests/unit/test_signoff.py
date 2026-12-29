@@ -62,8 +62,21 @@ def check_only_an_approval_passes() -> None:
         assert run(HEAD + SIGNED + f"| case | x | y | z | {cell} |\n") == 1, cell
         assert run(HEAD + SIGNED + f"\n| case | x | y | z | {cell} |\n") == 1, f"after a blank line: {cell}"
     assert run(HEAD + SIGNED + "\n| case | x | y | z | |\n") == 1, "an empty cell after a blank line"
-    assert run(HEAD + SIGNED + "\n| Term | Meaning |\n|---|---|\n| a | b |\n") == 0, "another table needs no approval"
     print(f"PASS [R8-SIGNOFF] only a cell saying approved passes; {len(refused)} other texts block, in a split table too")
+
+
+def check_only_known_text_beside_an_approval() -> None:
+    """[R8-SIGNOFF] around an approval only the known origins and the delegation note pass; a table without an Approved column blocks."""
+    for cell in ("Accepted (D11); approved by the owner 2026-12-16", "Deliberate per the spec; approved", "Abhinav's PR #117; approved 2026-12-22",
+                 "Round 11 proc; approved 2026-12-29", "Coordinator decision; approved"):
+        assert run(HEAD + f"| case | x | y | z | {cell} |\n") == 0, cell
+    for cell in ("denied; approved", "awaiting the owner; approved", "approved (by the author, owner to confirm)", "approved (no)",
+                 "approved (denied)", "Round 8 denied; approved", "approved; approved", "approved 2026-12-22 | but wait"):
+        assert run(HEAD + SIGNED + f"| case | x | y | z | {cell} |\n") == 1, cell
+    for column, cell in (("Sign-off", "TBD"), ("Approved?", "no"), ("Approved by", ""), ("Meaning", "b")):
+        assert run(HEAD + SIGNED + f"\n| Case | {column} |\n|---|---|\n| c | {cell} |\n") == 1, column
+        assert run(f"| Case | {column} |\n|---|---|\n| c | {cell} |\n\n" + HEAD + SIGNED) == 1, f"{column}, first"
+    print("PASS [R8-SIGNOFF] only the known text may stand beside an approval; a table without an Approved column blocks")
 
 
 def check_odd_shapes_never_pass() -> None:
@@ -102,7 +115,8 @@ def check_real_file_reads() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_signed_rows_pass, check_pending_rows_fail, check_only_an_approval_passes, check_odd_shapes_never_pass,
+    for check in (check_signed_rows_pass, check_pending_rows_fail, check_only_an_approval_passes,
+                  check_only_known_text_beside_an_approval, check_odd_shapes_never_pass,
                   check_fails_closed, check_real_file_reads):
         try:
             check()

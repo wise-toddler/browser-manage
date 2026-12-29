@@ -131,28 +131,66 @@ def needs(job: str) -> set[str]:
     return {n.strip() for n in m[1].split(",") if n.strip()} if m else set()
 
 
-# The checks job's gates, each a whole line of release.yml: the golden sign-off, every suite, every mutant, the zip's smoke
-CHECKS_STEPS = ("CHANGES: mcp-server/tests/golden/CHANGES.md", 'run: python3 scripts/check_signoff.py "$CHANGES"',
-                "run: scripts/test.sh all", "run: python3 scripts/mutate.py",
-                'EXT_DIR="$RUNNER_TEMP/unzipped/extension" scripts/test.sh smoke')
+# Each job's gates, every one a whole line of release.yml: the tagged commit's provenance; the macOS capture test; the
+# tag, the golden sign-off, every suite, every mutant and the zip's smoke; the served zip compared, then the publishing
+GATES = {
+    "provenance": ('run: python3 scripts/check_release.py on-main "$GITHUB_SHA"', 'run: python3 scripts/check_release.py ci "$GITHUB_SHA"'),
+    "capture-macos": ("run: scripts/test.sh chrome",),
+    "checks": ("""if [[ $TAG != "v$version" ]]; then echo "::error::tag $TAG is not v$version (extension/manifest.json)"; exit 1; fi""",
+               'run: python3 scripts/check_signoff.py "$CHANGES"', "run: scripts/test.sh all", "run: python3 scripts/mutate.py",
+               'EXT_DIR="$RUNNER_TEMP/unzipped/extension" scripts/test.sh smoke'),
+    "publish": ('run: gh run download "$GITHUB_RUN_ID" --name release --dir "$RUNNER_TEMP/release"',
+                'cmp "$ZIP" "$RUNNER_TEMP/served/$ZIP"',
+                'if [[ $draft != false ]]; then gh release edit "$TAG" --draft=false; fi'),
+}
+# Every env line of a job (its own and its steps'), whole: ALLOW_SKIP_CHROME, ONLY_TESTS or a longer SKIP_TESTS leaves a
+# check out. A line added to release.yml is added here
+ZIP_ENV = ("TAG: ${{ github.ref_name }}", "ZIP: browser-manage-extension-${{ github.ref_name }}.zip")
+GH_ENV = ("GH_TOKEN: ${{ github.token }}", "GH_REPO: ${{ github.repository }}")
+SMOKE_ENV = ("BM_PYTHON: ${{ steps.py.outputs.python-path }}", "CFT_CACHE: ${{ runner.temp }}/chrome-for-testing")
+ENVS = {
+    "provenance": GH_ENV, "capture-macos": ("ONLY_TESTS: capture.test.mjs",), "publish": ZIP_ENV + GH_ENV,
+    "checks": (*ZIP_ENV, "CHANGES: mcp-server/tests/golden/CHANGES.md", "PY39: ${{ steps.py39.outputs.python-path }}",
+               "SKIP_TESTS: capture.test.mjs", *SMOKE_ENV, *SMOKE_ENV),
+}
+# What can skip a gate, let it fail or change its environment from elsewhere: no line of this workflow needs one
+WEAKENS = re.compile(r"(?:- )?(?:if|continue-on-error|shell|defaults):|set \+|.*GITHUB_(?:ENV|PATH)\b")
+
+
+def env_lines(job: str) -> list[str]:
+    """Every line under a job's `env:` keys (its own and its steps'), or beside one (a flow mapping)."""
+    out: list[str] = []
+    inside: int | None = None
+    for line in job.splitlines():
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if inside is not None and indent > inside:
+            out.append(line.strip())
+            continue
+        key = re.match(r"( *(?:- )?)env:\s*(.*)", line)
+        inside = len(key[1]) if key else None
+        if key and key[2]:
+            out.append(key[2])
+    return out
 
 
 def wiring_problems(text: str) -> list[str]:
     """What is missing from release.yml's wiring of the gate: publish after all three jobs, each running its check."""
     js = jobs(text)
-    out = [f"no {j} job" for j in ("provenance", "checks", "capture-macos", "publish") if j not in js]
-    out += [f"publish doesn't need {j}" for j in ("provenance", "checks", "capture-macos") if j not in needs(js.get("publish", ""))]
-    for job, step in (("provenance", 'scripts/check_release.py on-main "$GITHUB_SHA"'), ("provenance", 'scripts/check_release.py ci "$GITHUB_SHA"'),
-                      ("capture-macos", "ONLY_TESTS: capture.test.mjs"), ("capture-macos", "run: scripts/test.sh chrome")):
-        if step not in js.get(job, ""):
-            out.append(f"{job} doesn't run `{step}`")
-    # Whole lines: `mutate.py --check` runs no mutant, and `|| true` would swallow a failure
-    lines = {line.strip() for line in js.get("checks", "").splitlines()}
-    out += [f"checks has no line `{step}`" for step in CHECKS_STEPS if step not in lines]
-    # Either key can skip a gate or let it fail; no job or step of this workflow needs one
-    out += [f"{name} has `{line.strip()}`" for name, body in js.items() for line in body.splitlines()
-            if re.match(r"(?:- )?(?:if|continue-on-error):", line.strip())]
-    return out
+    out = [f"publish doesn't need {j}" for j in GATES if j != "publish" and j not in needs(js.get("publish", ""))]
+    for name, steps in GATES.items():
+        # Whole lines: `mutate.py --check` runs no mutant, and `|| true` would swallow a failure
+        lines = [line.strip() for line in js.get(name, "").splitlines()]
+        at = [lines.index(step) if step in lines else -1 for step in steps]
+        out += [f"{name} has no line `{step}`" for step, i in zip(steps, at, strict=True) if i < 0]
+        out += [f"{name}'s gates are out of order"] * (at != sorted(at))
+        if sorted(env := env_lines(js.get(name, ""))) != sorted(ENVS[name]):
+            out.append(f"{name}'s env is {env}, not {list(ENVS[name])}")
+    out += [f"unknown job {name}" for name in js if name not in GATES]
+    out += [f"`{line.strip()}`" for line in text.splitlines() if WEAKENS.match(line.strip())]
+    # The workflow's own env would reach every job
+    return out + env_lines(text.split("\njobs:\n", 1)[0])
 
 
 def check_release_wiring() -> None:
@@ -170,17 +208,28 @@ def check_release_checks_steps() -> None:
     """[R8-RELEASE] the checks job signs off the goldens and runs every suite, every mutant and the zip's smoke, unweakened."""
     with open(RELEASE_YML, encoding="utf-8") as f:
         text = f.read()
-    for step in CHECKS_STEPS:
+    gates = [step for steps in GATES.values() for step in steps]
+    for step in gates:
         assert text.count(step + "\n") == 1, step
-        for weaker in ("run: true", step + " --check", step + " || true"):
+        for weaker in ("run: true", "run: true # " + step, "# " + step, step + " --check", step + " || true"):
             assert wiring_problems(text.replace(step + "\n", weaker + "\n")), f"{step} -> {weaker}"
     # A gate switched off beside its own line: on the step (first or later key), on its job, or on publish
     for old, new in (("        run: scripts/test.sh all\n", "        if: false\n        run: scripts/test.sh all\n"),
                      ("        run: python3 scripts/mutate.py\n", "        continue-on-error: true\n        run: python3 scripts/mutate.py\n"),
                      ("      - name: Every golden change", "      - if: false\n        name: Every golden change"),
+                     ("        run: python3 scripts/mutate.py\n", "        shell: bash {0}\n        run: python3 scripts/mutate.py\n"),
+                     # An environment that leaves tests out: on the step, on the job, on the workflow, from an earlier step
+                     ("SKIP_TESTS: capture.test.mjs\n", "SKIP_TESTS: capture.test.mjs page.test.mjs\n"),
+                     ("SKIP_TESTS: capture.test.mjs\n", 'SKIP_TESTS: capture.test.mjs\n          ALLOW_SKIP_CHROME: "1"\n'),
+                     ("SKIP_TESTS: capture.test.mjs\n", "SKIP_TESTS: capture.test.mjs\n          ONLY_TESTS: ping.mjs\n"),
+                     ("        run: python3 scripts/mutate.py\n", "        env: { ONLY_TESTS: x }\n        run: python3 scripts/mutate.py\n"),
+                     ("\njobs:\n", '\nenv:\n  ALLOW_SKIP_CHROME: "1"\n\njobs:\n'),
+                     ('          unzip -l "$ZIP"\n', '          echo "ALLOW_SKIP_CHROME=1" >> "$GITHUB_ENV"\n'),
+                     # The served zip compared only once it is public
+                     ("          mkdir -p \"$RUNNER_TEMP/served\"\n", "          if [[ $draft != false ]]; then gh release edit \"$TAG\" --draft=false; fi\n"),
                      ("\n  checks:\n", "\n  checks:\n    continue-on-error: true\n"), ("\n  publish:\n", "\n  publish:\n    if: always()\n")):
         assert text.count(old) == 1 and wiring_problems(text.replace(old, new)), new
-    print(f"PASS [R8-RELEASE] release.yml: the checks job's {len(CHECKS_STEPS)} gate lines are there, whole")
+    print(f"PASS [R8-RELEASE] release.yml: every job's gate lines ({len(gates)}) are there, whole and in order, and its env is as pinned")
 
 
 def check_report_only_jobs() -> None:

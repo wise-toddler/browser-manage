@@ -822,8 +822,8 @@
    "id": "M50",
    "row": "sign-off: any Approved cell that isn't empty or pending passes (not approved, TBD)",
    "file": "scripts/check_signoff.py",
-   "find": "    return bool(APPROVED.search(cell)) and not REFUSED.search(cell)",
-   "replace": "    return bool(cell) and not PENDING.search(cell)",
+   "find": "    return bool(APPROVED.fullmatch(cell))",
+   "replace": "    return bool(cell) and \"pending\" not in cell.lower()",
    "target": "py",
    "tests": [
     "mcp-server/tests/unit/test_signoff.py"
@@ -1776,6 +1776,61 @@
    "target": "js",
    "tests": [
     "extension/test/component/dispatch-worker.test.mjs"
+   ]
+  },
+  {
+   "id": "M127a",
+   "row": "sign-off: any text may stand before an approval",
+   "file": "scripts/check_signoff.py",
+   "find": "(?:(?:{ORIGIN}); )?",
+   "replace": "(?:.*; )?",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_signoff.py"
+   ]
+  },
+  {
+   "id": "M127b",
+   "row": "sign-off: a table without an Approved column needs no approval",
+   "file": "scripts/check_signoff.py",
+   "find": " and row[-1].lower() == \"approved\":",
+   "replace": ":",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_signoff.py"
+   ]
+  },
+  {
+   "id": "M128",
+   "row": "golden rows: any added row covers every changed golden",
+   "file": "scripts/check_golden_rows.py",
+   "find": "any(name.search(row) for row in rows)",
+   "replace": "rows",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_golden_rows.py"
+   ]
+  },
+  {
+   "id": "M129a",
+   "row": "release.yml: the zip GitHub serves is not compared with the tested one",
+   "file": ".github/workflows/release.yml",
+   "find": "          cmp \"$ZIP\" \"$RUNNER_TEMP/served/$ZIP\"\n",
+   "replace": "",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
+   "id": "M129b",
+   "row": "release.yml: the checks job may skip Chrome",
+   "file": ".github/workflows/release.yml",
+   "find": "          SKIP_TESTS: capture.test.mjs\n",
+   "replace": "          SKIP_TESTS: capture.test.mjs\n          ALLOW_SKIP_CHROME: \"1\"\n",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
    ]
   }
  ],

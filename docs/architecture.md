@@ -735,7 +735,8 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M120 | cdp: only the top frame's count of other extensions' frames (M120a), or its dropped ids (M120b), is read | M121 | cdp: the ownership check of the attach after a drop gets a `CDP_MS` of its own |
 | M122 | viewport: a failed set's cleanup steps get a command's whole budget | M123 | page: another extension's `embed` or `object` is no foreign frame |
 | M124 | page: a climb takes `document.host`, a form of that name, for a shadow host | M125 | download: the page's capped reader reads past its cap (M125a); an error text's chunks are decoded one by one, in the page (M125b) or the worker (M125c) |
-| M126 | worker: a page whose URL holds the extension's origin runs as the popup | | |
+| M126 | worker: a page whose URL holds the extension's origin runs as the popup | M127 | sign-off: any text may stand before an approval (M127a); a table without an Approved column needs none (M127b) |
+| M128 | golden rows: any added row covers every changed golden | M129 | release.yml: the zip GitHub serves is not compared with the tested one (M129a), or the checks job may skip Chrome (M129b) |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
 equivalent, with the reason. A new mutant takes the next free number (M100); IDs never reuse an invariant's (C1, C2…).

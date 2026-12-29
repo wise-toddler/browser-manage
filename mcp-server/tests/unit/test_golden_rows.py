@@ -19,7 +19,7 @@ import check_golden_rows as gate  # noqa: E402
 TABLE = "# Golden changes\n\n| Case | Approved |\n|---|---|\n| old | approved |\n"
 JS, PY = "extension/test/golden/ping.json", "mcp-server/tests/golden/tools/browser_tab.json"
 BASE = {JS: "1\n", PY: "1\n", gate.CHANGES: TABLE, "README.md": "x\n"}
-ROW = TABLE + "| new | pending |\n"
+ROW = TABLE + "| `ping.json` \"b\" | pending |\n"
 
 
 def git(root: str, *args: str) -> str:
@@ -43,24 +43,29 @@ def commit(root: str, files: dict[str, str | None]) -> str:
     return git(root, "rev-parse", "HEAD")
 
 
-def run(change: dict[str, str | None], base: str | None = None) -> int:
-    """The check's exit status for a branch that makes this change on BASE."""
+def run(change: dict[str, str | None], base: str | None = None, first: dict[str, str | None] | None = None) -> int:
+    """The check's exit status for a branch that makes this change on BASE (with the files of first over it)."""
     with tempfile.TemporaryDirectory() as root:
         git(root, "init", "-q")
-        first = commit(root, dict(BASE))
+        start = commit(root, {**BASE, **(first or {})})
         commit(root, change)
         with contextlib.redirect_stdout(io.StringIO()):
-            return gate.main(["check_golden_rows.py", base or first], root)
+            return gate.main(["check_golden_rows.py", base or start], root)
 
 
 def check_change_needs_a_row() -> None:
     """[R8-P-1] a changed or deleted golden without an added or changed row fails, on either side; with one it passes."""
     for change in ({JS: "2\n"}, {PY: "2\n"}, {JS: None}, {JS: "2\n", gate.CHANGES: TABLE + "\nprose\n"},
-                   {JS: "2\n", gate.CHANGES: TABLE.replace("| old | approved |\n", "")}):
+                   {JS: "2\n", gate.CHANGES: TABLE.replace("| old | approved |\n", "")},
+                   # A row about something else, one for the other of two goldens, a name inside a longer one
+                   {JS: "2\n", gate.CHANGES: TABLE + "| new | pending |\n"}, {JS: "2\n", PY: "2\n", gate.CHANGES: ROW},
+                   {JS: "2\n", gate.CHANGES: TABLE + "| mapping.json | pending |\n"}):
         assert run(change) == 1, change
     assert run({JS: "2\n", gate.CHANGES: ROW}) == 0
-    assert run({PY: "2\n", gate.CHANGES: TABLE.replace("| old |", "| old, changed |")}) == 0
-    print("PASS [R8-P-1] a changed or deleted golden needs an added or changed CHANGES.md row")
+    assert run({PY: "2\n", gate.CHANGES: TABLE.replace("| old |", "| old, browser_tab.json |")}) == 0
+    # A row that already named the golden, only spaced anew, tells the owner nothing
+    assert run({JS: "3\n", gate.CHANGES: ROW.replace("| pending", "|  pending")}, first={gate.CHANGES: ROW}) == 1
+    print("PASS [R8-P-1] a changed or deleted golden needs an added or changed CHANGES.md row that names it")
 
 
 def check_the_rest_passes() -> None:
@@ -79,7 +84,7 @@ def check_merge_parent_is_the_base() -> None:
         git(root, "checkout", "-q", "-b", "pr")
         commit(root, {JS: "2\n"})
         git(root, "checkout", "-q", "main")
-        commit(root, {PY: "2\n", gate.CHANGES: ROW})
+        commit(root, {PY: "2\n", gate.CHANGES: ROW + "| browser_tab.json | pending |\n"})
         git(root, "merge", "-q", "--no-edit", "pr")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             assert gate.main(["check_golden_rows.py", "HEAD^1"], root) == 1
