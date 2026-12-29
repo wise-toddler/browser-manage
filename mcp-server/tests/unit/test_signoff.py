@@ -79,6 +79,18 @@ def check_only_known_text_beside_an_approval() -> None:
     print("PASS [R8-SIGNOFF] only the known text may stand beside an approval; a table without an Approved column blocks")
 
 
+def check_a_row_is_no_header() -> None:
+    """[R8-SIGNOFF] a row followed by a separator line isn't read as a header; the table's own header may be repeated."""
+    separator = "|---|---|---|---|---|\n"
+    for row in ("| c, still pending | x | y | z | Approved |\n", "| c, still pending | Approved |\n"):
+        for gap in ("", "\n"):
+            assert run(HEAD + SIGNED + gap + row + separator + SIGNED) == 1, (gap, row)
+    assert run(HEAD + SIGNED + separator) == 1 and run(HEAD + SIGNED + "| | | | | |\n") == 1
+    assert run(HEAD + SIGNED + "\nMore:\n\n" + HEAD.split("\n\n", 1)[1] + SIGNED) == 0, "the header repeated"
+    assert run(HEAD + SIGNED + "\n" + HEAD.split("\n\n", 1)[1] + "| c | x | y | z | pending |\n") == 1
+    print("PASS [R8-SIGNOFF] a row with a separator line under it is still a row; the header repeated starts a table again")
+
+
 def check_odd_shapes_never_pass() -> None:
     """[R6-SIGNOFF] a pending row blocks whatever its shape: no trailing or leading pipe, a short row, a stray pipe, a split table."""
     shapes = {
@@ -116,7 +128,7 @@ def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
     for check in (check_signed_rows_pass, check_pending_rows_fail, check_only_an_approval_passes,
-                  check_only_known_text_beside_an_approval, check_odd_shapes_never_pass,
+                  check_only_known_text_beside_an_approval, check_a_row_is_no_header, check_odd_shapes_never_pass,
                   check_fails_closed, check_real_file_reads):
         try:
             check()

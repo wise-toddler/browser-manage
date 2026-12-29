@@ -3,6 +3,7 @@
 # release.yml publishes only a commit of main that a CI run passed (every CI job, Linux and macOS): the gate reads git and
 # gh through an injected runner here, waits for a run still going, and fails closed when git or gh can't tell
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -193,6 +194,56 @@ def wiring_problems(text: str) -> list[str]:
     return out + env_lines(text.split("\njobs:\n", 1)[0])
 
 
+# release.yml as last read against its gates (pinned() of it). wiring_problems says what a known weakening breaks; YAML and
+# shell have endless other spellings of one, so any edit fails until this hash is changed in the same pull request
+RELEASE_SHA256 = "66298eef9b9d88d058b0b6b9581ec8662b5be08a9c29b6b70688684d34934d47"
+# An action pinned by commit: the commit and its version comment may change (Dependabot), the action may not
+USES = re.compile(r"(\s*(?:- )?uses: [^@\s]+)@[0-9a-f]{40}(?: # v[\w.]+)?")
+
+
+def pinned(text: str) -> str:
+    """The sha256 of a workflow without its comment lines, blank lines and the commits its actions are pinned to."""
+    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    return hashlib.sha256("\n".join(m[1] if (m := USES.fullmatch(line)) else line for line in lines).encode()).hexdigest()
+
+
+def pin_problems(text: str) -> list[str]:
+    """What to do about a release.yml that isn't the one last read against its gates."""
+    if (now := pinned(text)) == RELEASE_SHA256:
+        return []
+    return [f"release.yml changed: check that every gate in docs/releasing.md (Steps) still runs and can still fail the "
+            f"release, then set RELEASE_SHA256 in tests/unit/test_release_gate.py to {now}"]
+
+
+def check_release_pinned() -> None:
+    """[R8-RELEASE] any edit of release.yml fails until its hash is changed too; comments and newer pins of its actions don't."""
+    with open(RELEASE_YML, encoding="utf-8") as f:
+        text = f.read()
+    assert not pin_problems(text), pin_problems(text)
+    mutate, cmp = "        run: python3 scripts/mutate.py\n", '          cmp "$ZIP" "$RUNNER_TEMP/served/$ZIP"\n'
+    smoke = '          EXT_DIR="$RUNNER_TEMP/unzipped/extension" scripts/test.sh smoke\n'
+    publishing = "    runs-on: ubuntu-24.04\n    steps:\n      - run: gh release edit v1 --draft=false\n\n  publish:\n"
+    setup_uv = re.search(r"astral-sh/setup-uv@([0-9a-f]{40}) # (v[\d.]+)\n", text)
+    assert setup_uv
+    edits = [(mutate, extra + mutate) for extra in (
+        '        "if": false\n', "        if : false\n", "        'continue-on-error': true\n", '        "env":\n          ONLY_TESTS: x\n',
+        "        working-directory: /tmp/x\n")]
+    edits += [(smoke, extra + smoke) for extra in ("          exit 0\n", "          export ALLOW_SKIP_CHROME=1\n")]
+    edits += [(cmp, "          if false; then\n" + cmp + "          fi\n"), (cmp, "          : <<'X'\n" + cmp + "          X\n"),
+              (cmp, "          set -o noerrexit || true\n" + cmp),
+              ("          persist-credentials: false   # the checks", "          ref: some-old-tag\n          persist-credentials: false   # the checks"),
+              ('      - name: "The mutation gate', '      - run: cp scripts/check_signoff.py scripts/mutate.py\n      - name: "The mutation gate'),
+              ("\n  publish:\n", "\n  early:  # x\n" + publishing), ("\n  publish:\n", '\n  "early":\n' + publishing),
+              ("      - name: The release notes (this", '      - run: zip -d "$ZIP" extension/x\n      - name: The release notes (this'),
+              # Another action, or one no longer pinned by commit
+              ("astral-sh/setup-uv@", "someone-else/setup-uv@"), (setup_uv[0], "astral-sh/setup-uv@main\n")]
+    for old, new in edits:
+        assert text.count(old) == 1 and pin_problems(text.replace(old, new)), new
+    for old, new in ((setup_uv[0], f"astral-sh/setup-uv@{'a' * 40} # v10.4.2\n"), ("\njobs:\n", "\n# a comment\n\njobs:\n")):
+        assert not pin_problems(text.replace(old, new)), new
+    print(f"PASS [R8-RELEASE] release.yml is the one last read: {len(edits)} edits fail its hash, a comment or a newer pin doesn't")
+
+
 def check_release_wiring() -> None:
     """[R7-T-4] release.yml publishes only after provenance, checks and capture-macos, and those run the gate and capture.test."""
     with open(RELEASE_YML, encoding="utf-8") as f:
@@ -252,7 +303,7 @@ def check_usage() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_on_main, check_ci_verdicts, check_ci_own_tree_only, check_ci_waits, check_ci_waits_for_a_run, check_release_wiring,
+    for check in (check_on_main, check_ci_verdicts, check_ci_own_tree_only, check_ci_waits, check_ci_waits_for_a_run, check_release_pinned, check_release_wiring,
                   check_release_checks_steps, check_report_only_jobs, check_usage):
         try:
             check()

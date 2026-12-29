@@ -38,24 +38,26 @@ def approved(cell: str) -> bool:
 
 def unapproved(text: str) -> tuple[list[tuple[int, str]], bool]:
     """(line number, case) of every row whose Approved cell doesn't say approved, and whether a table was found."""
-    found, bad = False, []
+    bad = []
     # Every row needs an approval: under a header whose last column is Approved, and in the rest of such a table split
     # by a blank or comment line (rows with no header of their own). A row's Approved cell is everything from the
     # header's last column on (a short row reads empty, a stray pipe can't hide a pending). A table under any other
-    # header can't be read for approvals, so its header blocks
+    # header can't be read for approvals, so its header blocks. Only the first header, repeated as it is, is one again,
+    # and a separator line stands only under a header: a row can't pass for a header by having one below it
     inside = False
-    width = 1
+    head: list[str] = []
+    under = 0  # the line of the last header's separator
     lines = text.split("\n")
     for n, line in enumerate(lines, 1):
         row = cells(line)
         starts, inside = bool(row) and not inside, bool(row)
         header = starts and n < len(lines) and cells(lines[n]) and SEPARATOR.match(lines[n])
-        if header and row[-1].lower() == "approved":
-            width, found = len(row), True
+        if header and row[-1].lower() == "approved" and row == (head or row):
+            head, under = row, n + 1
             continue
-        if row and not SEPARATOR.match(line) and not approved(" | ".join(row[width - 1 :])):
+        if row and n != under and not approved(" | ".join(row[max(len(head), 1) - 1 :])):
             bad.append((n, row[0][:100]))
-    return bad, found
+    return bad, bool(head)
 
 
 def main(argv: list[str]) -> int:

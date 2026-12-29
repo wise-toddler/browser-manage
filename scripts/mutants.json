@@ -1793,8 +1793,8 @@
    "id": "M127b",
    "row": "sign-off: a table without an Approved column needs no approval",
    "file": "scripts/check_signoff.py",
-   "find": "if header and row[-1].lower() == \"approved\":",
-   "replace": "if header:",
+   "find": "if header and row[-1].lower() == \"approved\" and",
+   "replace": "if header and",
    "target": "py",
    "tests": [
     "mcp-server/tests/unit/test_signoff.py"
@@ -1831,6 +1831,39 @@
    "target": "py",
    "tests": [
     "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
+   "id": "M130",
+   "row": "release.yml: the checks job tests another commit than the tagged one",
+   "file": ".github/workflows/release.yml",
+   "find": "          persist-credentials: false   # the checks run",
+   "replace": "          ref: main\n          persist-credentials: false   # the checks run",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_release_gate.py"
+   ]
+  },
+  {
+   "id": "M131",
+   "row": "golden rows: an approved row edited in place covers a new golden change",
+   "file": "scripts/check_golden_rows.py",
+   "find": "            rows.remove(edited)",
+   "replace": "            pass",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_golden_rows.py"
+   ]
+  },
+  {
+   "id": "M132",
+   "row": "sign-off: a separator line may stand under any row",
+   "file": "scripts/check_signoff.py",
+   "find": "if row and n != under and not",
+   "replace": "if row and not SEPARATOR.match(line) and not",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_signoff.py"
    ]
   }
  ],

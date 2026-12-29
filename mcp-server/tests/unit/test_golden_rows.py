@@ -62,10 +62,24 @@ def check_change_needs_a_row() -> None:
                    {JS: "2\n", gate.CHANGES: TABLE + "| mapping.json | pending |\n"}):
         assert run(change) == 1, change
     assert run({JS: "2\n", gate.CHANGES: ROW}) == 0
-    assert run({PY: "2\n", gate.CHANGES: TABLE.replace("| old |", "| old, browser_tab.json |")}) == 0
+    assert run({PY: "2\n", gate.CHANGES: TABLE.replace("| old | approved |", "| old, browser_tab.json | pending |")}) == 0
     # A row that already named the golden, only spaced anew, tells the owner nothing
     assert run({JS: "3\n", gate.CHANGES: ROW.replace("| pending", "|  pending")}, first={gate.CHANGES: ROW}) == 1
     print("PASS [R8-P-1] a changed or deleted golden needs an added or changed CHANGES.md row that names it")
+
+
+def check_an_old_approval_covers_nothing_new() -> None:
+    """[R8-P-1] a golden changed again under an approved row edited in place fails; a new row, or a new Approved cell, passes."""
+    signed = TABLE + "| `ping.json` \"b\" answers x | approved 2026-12-22 |\n"
+    other = "| `browser_tab.json` a wholly different case | approved 2026-12-22 |\n"
+    edited = signed.replace("answers x", "answers y")
+    assert run({JS: "3\n", gate.CHANGES: edited}, first={gate.CHANGES: signed}) == 1
+    assert run({PY: "3\n", gate.CHANGES: signed.replace("answers x", "answers x, browser_tab.json")}, first={gate.CHANGES: signed}) == 1
+    assert run({JS: "3\n", gate.CHANGES: edited.replace("2026-12-22", "2026-12-29")}, first={gate.CHANGES: signed}) == 0
+    # A new row that says the same approval as the edited one is still new
+    assert run({PY: "3\n", gate.CHANGES: edited + other}, first={gate.CHANGES: signed}) == 0
+    assert run({JS: "3\n", PY: "3\n", gate.CHANGES: edited + other}, first={gate.CHANGES: signed}) == 1
+    print("PASS [R8-P-1] an approved row edited in place covers no new golden change unless its Approved cell changed too")
 
 
 def check_the_rest_passes() -> None:
@@ -107,7 +121,7 @@ def check_ci_runs_it() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    for check in (check_change_needs_a_row, check_the_rest_passes, check_merge_parent_is_the_base, check_ci_runs_it):
+    for check in (check_change_needs_a_row, check_an_old_approval_covers_nothing_new, check_the_rest_passes, check_merge_parent_is_the_base, check_ci_runs_it):
         try:
             check()
         except Exception:
