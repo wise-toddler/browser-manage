@@ -163,7 +163,7 @@ def check_export_gif() -> None:
 
 
 def check_fps() -> None:
-    """fps outside 0.1-50 is clamped by export_gif; the schema refuses it first (0, 60), NaN passes the schema and is refused."""
+    """fps outside 0.1-50 is clamped by export_gif; the schema refuses it first (0, 60), and the pipeline NaN."""
     ctx = kit.make_ctx(port(entry("aaa"), entry("zzz")))
     start_and_act(ctx)
     path = os.path.join(tempfile.mkdtemp(), "rec.gif")
@@ -177,16 +177,18 @@ def check_fps() -> None:
     export = {"tab_id": 7, "action": "export", "path": path, "overwrite": True}
     for fps, want in ((0, "Input validation error: 0 is less than the minimum of 0.1"),
                       (60, "Input validation error: 60 is greater than the maximum of 50"),
-                      (math.nan, "Error: fps must be a number from 0.1 to 50")):
+                      (math.nan, "Input validation error: fps is NaN, not a finite number")):
         content, failed = call(ctx, "browser_record", {**export, "fps": fps})
         assert failed and content == [want], (fps, content)
+    # export_gif's own check, for a caller that isn't a tool call
+    assert record.export_gif(ctx, got, path, math.nan, overwrite=True, own=False) == {"error": "Error: fps must be a number from 0.1 to 50"}
     # A click point that isn't numbers draws no marker instead of raising (TypeError) out of export
     odd = [dataclasses.replace(f, at={"x": "a", "y": None}) for f in got] + [dataclasses.replace(got[1], at="x")]
     r = record.export_gif(ctx, odd, path, None, overwrite=True, own=False)
     assert "error" not in r and r["frames"] == 4, r
     ctx.recordings.discard_all(ctx.files)
-    print("PASS record fps: -1 / 0.001 / 1000 clamped to 10000 / 10000 / 20 ms a frame; the schema refuses 0 and 60, NaN gets BASE's "
-          "text; odd click points draw no marker")
+    print("PASS record fps: -1 / 0.001 / 1000 clamped to 10000 / 10000 / 20 ms a frame; the schema refuses 0 and 60, the pipeline "
+          "NaN; odd click points draw no marker")
 
 
 def check_restart() -> None:
