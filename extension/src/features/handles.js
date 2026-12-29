@@ -31,7 +31,12 @@ const NAME_RE = new RegExp(RULES.handleName.pattern);
 // How much of a strayed tab's url its warning quotes
 const URL_QUOTE = 120;
 
-const store = key('tabHandles', { fallback: {} });
+/** @param {unknown} v */
+const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
+// A corrupt value reads as no handles (one bad entry would fail every call), and the next bind writes a good one
+const store = key('tabHandles', {
+  fallback: {}, validate: v => isObject(v) && Object.values(/** @type {object} */ (v)).every(isObject),
+});
 const profile = keys([STORAGE_KEYS.profileName, STORAGE_KEYS.profileId]);
 
 /** @param {TabLike} t */

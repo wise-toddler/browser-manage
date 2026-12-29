@@ -172,4 +172,14 @@ await check('[R7-J-5] a handle named like an Object.prototype key (`constructor`
     { name: 'constructor', forgotten: true });
 });
 
+await check('[ST3] corrupt stored handles read as none, and the next bind writes good ones', async () => {
+  for (const corrupt of [null, 'x', [], { work: null }]) {
+    await fake.chrome.storage.local.set({ tabHandles: corrupt });
+    assert.deepStrictEqual(await list(), [], text(corrupt));
+    const r = await call('tabHandle', { name: 'work', tabId: 5 });
+    assert.strictEqual(r.tab_id, 5, `${text(corrupt)}: ${text(r)}`);
+    assert.deepStrictEqual(Object.keys(fake.state.storage.local.tabHandles), ['work']);
+  }
+});
+
 finish('features-handles.test');
