@@ -299,8 +299,8 @@ The invariants of the rows marked (below), one a line:
     the page (at most 2);
   - the path runs one capture of a tab at a time (each saves the page's scroll positions in the page's one slot and
     puts them back); one that waited `OFFSCREEN_SHOT_MS` for its turn is refused, retryable, without touching the page;
-  - a capture whose page is replaced under it (a reload) never answers: it is taken again of the new page once that
-    loaded, for about 4 s, then refused saying the page keeps reloading.
+  - a capture whose page is replaced under it (a reload) never answers: it is taken again of the new page (its own
+    scroll positions saved first) once that loaded, for about 4 s, then refused saying the page keeps reloading.
 
 `features/script.js`:
 - **SC1** allowlist checked at run and again right after a frozen-tab wake
@@ -761,7 +761,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M126 | worker: a page whose URL holds the extension's origin runs as the popup | M127 | sign-off: any text may stand before an approval (M127a); a table without an Approved column needs none (M127b) |
 | M128 | golden rows: any added row covers every changed golden | M129 | release.yml: the zip GitHub serves is not compared with the tested one (M129a), or the checks job may skip Chrome (M129b) |
 | M130 | release.yml: the checks job tests another commit than the tagged one | M131 | golden rows: an approved row edited in place covers a new golden change |
-| M132 | sign-off: a separator line may stand under any row | | |
+| M132 | sign-off: a separator line may stand under any row | M133 | capture: scroll positions are saved once, not on the page a capture is taken again of |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
 equivalent, with the reason. A new mutant takes the next free number (M135); IDs never reuse an invariant's (C1, C2…).

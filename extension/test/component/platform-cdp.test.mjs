@@ -80,13 +80,14 @@ await check('[C2] an attach that lands after its timeout is detached when no new
 });
 
 await check('cdp: an attach that times out says CDP_MS, however long the worker\'s start held the call before it', async () => {
+  fake.addTab({ id: 76, url: 'https://site76.example/', title: 'Tab 76' });
   // The clock moves between the call and its attach
   const now = Date.now;
   let n = 0;
   Date.now = () => now() + 3 * n++;
   fake.hold('debugger.attach');
   try {
-    const r = await outcome(cdp.withDebugger(61, async () => 'never', { onDrop: () => {} }));
+    const r = await outcome(cdp.withDebugger(76, async () => 'never', { onDrop: () => {} }));
     assert.strictEqual(r.error?.message, `debugger attach timed out after ${CDP_MS}ms`);
   } finally {
     Date.now = now;

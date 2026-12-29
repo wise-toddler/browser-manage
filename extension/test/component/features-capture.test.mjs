@@ -305,6 +305,14 @@ await check('[CP2] a capture whose page is replaced under it (a reload) is taken
   }
 });
 
+await check('[CP2] ... each page it is taken of has its own scroll positions saved before anything moves, and the last one\'s put back', async () => {
+  const i = fake.log.length;
+  const r = await replacedUnder(2, () => call('screenshot', { tabId: 6, clip: { width: 10, height: 10 } }));
+  assert.strictEqual(typeof r.data, 'string', text(r).slice(0, 300));
+  const steps = fake.log.slice(i).map(e => e.fn).filter(f => ['saveScroll', 'cropBox', 'restoreScroll'].includes(f));
+  assert.deepStrictEqual(steps, ['saveScroll', 'cropBox', 'saveScroll', 'cropBox', 'saveScroll', 'cropBox', 'restoreScroll']);
+});
+
 await check('[CP2] ... a page replaced under every capture fails soon and says so; a frame in it navigating does not count', async () => {
   const t0 = Date.now();
   const r = await replacedUnder(Infinity, () => call('screenshot', { tabId: 6 }));
