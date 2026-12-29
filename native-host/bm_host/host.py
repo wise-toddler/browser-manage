@@ -210,6 +210,8 @@ class Host:
         if self.identity is not None:
             with contextlib.suppress(OSError):
                 self.registry.remove_own(runtime.entry_key(*self.identity), self.pid)
+                # The names file is written once a day: a call naming the profile next hears when it was last connected
+                self.known.left(runtime.entry_key(*self.identity), self.now())
 
     def forward(self, conn: socket.socket, req: dict[str, Any]) -> None:
         """Send one client request to the extension under our own id, or refuse one the browser would choke on."""

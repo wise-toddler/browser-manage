@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fcntl
 import io
 import json
 import os
@@ -490,6 +491,32 @@ def check_names_file() -> None:
     print("PASS [H15] NamesFile: kept 30 days, one entry per folder, damaged entries dropped")
 
 
+def check_left() -> None:
+    """[H15] an exiting host dates its own names entry and nothing else, makes none, and doesn't wait for a lock another process keeps."""
+    run = tempfile.mkdtemp(prefix="run")
+    f = NamesFile(RegistryFile(runtime.registry_path(run)), runtime.names_path(run))
+    f.left("e-a", 5.0)
+    assert not os.path.exists(f.path), "no names file: none made"
+    a = {"browser": "e", "profile": "a", "name": "a", "browser_name": "A", "folder": "/A", "last_seen": 1.0}
+    b = dict(a, profile="b", name="b", folder="/B")
+    f.remember("e-a", a)
+    f.remember("e-b", b)
+    f.left("e-a", 5.0)
+    f.left("e-c", 6.0)
+    assert f.read() == {"e-a": dict(a, last_seen=5.0), "e-b": b}, f.read()
+    with open(f.lock_path, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        t0 = time.monotonic()
+        try:
+            f.left("e-a", 9.0)
+        except BlockingIOError:
+            took = time.monotonic() - t0
+        else:
+            raise AssertionError("written under another's lock")
+    assert took < 2 and f.read()["e-a"]["last_seen"] == 5.0, took
+    print("PASS [H15] left: only its own entry's last_seen, no entry or file made, a kept lock given up on")
+
+
 @contextlib.contextmanager
 def host(run: str, browser: Browser, now: Callable[[], float] = lambda: 1000.0) -> Iterator[Host]:
     """A Host in run whose browser keeps its profiles in browser's dir."""
@@ -535,7 +562,10 @@ def check_host() -> None:
                 clock[0] += REMEMBER_EVERY_S
                 h.register()
                 assert wrote.call_count == 1, "once a day it is, so a connected profile never expires"
+            clock[0] += 5000
         assert names_of(run) == {key: ("dayjob", "Work")}, "the host is gone, its names stay"
+        with open(runtime.names_path(run)) as f:
+            assert json.load(f)[key]["last_seen"] == clock[0], "with the time it left, not the names' last write"
         with host(run, b, lambda: clock[0]) as h:
             h.identify({**me, "name": None})
             assert entry()["browser_name"] == "Work", "known from the start: no moment when 'Work' names nobody"

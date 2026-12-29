@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import tempfile
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -14,6 +15,8 @@ from bm_shared import runtime
 
 # A profile no host has registered for this long is forgotten
 NAMES_TTL_S = 30 * 24 * 3600
+# An exiting host tries this often, this far apart, for the lock of its last write to the names file
+LEFT_TRIES, LOCK_RETRY_S = 10, 0.02
 
 
 class RegistryFile:
@@ -24,10 +27,16 @@ class RegistryFile:
         self.path = path
         self.lock_path = path + runtime.LOCK_SUFFIX
 
-    def edit(self, fn: Callable[[dict[str, Any]], None]) -> None:
+    def edit(self, fn: Callable[[dict[str, Any]], None], tries: int = 0) -> None:
         """Read-modify-write under an exclusive lock (one host per profile runs concurrently); OSError when it fails."""
         with open(self.lock_path, "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            # tries: give up (BlockingIOError) when the lock stays taken that many times, else wait for it
+            for _ in range(tries - 1):
+                with contextlib.suppress(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                time.sleep(LOCK_RETRY_S)
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if tries else 0))
             registry = self.read()
             fn(registry)
             # A temp file renamed over the registry, so readers (clients read without the lock) never see half a file
@@ -79,6 +88,16 @@ class NamesFile(RegistryFile):
         """The names at path, changed under the registry's lock."""
         super().__init__(path)
         self.lock_path = registry.lock_path
+
+    def left(self, key: str, now: float) -> None:
+        """Date a remembered profile's entry with the time its host left; one not remembered stays so."""
+        def date(names: dict[str, Any]) -> None:
+            entry = names.get(key)
+            if isinstance(entry, dict):
+                entry["last_seen"] = now
+        # The host is exiting: a lock another host keeps doesn't hold it up (all of a browser's hosts leave together)
+        if key in self.read():
+            self.edit(date, tries=LEFT_TRIES)
 
     @staticmethod
     def _same_profile(old: dict[str, Any], entry: dict[str, Any]) -> bool:

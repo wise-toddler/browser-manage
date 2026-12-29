@@ -58,11 +58,12 @@ def active_profiles(entries: list[ProfileEntry], clock: Clock, alive: Alive,
 
 @dataclass(frozen=True)
 class Named:
-    """What a profile argument names: the matches, and which of the entries it could name are live."""
+    """What a profile argument names: the matches, which entries it could name are live, every remembered profile."""
 
     matches: list[ProfileEntry]
     candidates: list[ProfileEntry]
     live: list[ProfileEntry]
+    known: list[ProfileEntry]
 
 
 def named(profile: str, entries: list[ProfileEntry], known: list[ProfileEntry], clock: Clock, alive: Alive,
@@ -74,7 +75,19 @@ def named(profile: str, entries: list[ProfileEntry], known: list[ProfileEntry], 
     live = active_profiles(candidates, clock, alive, running)
     # The registry's names are the newer ones where both files have the profile
     newest = {key(e): e for e in entries}
-    return Named(match(profile, live, [newest.get(key(k), k) for k in known]), candidates, live)
+    remembered = [newest.get(key(k), k) for k in known]
+    return Named(match(profile, live, remembered), candidates, live, remembered)
+
+
+def seen_lately(profile: str, known: list[ProfileEntry], clock: Clock) -> str:
+    """'; <label> was connected 40s ago ...' when profile names one profile gone for less than STALE_ENTRY_S, or ''."""
+    # What the names file says and no more: whether the browser is still open, or comes back, isn't known here
+    gone = match(profile, known)
+    age = clock.time() - gone[0]["last_seen"] if len(gone) == 1 else STALE_ENTRY_S
+    if not 0 <= age < STALE_ENTRY_S:
+        return ""
+    return (f"; {label(gone[0])} was connected {age:.0f}s ago and isn't now: if its browser is still open, try again "
+            "in a few seconds")
 
 
 def resolve(profile: str | None, entries: list[ProfileEntry], known: list[ProfileEntry], clock: Clock, alive: Alive,
@@ -93,5 +106,6 @@ def resolve(profile: str | None, entries: list[ProfileEntry], known: list[Profil
         # The candidates aren't pinged twice
         others = [e for e in entries if not any(e is c for c in found.candidates)]
         live = [*found.live, *active_profiles(others, clock, alive, running)]
-        return f"Profile '{profile}' not found. Active: {[label(e) for e in entries if any(e is v for v in live)]}"
+        active = [label(e) for e in entries if any(e is v for v in live)]
+        return f"Profile '{profile}' not found. Active: {active}{seen_lately(profile, found.known, clock)}"
     return found.matches[0]
