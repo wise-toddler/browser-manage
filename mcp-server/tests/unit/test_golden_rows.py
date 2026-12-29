@@ -76,6 +76,15 @@ def check_an_old_approval_covers_nothing_new() -> None:
     assert run({JS: "3\n", gate.CHANGES: edited}, first={gate.CHANGES: signed}) == 1
     assert run({PY: "3\n", gate.CHANGES: signed.replace("answers x", "answers x, browser_tab.json")}, first={gate.CHANGES: signed}) == 1
     assert run({JS: "3\n", gate.CHANGES: edited.replace("2026-12-22", "2026-12-29")}, first={gate.CHANGES: signed}) == 0
+    # An approved row that named no golden, given a name
+    unnamed = TABLE + "| The unknown-tool text of every tool | approved 2026-12-22 |\n"
+    named = unnamed.replace("every tool", "every tool, `ping.json`")
+    assert run({JS: "3\n", gate.CHANGES: named}, first={gate.CHANGES: unnamed}) == 1
+    # Rewritten from end to end, still on that golden under that approval; with an approval of its own it passes
+    rewritten = TABLE + "| Something else altogether, now in `ping.json`: every word of this row is another one | approved 2026-12-22 |\n"
+    assert run({JS: "3\n", gate.CHANGES: rewritten}, first={gate.CHANGES: signed}) == 1
+    assert run({JS: "3\n", gate.CHANGES: rewritten + other}, first={gate.CHANGES: signed}) == 1
+    assert run({JS: "3\n", gate.CHANGES: rewritten.replace("2026-12-22", "2026-12-29")}, first={gate.CHANGES: signed}) == 0
     # A new row that says the same approval as the edited one is still new
     assert run({PY: "3\n", gate.CHANGES: edited + other}, first={gate.CHANGES: signed}) == 0
     assert run({JS: "3\n", PY: "3\n", gate.CHANGES: edited + other}, first={gate.CHANGES: signed}) == 1

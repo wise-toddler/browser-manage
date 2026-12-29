@@ -21,6 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHANGES = "mcp-server/tests/golden/CHANGES.md"
 # From this much alike on (0..1, their Approved cells left out), an added row is a removed one edited, not a new one
 SAME_ROW = 0.5
+JSON_NAME = re.compile(r"[\w-]+\.json\b")
 GOLDENS = ("extension/test/golden", "mcp-server/tests/golden/tools")
 
 
@@ -39,6 +40,9 @@ def asking_rows(table: str) -> list[list[str]]:
         return SequenceMatcher(None, " | ".join(a[:-1]), " | ".join(b[:-1]), autojunk=False).ratio()
 
     for old in before:
+        # However much of it was rewritten: a row on the same golden under the same approval is the old one
+        files = set(JSON_NAME.findall(" | ".join(old)))
+        rows = [row for row in rows if row[-1:] != old[-1:] or files.isdisjoint(JSON_NAME.findall(" | ".join(row)))]
         edited = max(rows, key=lambda row: alike(old, row), default=None)
         if edited is not None and edited[-1:] == old[-1:] and alike(old, edited) >= SAME_ROW:
             rows.remove(edited)
