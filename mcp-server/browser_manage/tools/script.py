@@ -4,7 +4,7 @@ import binascii
 import json
 
 from browser_manage.core.numbers import clamp
-from browser_manage.core.results import Args, Content, Failed, as_json, data_url_bytes, fail, text
+from browser_manage.core.results import Args, Content, Failed, as_json, data_url_bytes, fail, text, whole_text
 from browser_manage.gen.contract_types import RunScriptReply
 from browser_manage.shared.contract import (SCRIPT_RESULT_CAP, SCRIPT_TIMEOUT_MS, SCRIPT_TIMEOUT_MS_MAX,
                                             SCRIPT_TIMEOUT_MS_MIN)
@@ -100,7 +100,7 @@ def _result_bytes(result: RunScriptReply, encoding: str) -> bytes | Failed:
     """What a result writes to a file: base64 decoded (a string's), else its text (a non-string as JSON)."""
     value = result.get("result")
     if encoding != "base64":
-        return (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).encode("utf-8")
+        return whole_text(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).encode("utf-8")
     if not isinstance(value, str):
         return fail(f"Error: out_encoding=base64 needs a string result, got {result.get('type')}")
     try:
