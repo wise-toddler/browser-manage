@@ -199,18 +199,20 @@ def browser_wait_for(args: Args, ctx: ToolContext) -> Content:
 
 
 def _checked_paths(files: RunDirFiles, paths: list[Any]) -> list[str]:
-    """The paths as absolute, policy-checked regular files; ValueError naming the first that isn't."""
+    """The paths as real (links followed), policy-checked regular files; ValueError naming the first that isn't."""
     resolved = []
     for p in paths:
         full = os.path.expanduser(p) if isinstance(p, str) else ""
         if not os.path.isabs(full):
             raise ValueError(f"path must be absolute (~ allowed): {p}")
+        # The browser opens the path itself, later: it gets the file the checks saw, not a link that may move meanwhile
+        real = os.path.realpath(full)
         # Before isfile: a refused path's existence isn't revealed either
-        if (why := files.policy_error(full)):
+        if (why := files.policy_error(full) or files.policy_error(real)):
             raise ValueError(f"refusing to read {p}: {why}")
-        if not os.path.isfile(full):
+        if not os.path.isfile(real):
             raise ValueError(f"not a file: {p}")
-        resolved.append(full)
+        resolved.append(real)
     return resolved
 
 
