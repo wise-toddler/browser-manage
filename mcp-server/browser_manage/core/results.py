@@ -16,11 +16,17 @@ class Failed(Content):
     """Content of a failed tool call: the server sends it with MCP isError set, browser_batch counts the step failed."""
 
 
+def whole_text(s: str) -> str:
+    """s with each lone UTF-16 surrogate made U+FFFD, so UTF-8 can hold it (R2)."""
+    # Half an emoji: a string the extension cut at a fixed UTF-16 length
+    return s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
 def text(s: str) -> TextContent:
-    """Plain text content, each lone UTF-16 surrogate in it made U+FFFD (R2)."""
-    # Half an emoji (a string the extension cut at a fixed UTF-16 length) can't be UTF-8: the MCP library's stdout
-    # writer would raise outside every handler of ours, which ends the server
-    return TextContent(type="text", text=s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace"))
+    """Plain text content, as whole_text() makes it (R2)."""
+    # A lone surrogate can't be UTF-8: the MCP library's stdout writer would raise outside every handler of ours, which
+    # ends the server
+    return TextContent(type="text", text=whole_text(s))
 
 
 def image(data: str, mime: str) -> ImageContent:

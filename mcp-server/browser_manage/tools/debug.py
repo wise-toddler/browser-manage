@@ -7,7 +7,7 @@ from typing import Any
 
 from browser_manage.core.clock import local_time
 from browser_manage.core.numbers import KIB, MIB, MS_PER_S, clamp, is_finite
-from browser_manage.core.results import Args, Content, Failed, fail, text
+from browser_manage.core.results import Args, Content, Failed, fail, text, whole_text
 from browser_manage.gen.contract_types import DebugCapturePayload, ReadConsolePayload, ReadNetworkPayload
 from browser_manage.shared.contract import BODY_CAP, DEBUG_BUFFER_CAP, DURATION_MAX_MS, READ_LIMIT
 
@@ -110,7 +110,7 @@ def _body_file(ctx: ToolContext, r: dict[str, Any], out_path: str, overwrite: bo
     if not isinstance(body, str):
         return fail(f"Error: unexpected response body: {body!r:.{SHOWN}}")
     try:
-        data = base64.b64decode(body, validate=True) if r.get("base64") else body.encode("utf-8")
+        data = base64.b64decode(body, validate=True) if r.get("base64") else whole_text(body).encode("utf-8")
     except (binascii.Error, ValueError) as e:
         return fail(f"Error: response body is not valid base64: {e}")
     if (err := ctx.files.write(out_path, data, overwrite=overwrite, quarantine=True)):

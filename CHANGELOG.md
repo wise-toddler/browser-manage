@@ -8,6 +8,8 @@ the tag matches the manifest and the version has a section here).
 
 - A NaN, infinite or far too big number as an argument is refused at once, naming the argument; it used to reach the
   browser as invalid JSON, or fail as `OverflowError`.
+- `out_path` of `browser_run_script` and `browser_read_network` writes text that holds half an emoji (as U+FFFD) instead
+  of failing.
 
 ## 4.1.0 (2026-12-23)
 
