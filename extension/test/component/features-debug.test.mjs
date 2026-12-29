@@ -7,7 +7,7 @@
 // returns nothing, missing the default, huge the most a buffer holds.
 import assert from 'node:assert';
 import { DEBUG_BUFFER_CAP, IDLE_DETACH_MS, READ_LIMIT, READ_LIMIT_MAX } from '../../src/gen/contract.js';
-import { startWorker, check, finish, sleep, text, someTabs, CLOCK_START } from './dispatch-kit.mjs';
+import { startWorker, check, finish, sleep, text, someTabs, goneError, CLOCK_START } from './dispatch-kit.mjs';
 
 const { fake, call } = await startWorker({ tabs: someTabs(5, 9) });
 
@@ -60,6 +60,24 @@ await check('[DB1] [R7-J-md10] a one-shot whose tab closed during the capture sa
   fake.removeTab(20);
   assert.deepStrictEqual(await oneShot,
     { error: 'tab 20 closed during the 2000ms capture: what it recorded went with it' });
+});
+
+await check('debug: a read whose tab closes while it starts the capture says the tab is gone', async () => {
+  for (const [action, id] of [['readConsole', 21], ['readNetwork', 22]]) {
+    fake.addTab({ id, url: `https://site${id}.example/`, title: `Tab ${id}`, windowId: 1 });
+    const { sendCommand } = fake.chrome.debugger;
+    // The last command answers, and the tab closes before the read goes on
+    fake.chrome.debugger.sendCommand = async (t, method, params) => {
+      const out = await sendCommand(t, method, params);
+      if (method === 'Network.enable') fake.removeTab(id);
+      return out;
+    };
+    try {
+      assert.strictEqual(text(await call(action, { tabId: id })), text({ error: goneError(id), gone: true }));
+    } finally {
+      fake.chrome.debugger.sendCommand = sendCommand;
+    }
+  }
 });
 
 await check('[DB2] the buffers keep DEBUG_BUFFER_CAP entries and count the overflow as dropped', async () => {

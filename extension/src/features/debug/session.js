@@ -178,5 +178,7 @@ export async function ensure(tabId) {
   if (had) return { cap: had, started: false };
   const r = await start(tabId, false, 0);
   if (isFailure(r)) return r;
-  return { cap: /** @type {Capture} */ (captures.get(tabId)), started: true };
+  const cap = captures.get(tabId);
+  // Only the tab's close drops a capture that just started: Chrome's own words, which toWire makes the gone answer
+  return cap ? { cap, started: true } : fail(`No tab with id: ${tabId}.`);
 }
