@@ -14,6 +14,7 @@ import kit
 import fakes  # noqa: E402
 
 from browser_manage.shared.contract import ACTION_S, LOAD_WAIT_S, MAX_TIMEOUT_S, WAIT_SLICE_MS, WAIT_TOTAL_MAX_MS  # noqa: E402
+from browser_manage.tools.download import CODE_EXTS  # noqa: E402
 
 LEARNING = [("getDecisionLog", {"data": []}), ("getDomainStats", {"data": {}}), ("getTabTracking", {"data": {}})]
 
@@ -510,6 +511,11 @@ def check_download_folder_names() -> None:
         assert not failed and json.loads(content[0])["path"] == os.path.join(d, want), (given, content)
     assert sorted(os.listdir(d)) == sorted(["json.py.download", "Conftest.PY.download", "tool.py.download", "run.command.download", "utils.ts.download",
                                             "App.JSX.download", "init.lua.download", "data.csv"])
+    # Every listed extension; .plist among them (the reason CODE_EXTS gives: LaunchAgents)
+    assert ".plist" in CODE_EXTS
+    for ext in CODE_EXTS:
+        content, failed = downloaded(d, f'attachment; filename="each{ext}"')
+        assert not failed and json.loads(content[0])["path"] == os.path.join(d, f"each{ext}.download"), (ext, content)
     with open(os.path.join(d, "conftest.txt"), "w", encoding="utf-8") as f:
         f.write("mine\n")
     for overwrite in (False, True):

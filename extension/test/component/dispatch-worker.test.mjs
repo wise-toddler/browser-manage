@@ -143,7 +143,9 @@ await check('[popup] the message\'s other keys are the payload: closeTabs closes
 await check('[popup] [R7-J-md11] only the extension\'s own pages are the popup: a script in a web page\'s tab, or a '
   + 'sender with no page, gets no reply and runs nothing', async () => {
   const strangers = [{ id: 'fakeextensionid', url: 'https://site7.example/', tab: { id: 7 } }, { id: 'fakeextensionid' },
-    { id: 'otherextension', url: 'chrome-extension://otherextension/page.html' }];
+    { id: 'otherextension', url: 'chrome-extension://otherextension/page.html' },
+    // A web page whose URL only holds this extension's origin
+    { id: 'fakeextensionid', url: `https://site7.example/?next=${POPUP_PAGE.url}`, tab: { id: 7 } }];
   for (const sender of strangers) {
     const { returned, replies } = await popupSend({ action: 'closeTabs', tabIds: [7] }, 1000, sender);
     assert.ok(!returned.includes(true), `${text(sender)}: the listener kept the channel open`);

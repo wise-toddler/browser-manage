@@ -7,7 +7,8 @@
 // - CDP: Runtime.evaluate / callFunctionOn go to the page answers; other methods answer from world.cdp, else DEFAULT_CDP.
 // - Answers are data, so a world is JSON (goldens store it): a plain value, or {$seq: [a, b, ...]} (one per call, the
 //   last repeating), {$error: "text"} (the call rejects), {$hang: true} (never settles), {$byTab: {tabId: answer}},
-//   {$merge: {...}} (the default answer with these fields over it), {$throw: "text"} (the page function throws).
+//   {$merge: {...}} (the default answer with these fields over it), {$throw: "text"} (the page function throws),
+//   {$frames: [a, b]} (executeScript: one answer per frame, the top one first; without allFrames only that one).
 //   A page answer keyed "name:sub" (domAction:focus) wins over "name" when the first argument's action is sub.
 // - Reactions: world.onInput {"<n>": "dialog" | "navigate" | "close" | "hang"} for the nth Input.* command;
 //   world.emitOn {"<CDP method>": [[event, params], ...]} fires debugger events after that command; a truthy historyGo
@@ -471,7 +472,8 @@ export function createFakeChrome(world = {}) {
         if (v && typeof v === 'object' && !Array.isArray(v) && '$throw' in v) throw new Error(v.$throw);
         if (v && typeof v === 'object' && !Array.isArray(v) && ('$error' in v || '$hang' in v)) return settle(v);
         if (name === 'historyGo' && v) navigate(target.tabId, world.historyTo ?? 'https://example.com/prev');
-        return [{ frameId: 0, result: clone(v) }];
+        const perFrame = v && typeof v === 'object' && !Array.isArray(v) && '$frames' in v ? v.$frames : [v];
+        return (target.allFrames ? perFrame : perFrame.slice(0, 1)).map((result, frameId) => ({ frameId, result: clone(result) }));
       });
     },
   };
@@ -491,8 +493,14 @@ export function createFakeChrome(world = {}) {
     getURL: p => `chrome-extension://fakeextensionid${p}`,
     getManifest: () => ({ version: world.version ?? '3.5.0' }),
   };
+  // By name, as Chrome keeps them; world.alarms: the ones a worker before this one made
+  const alarms = new Map((world.alarms ?? []).map(a => [a.name, a]));
   const alarmsApi = {
-    create: name => { record({ api: 'alarms.create', args: [name], mutating: false }); },
+    create: (name, info = {}) => {
+      record({ api: 'alarms.create', args: [name], mutating: false });
+      alarms.set(name, { name, ...info });
+    },
+    get: async name => clone(alarms.get(name)),
     onAlarm: events.alarms,
   };
 

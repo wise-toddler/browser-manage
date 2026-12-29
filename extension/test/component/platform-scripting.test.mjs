@@ -87,6 +87,9 @@ await check('[S2] runInFrames is bounded too; it answers one result per frame', 
   assert.deepStrictEqual(await runInFrames(5, framesAnswer, []), ['frame says hi']);
   const [entry] = calls(fake, 'scripting.executeScript').slice(-1);
   assert.strictEqual(entry.allFrames, true);
+  world.page.framesAnswer = { $frames: ['top', 'sub'] };
+  assert.deepStrictEqual(await runInFrames(5, framesAnswer, []), ['top', 'sub']);
+  assert.strictEqual(await runInPage(5, framesAnswer, []), 'top');
 });
 
 await check('scripting: a page that refuses scripts rejects with Chrome\'s reason', async () => {

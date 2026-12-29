@@ -77,6 +77,9 @@ const ROUTES = { '/page.html': TEST_PAGE,
       document.getElementById('al').onclick = () => alert('Are you sure?');
       document.getElementById('up').onchange = e => document.body.insertAdjacentHTML('beforeend', '<p role="status">Uploaded ' + e.target.files.length + '</p>');
     </script>`),
+  // C11: other extensions' frames, only in a page's subframe
+  '/nested': HTML('Nested', '<button id="nb" onclick="window.nested = 1">Go</button> <iframe id="sub" src="/nested-sub"></iframe>'),
+  '/nested-sub': HTML('Sub', '<iframe src="chrome-extension://aaaa/m.html"></iframe><iframe src="chrome-extension://bbbb/m.html"></iframe>'),
   // Downloads: a link to a file that needs the session cookie, a blob: link the page made, a button with no URL
   '/dl': HTML('Downloads', `<a id="lnk" href="/file">Statement PDF</a> <a id="bl">Blob file</a> <button id="nolink">No link</button>
     <script>document.getElementById('bl').href = URL.createObjectURL(new Blob(['blob-bytes'], { type: 'text/plain' }));</script>`) };
@@ -561,6 +564,17 @@ try {
     assert.match((await download({ selector: '#gone' })).error, /^selector not found: #gone/);
     assert.match((await download({})).error, /needs url, selector, ref or text/);
     assert.match((await download({ url: '/file', selector: '#lnk' })).error, /exactly one of url, selector, ref, text \(got url and selector\)/);
+  });
+  await check('[C11] [FF1] other extensions\' frames in a page\'s own iframe are found and removed there, and the click says so', async () => {
+    await page.goto(`${base}/nested`);
+    const inSub = () => evaluate('document.getElementById("sub").contentDocument.querySelectorAll("iframe").length');
+    assert.strictEqual(await inSub(), 2);
+    await block(true);
+    let r;
+    try { r = await doAction({ action: 'click', selector: '#nb', wait: 0 }); } finally { await block(false); }
+    assert.match(String(r.warning), /removed 2 frame\(s\) of other extensions \(aaaa, bbbb\)/, JSON.stringify(r));
+    assert.strictEqual(await inSub(), 0);
+    assert.strictEqual(await settles('window.nested', 1), 1);
   });
 } catch (e) {
   failures.push(`setup: ${e.message}`);

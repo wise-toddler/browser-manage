@@ -40,10 +40,12 @@ const PAGES = {
 <script>window.sideClicks = []; document.querySelectorAll('.side').forEach(b => b.addEventListener('click', () => sideClicks.push(b.id)));</script>`),
   // W1: a page whose body each pair replaces
   '/w1': HTML('W1', '<p id="w1"></p>'),
-  // C11: another extension's iframe in a closed shadow root past an SVG, this extension's own iframe, a page iframe;
+  // C11: another extension's iframe in a closed shadow root past an SVG, this extension's own iframe, a page iframe, an
+  // embed and an object of other extensions' pages;
   // chrome.dom stands in for the isolated world's, which throws for an element that can't host a shadow root
   '/frames': HTML('Frames', `<svg width="10" height="10"><circle r="4"/></svg> <div id="host"></div>
 <iframe id="own" src="chrome-extension://ownextension/own.html"></iframe> <iframe id="plain" src="about:blank"></iframe>
+<embed id="em" src="chrome-extension://embedextension/m.html"> <object id="ob" data="chrome-extension://objectextension/m.html"></object>
 <script>const roots = new WeakMap(); window.chrome = { dom: { openOrClosedShadowRoot: el => {
   if (!(el instanceof HTMLElement)) throw new TypeError('No matching signature'); return roots.get(el) ?? null; } } };
 const host = document.getElementById('host'); const root = host.attachShadow({ mode: 'closed' }); roots.set(host, root);
@@ -71,9 +73,11 @@ root.appendChild(f); window.foreignLeft = () => root.querySelectorAll('iframe').
 };
 
 // R7-J-4: bodies sent in chunks without a Content-Length, each STREAM_TOTAL bytes of 'x' ({ status, type } by path);
-// streamed[path]: what the server sent of it before the page stopped reading (the socket closed) or it ended
+// streamed[path]: what the server sent of it before the page stopped reading (the socket closed) or it ended. A chunk
+// every STREAM_GAP_MS (the whole body: 12.8 s), so on a busy machine the stop still arrives long before half was sent
 const STREAM_TOTAL = 16 * 1024 * 1024;
 const STREAM_CHUNK = 64 * 1024;
+const STREAM_GAP_MS = 50;
 const STREAMS = { '/stream/big': [200, 'application/octet-stream'], '/stream/err': [404, 'text/plain'] };
 const streamed = {}, streamDone = {};
 function stream(res, path) {
@@ -84,11 +88,10 @@ function stream(res, path) {
   streamDone[path] = false;
   res.on('close', () => { streamDone[path] = true; });
   const pump = () => {
-    while (!res.destroyed && streamed[path] < STREAM_TOTAL) {
-      streamed[path] += STREAM_CHUNK;
-      if (!res.write(chunk)) { res.once('drain', pump); return; }
-    }
-    res.end();
+    if (res.destroyed) return;
+    if (streamed[path] >= STREAM_TOTAL) { res.end(); return; }
+    streamed[path] += STREAM_CHUNK;
+    res.write(chunk, () => setTimeout(pump, STREAM_GAP_MS));
   };
   pump();
 }
@@ -233,14 +236,15 @@ try {
     assert.strictEqual(await page.eval('typeof window.__ps3d'), 'undefined');
   });
 
-  await check('[C11] countForeignFrames / dropForeignFrames: another extension\'s iframe in a closed shadow root, past an SVG; '
-    + 'own and page iframes stay', async () => {
+  await check('[C11] countForeignFrames / dropForeignFrames: another extension\'s iframe in a closed shadow root, past an SVG, '
+    + 'its embed and its object; own and page iframes stay', async () => {
     await page.goto(`${base}/frames`);
     const own = 'chrome-extension://ownextension/';
-    assert.strictEqual(await call('countForeignFrames', own), 1);
-    assert.deepStrictEqual(await call('dropForeignFrames', own), ['otherextension']);
+    assert.strictEqual(await call('countForeignFrames', own), 3);
+    assert.deepStrictEqual((await call('dropForeignFrames', own)).sort(), ['embedextension', 'objectextension', 'otherextension']);
     assert.strictEqual(await call('countForeignFrames', own), 0);
     assert.deepStrictEqual(await page.eval('[...document.querySelectorAll("iframe")].map(f => f.id)'), ['own', 'plain']);
+    assert.strictEqual(await page.eval('document.querySelectorAll("embed, object").length'), 0);
     assert.strictEqual(await page.eval('foreignLeft()'), 0);
   });
 
@@ -410,7 +414,8 @@ try {
       JSON.stringify(big)?.slice(0, 300));
     const err = await call('pageDownload', `${base}/stream/err`, 1000);
     assert.deepStrictEqual([err?.status, err?.bodyStart], [404, 'x'.repeat(300)], JSON.stringify(err)?.slice(0, 300));
-    await until(() => streamDone['/stream/big'] && streamDone['/stream/err'], 10_000, 'both streams closed');
+    await until(() => streamDone['/stream/big'] && streamDone['/stream/err'], 10_000, 'both streams closed')
+      .catch(e => { throw new Error(`${e.message}; sent ${JSON.stringify(streamed)}, closed ${JSON.stringify(streamDone)}`); });
     for (const path of Object.keys(STREAMS)) {
       assert.ok(streamed[path] < STREAM_TOTAL / 2, `${path}: the page read ${streamed[path]} of ${STREAM_TOTAL} bytes`);
     }
@@ -483,6 +488,17 @@ try {
     } finally {
       await page.eval(`if (window.realParent) Object.defineProperty(Node.prototype, 'parentElement', window.realParent);
         document.getElementById('clob').remove(); document.getElementById('under').remove(); 1`);
+    }
+  });
+  await check('[R8-B1] a form named host (document.host is then that form) is not climbed into as a shadow host: an element over '
+    + 'it still covers it', async () => {
+    await page.eval(`document.body.insertAdjacentHTML('beforeend', '<form name="host" id="hf" style="height:60px;width:200px"></form>'
+      + '<div id="over" style="position:fixed;inset:0"></div>'); 1`);
+    try {
+      assert.strictEqual(await page.eval('document.host === document.getElementById("hf")'), true);
+      assert.strictEqual((await call('selectorCenter', '#hf')).onTop, false);
+    } finally {
+      await page.eval('document.getElementById("hf").remove(); document.getElementById("over").remove(); 1');
     }
   });
   await check('[R9-S-1] [PS1] text in a form whose field is named parentElement: markByText (click text=, download text=) marks '

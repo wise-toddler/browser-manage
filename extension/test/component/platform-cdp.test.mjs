@@ -9,7 +9,7 @@ import {
 } from './platform-kit.mjs';
 import { FOREIGN_FRAME, expressionName, expressionArgs } from '../harness/fake-chrome.mjs';
 
-const world = { tabs: someTabs(1, 60), cdp: {}, page: {} };
+const world = { tabs: someTabs(1, 62), cdp: {}, page: {} };
 const { fake, clock } = start(world);
 const cdp = await import('../../src/platform/cdp.js');
 const { TimeoutError, DebuggerUnavailableError, classify } = await import('../../src/core/errors.js');
@@ -388,6 +388,21 @@ await check('[C11] an attach refused by another extension\'s frame drops such fr
   assert.ok(attached(27));
 });
 
+await check('[C11] ... frames only in a subframe are counted and dropped too, and every frame\'s ids are told', async () => {
+  world.errors = { get 'debugger.attach'() { return attaches(61) > 1 ? null : FOREIGN_FRAME; } };
+  world.page.countForeignFrames = { $frames: [0, 2] };
+  world.page.dropForeignFrames = { $frames: [[], ['aaaa', 'bbbb'], null, ['cccc']] };
+  const told = [];
+  try {
+    assert.strictEqual(await cdp.withDebugger(61, async () => 'ran', { onDrop: ids => told.push(ids) }), 'ran');
+  } finally {
+    delete world.errors;
+    delete world.page.countForeignFrames;
+    delete world.page.dropForeignFrames;
+  }
+  assert.deepStrictEqual(told, [['aaaa', 'bbbb', 'cccc']]);
+});
+
 await check('[C11] ... no foreign frame found: nothing dropped, no second attach', async () => {
   world.errors = { 'debugger.attach': FOREIGN_FRAME };
   const i = fake.log.length;
@@ -586,6 +601,35 @@ await check('[C11] [C2] ... the second attach gets only the rest of the CDP_MS, 
     clock.resume();
     delete world.errors;
     delete world.page.countForeignFrames;
+  }
+});
+
+await check('[C11] ... "already attached" after the drop: checking whose it is gets only the rest of the CDP_MS too', async () => {
+  world.errors = attachErrors(FOREIGN_FRAME, 'Another debugger is already attached to the tab with id: 62.');
+  world.page.countForeignFrames = 1;
+  const cmds = world.cdp;
+  world.cdp = { ...cmds, 'Page.getNavigationHistory': { $hang: true } };
+  fake.state.attached.add(62); // the check only goes out on an attachment
+  let done = false;
+  clock.pause();
+  fake.hold('scripting.executeScript');
+  try {
+    const run = outcome(cdp.withDebugger(62, async () => 'never', MAY)).finally(() => { done = true; });
+    await flush();
+    await clock.advance(CDP_MS * 3 / 4);
+    fake.release('scripting.executeScript');
+    await flush();
+    assert.strictEqual(attaches(62), 2);
+    await clock.advance(CDP_MS / 4 + 10);
+    await flush();
+    assert.ok(done, 'the check got a CDP_MS of its own');
+    assert.strictEqual((await run).error?.reason, 'foreign-frame');
+  } finally {
+    clock.resume();
+    world.cdp = cmds;
+    delete world.errors;
+    delete world.page.countForeignFrames;
+    fake.state.attached.delete(62);
   }
 });
 

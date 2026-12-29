@@ -8,7 +8,6 @@
 // resolving it); forgetting a handle twice says so the second time; a match with many stars over a long URL is matched
 // in linear time [R6-JS-8]. Ported from BASE's handles.test.mjs.
 import assert from 'node:assert';
-import { performance } from 'node:perf_hooks';
 import { startWorker, check, finish, sleep, text } from './dispatch-kit.mjs';
 
 const BOOT = 'boot-now';
@@ -170,15 +169,13 @@ await check('forget drops the handle and leaves its tab open; forgetting it agai
   assert.match((await call('resolveTab', { name: 'docs2' })).error, /^no tab handle 'docs2' in profile personal\. Handles: /);
 });
 
-await check('[R6-JS-8] a match is a glob in order, * any run (empty too); many stars over a long URL answer at once', async () => {
+await check('[R6-JS-8] a match is a glob in order, * any run (empty too); many stars over a long URL still answer', async () => {
   fake.addTab(tab(70, `https://slow.example/${'a'.repeat(300)}`, { lastAccessed: 1 }));
   const cases = [['SLOW.example/*a*', 70], ['slow*example*aaa', 70], ['**slow**', 70], ['example*slow', null],
-    ['a*a*a*z', null]];
+    // A matcher that backtracks over these stars doesn't end (the file's own bound in scripts/test.sh stops it)
+    ['a*'.repeat(30) + 'z', null]];
   for (const [i, [match, want]] of cases.entries()) {
-    const t0 = performance.now();
     const r = await get({ name: `glob${i}`, match });
-    const took = performance.now() - t0;
-    assert.ok(took < 250, `${match}: ${Math.round(took)}ms (a backtracking match)`);
     assert.strictEqual(r.tab_id ?? null, want, `${match}: ${text(r)}`);
   }
 });

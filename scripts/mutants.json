@@ -1667,6 +1667,116 @@
    "tests": [
     "mcp-server/tests/component/test_routed_tabs.py"
    ]
+  },
+  {
+   "id": "M120a",
+   "row": "cdp: only the top frame's count is read",
+   "file": "extension/src/platform/cdp.js",
+   "find": "found.some(n => n > 0)",
+   "replace": "found[0] > 0",
+   "target": "js",
+   "tests": [
+    "extension/test/component/platform-cdp.test.mjs"
+   ]
+  },
+  {
+   "id": "M120b",
+   "row": "cdp: only the top frame's dropped ids are told",
+   "file": "extension/src/platform/cdp.js",
+   "find": "(await inFrames(dropForeignFrames)).flatMap(r => r ?? [])",
+   "replace": "(await inFrames(dropForeignFrames))[0] ?? []",
+   "target": "js",
+   "tests": [
+    "extension/test/component/platform-cdp.test.mjs"
+   ]
+  },
+  {
+   "id": "M121",
+   "row": "cdp: the ownership check after a drop gets a CDP_MS of its own",
+   "file": "extension/src/platform/cdp.js",
+   "find": "attachFailed(tabId, raw, e2, null, left())",
+   "replace": "attachFailed(tabId, raw, e2, null)",
+   "target": "js",
+   "tests": [
+    "extension/test/component/platform-cdp.test.mjs"
+   ]
+  },
+  {
+   "id": "M122",
+   "row": "viewport: a failed set's cleanup steps get a command's whole budget",
+   "file": "extension/src/services/viewport.js",
+   "find": "clearOverride(cmd, CLEANUP_MS)",
+   "replace": "clearOverride(cmd)",
+   "target": "js",
+   "tests": [
+    "extension/test/component/services-visible.test.mjs"
+   ]
+  },
+  {
+   "id": "M123",
+   "row": "page: another extension's embed or object is no foreign frame",
+   "file": "extension/page-src/lib/frames.js",
+   "find": ", embed: 'src', object: 'data' }",
+   "replace": " }",
+   "target": "chrome",
+   "tests": [
+    "extension/test/chrome/page_fns.test.mjs"
+   ]
+  },
+  {
+   "id": "M124",
+   "row": "page: a climb takes document.host, a form named host, for a shadow host",
+   "file": "extension/page-src/lib/dom.js",
+   "find": "(root instanceof ShadowRoot ? root.host : null)",
+   "replace": "(root.host ?? null)",
+   "target": "chrome",
+   "tests": [
+    "extension/test/chrome/page_fns.test.mjs"
+   ]
+  },
+  {
+   "id": "M125a",
+   "row": "page: the capped body reader reads past its cap",
+   "file": "extension/page-src/lib/body.js",
+   "find": "    if (n > max) {",
+   "replace": "    if (n > max && next.done) {",
+   "target": "chrome",
+   "tests": [
+    "extension/test/chrome/page_fns.test.mjs"
+   ]
+  },
+  {
+   "id": "M125b",
+   "row": "page: an error text's chunks are decoded one by one",
+   "file": "extension/page-src/lib/body.js",
+   "find": "utf8.decode(c, { stream: true })",
+   "replace": "utf8.decode(c)",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-download.test.mjs"
+   ]
+  },
+  {
+   "id": "M125c",
+   "row": "download: an error text's chunks are decoded one by one",
+   "file": "extension/src/features/download.js",
+   "find": "utf8.decode(c, { stream: true })",
+   "replace": "utf8.decode(c)",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-download.test.mjs"
+   ]
+  },
+  {
+   "id": "M126",
+   "row": "worker: a page whose URL holds the extension's origin runs as the popup",
+   "file": "extension/src/worker.js",
+   "find": ".startsWith(OWN_PAGES)",
+   "replace": ".includes(OWN_PAGES)",
+   "target": "js",
+   "tests": [
+    "extension/test/component/dispatch-worker.test.mjs"
+   ]
   }
  ],
  "removed": [
