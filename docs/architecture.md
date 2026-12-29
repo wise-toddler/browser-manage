@@ -457,7 +457,7 @@ The invariants of the rows marked (below), one a line:
 - **F5** no symlink: the file's folder is opened from `/` one part at a time with `O_NOFOLLOW` (a part swapped for a
   link is refused), the name checks (F1, F2) and F4 run again on what is open, and the file is opened through that
   folder, `O_NOFOLLOW|O_NONBLOCK`, `O_EXCL` unless overwrite; the bytes an upload's in-page fallback sends are read the
-  same way (the whole policy again on the real path read)
+  same way (the whole policy again on the real path read), and the path the browser gets is that real one, no link
 - **F6** refuse non-regular, hard-linked, pre-existing executable (not new files: FAT)
 - **F7** 0600; overwrite via a random temp name + rename, both through the folder held open; a created file never stays
   behind on failure, and only a file this call created is removed (a failed first open leaves the old one)

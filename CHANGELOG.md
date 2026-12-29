@@ -12,6 +12,8 @@ the tag matches the manifest and the version has a section here).
   of failing.
 - `browser_sheets_write` reports the frames of other extensions that any of its steps removed, not only its page scripts.
 - `bm tabs` and `bm predictions` print a page's title without terminal control characters.
+- `browser_upload` gives the browser the real file a link pointed to when it was checked, so the page sees that file's
+  name, not the link's.
 
 ## 4.1.0 (2026-12-23)
 
