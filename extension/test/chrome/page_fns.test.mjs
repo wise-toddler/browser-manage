@@ -501,6 +501,26 @@ try {
       await page.eval('document.getElementById("hf").remove(); document.getElementById("over").remove(); 1');
     }
   });
+  await check('[R8-J6] the typing mark reaches an editor in an open shadow root, inEditor finds it there, and clearing removes it', async () => {
+    // The mark sits on the outer editor and the focus on a button in it, so only the mark can say typing is still inside
+    await page.eval(`document.body.insertAdjacentHTML('beforeend', '<div id="shed"></div>');
+      document.getElementById('shed').attachShadow({ mode: 'open' }).innerHTML =
+        '<div id="ed" contenteditable="true">a<span contenteditable="false"><button id="in">b</button></span></div>';
+      window.shed = document.getElementById('shed').shadowRoot; shed.getElementById('ed').focus(); 1`);
+    const marks = () => page.eval('[...shed.querySelectorAll("[data-bm-typing]")].map(e => e.id)');
+    try {
+      assert.strictEqual(await call('markEditor'), true);
+      assert.deepStrictEqual(await marks(), ['ed']);
+      await page.eval('shed.getElementById("in").focus(); 1');
+      assert.strictEqual(await page.eval('shed.activeElement.id'), 'in');
+      assert.strictEqual(await call('inEditor'), true);
+      await call('clearEditorMark');
+      assert.deepStrictEqual(await marks(), []);
+      assert.strictEqual(await call('inEditor'), false);
+    } finally {
+      await page.eval('document.getElementById("shed").remove(); 1');
+    }
+  });
   await check('[R9-S-1] [PS1] text in a form whose field is named parentElement: markByText (click text=, download text=) marks '
     + 'the text, or its pointer-cursor box, and ends', async () => {
     await page.eval(`document.body.insertAdjacentHTML('beforeend', '<div id="tf"><form><input name="parentElement"><p id="tp">Plain clobber</p>'

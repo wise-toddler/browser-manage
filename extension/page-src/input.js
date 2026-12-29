@@ -1,5 +1,5 @@
 // In-page functions behind browser_action's input (features/action/) and download's text target (features/download.js)
-import { MAX_CLIMB, deepActive, isEditable, lineage, parentOf, pick, shadowRoots } from './lib/dom.js';
+import { MAX_CLIMB, deepActive, deepAll, deepQuery, isEditable, lineage, parentOf, pick } from './lib/dom.js';
 import { deepPoint, domClick, domKey, domScroll, domTarget, domType, missedClick, topName } from './lib/input.js';
 import { normText, textClickTarget } from './lib/text.js';
 
@@ -46,7 +46,7 @@ export function markByText(text, mark) {
 
 // Remove a text click's mark, wherever it sits (it can be inside a shadow root, where the click found it)
 export function unmarkText(mark) {
-  for (const root of shadowRoots()) for (const e of root.querySelectorAll(`[${mark}]`)) e.removeAttribute(mark);
+  for (const e of deepAll(`[${mark}]`)) e.removeAttribute(mark);
 }
 
 // Center of the element matching sel (open shadow roots included) after scrolling it into view, or null if absent
@@ -85,7 +85,7 @@ export function activeEditable() {
 // Marks the editor that typing starts in (data-bm-typing on the outermost contenteditable holding the focus, else on
 // the focused element); false when nothing has focus
 export function markEditor() {
-  document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
+  deepAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
   const a = deepActive();
   if (!a) return false;
   let root = a;
@@ -97,14 +97,14 @@ export function markEditor() {
 // Whether focus is still in the marked editor, or on any other editable field
 export function inEditor() {
   const a = deepActive();
-  const root = document.querySelector('[data-bm-typing]');
+  const root = deepQuery('[data-bm-typing]');
   if (root && a && (root === a || root.contains(a))) return true;
   return isEditable(a);
 }
 
 // Removes markEditor's mark
 export function clearEditorMark() {
-  document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
+  deepAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
 }
 
 // Counts trusted input events reaching the page (the listener is installed once), so type can tell when its text went
