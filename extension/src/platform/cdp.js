@@ -153,9 +153,9 @@ function sessionFor(tabId) {
 /**
  * @param {number} tabId
  * @param {OnDrop} [onDrop] given: a refusal over another extension's frame may drop such frames, and tells it (C11)
- * @param {number} [by] when the attach, a drop and second try included, must have ended
+ * @param {number} [by] when an attach, a drop and second try included, must have ended (default: CDP_MS from its start)
  */
-async function acquire(tabId, onDrop, by = Date.now() + CDP_MS) {
+async function acquire(tabId, onDrop, by) {
   if (!api) throw missing();
   await reconciled;
   const s = sessionFor(tabId);
@@ -178,16 +178,17 @@ async function acquire(tabId, onDrop, by = Date.now() + CDP_MS) {
 
 /**
  * @param {Session} s
- * @param {number} by
+ * @param {number} [by]
  * @returns {Promise<void>}
  */
 function attach(s, by) {
   const { tabId } = s;
   const d = /** @type {typeof chrome.debugger} */ (api);
-  s.attachBy = by;
+  const ms = by === undefined ? CDP_MS : Math.max(1, by - Date.now());
+  s.attachBy = Date.now() + ms;
   const raw = d.attach({ tabId }, DEBUGGER_VERSION);
   // Bounded: an attach that never settles (tab mid-navigation, busy renderer) would hang the whole command
-  const attaching = withTimeout(raw, by - Date.now(), 'debugger attach')
+  const attaching = withTimeout(raw, ms, 'debugger attach')
     .catch(e => attachFailed(tabId, raw, e, s))
     .then(() => {
       s.attached = true;
@@ -335,7 +336,7 @@ export async function withDebugger(tabId, fn, opts = {}) {
   /** @type {Use} */
   const use = { sent: 0 };
   try {
-    return await inSession(tabId, fn, { ...opts, by, use });
+    return await inSession(tabId, fn, { ...opts, use });
   } catch (e) {
     if (!opts.onDrop || use.sent > 1 || !DETACHED_RE.test(messageOf(e)) || !(await lostToFrame(use.s, by))) throw e;
     return inSession(tabId, fn, { ...opts, by, use });
@@ -359,11 +360,11 @@ async function lostToFrame(s, by) {
 }
 
 /**
- * withDebugger's one run of fn. by: when an attach it needs must have ended; use: filled in as it goes.
+ * withDebugger's one run of fn. by: when an attach it needs must have ended (acquire's); use: filled in as it goes.
  * @template T
  * @param {number} tabId
  * @param {(cmd: Cmd) => Promise<T>} fn
- * @param {{ keep?: boolean, allowDialog?: boolean, onDrop?: OnDrop, by: number, use: Use }} opts
+ * @param {{ keep?: boolean, allowDialog?: boolean, onDrop?: OnDrop, by?: number, use: Use }} opts
  * @returns {Promise<T>}
  */
 async function inSession(tabId, fn, { keep = true, allowDialog = false, onDrop, by, use }) {
