@@ -1,4 +1,4 @@
-// In-page functions for change reports and settle waits (observe.js)
+// In-page functions for change reports and settle waits (services/observe.js, services/paint.js)
 import { isRendered, shadowRoots } from './lib/dom.js';
 import { INTERACTIVE_SEL, firstIn, focusNews, openDialogs, pageNotes, targetState } from './lib/state.js';
 

@@ -1,5 +1,5 @@
-// In-page functions for reading pages: read_page/find, page text, wait_for (read.js) and download's link target
-// (download.js)
+// In-page functions for reading pages: read_page/find, page text, wait_for (features/read.js, services/wait.js) and
+// download's link target (download.js)
 import { deepQuery, renderedText } from './lib/dom.js';
 import { mainText, textPart, tidyText } from './lib/pagetext.js';
 import { REF_ATTR, collectNodes, findResult, pageMeta, queryTokens, refCounter, snapshotLine } from './lib/snapshot.js';
