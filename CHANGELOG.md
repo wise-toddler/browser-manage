@@ -20,10 +20,14 @@ the tag matches the manifest and the version has a section here).
   viewport is always the one that is on.
 - `browser_screenshot`: in a zoomed-out tab an element too big for one image is refused at once where the quick capture
   doesn't work, instead of timing out.
+- `browser_screenshot` of a hidden tab whose page reloads or navigates during the capture is taken again of the new page
+  (it timed out after 20 s or more); a page that never stops reloading is refused after about 4 s, saying so.
+- A click, key, script, upload or screenshot that another extension's frame cuts off at its very first step ("Detached
+  while handling command.") removes that frame and runs once more; nothing is ever sent twice.
 - Typing into an editor in a web component's open shadow root no longer leaves a `data-bm-typing` attribute behind.
 - `browser_read_console` / `browser_read_network`: a tab that closes as the read starts is reported as gone.
-- Damaged stored tab handles or run-script log no longer fail every call: they read as empty and the next write
-  replaces them.
+- Damaged stored tab handles or run-script log no longer fail every call: a damaged value reads as empty, one damaged
+  handle is dropped alone, and the next write repairs the store.
 
 ## 4.1.0 (2026-12-23)
 
