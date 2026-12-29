@@ -129,10 +129,16 @@ def one_more_listed(case: dict[str, Any], got: dict[str, Any]) -> list[str]:
     return diffs_of({**case, "expect": {**case["expect"], "content": content}}, got)
 
 
+def nan_refused(case: dict[str, Any], got: dict[str, Any]) -> list[str]:
+    """AR2: a NaN fps is refused by name before the handler runs."""
+    return diffs_of({**case, "expect": {**case["expect"], "content": ["Input validation error: fps is NaN, not a finite number"]}}, got)
+
+
 # Tools BASE doesn't have, so no golden can be recorded: their answers are pinned by their component tests
 SINCE_BASE = {"browser_route_urls"}
 UNKNOWN_TOOL_CASES = ("test_p2_tools.py#1", "explicit:unknown-tool-synonym", "test_args.py#15", "explicit:unknown-tool")
-NEW_FORM: dict[str, Form] = {**dict.fromkeys(UNKNOWN_TOOL_CASES, one_more_listed), "test_download.py#2": folder_never_replaces, "test_download.py#3": folder_never_replaces}
+NEW_FORM: dict[str, Form] = {**dict.fromkeys(UNKNOWN_TOOL_CASES, one_more_listed), "test_download.py#2": folder_never_replaces, "test_download.py#3": folder_never_replaces,
+                             "test_p2_tools.py#43": nan_refused}
 
 
 def form_problems(allowed: set[str], names: set[str], forms: Mapping[str, Form] = NEW_FORM) -> list[str]:

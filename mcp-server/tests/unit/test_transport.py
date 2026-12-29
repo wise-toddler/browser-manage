@@ -855,6 +855,17 @@ def check_huge_numbers() -> None:
     print("PASS [TR4] timeoutMs=10**400: no OverflowError; the call waits the Infinity (default) budget")
 
 
+def check_unsendable_payload() -> None:
+    """[TR4] a payload JSON can't carry (a NaN no argument check saw) is a failure naming why, nothing sent; never a raise."""
+    work = entry("a1", "work")
+    clock, net, c = world([work])
+    net.host(work["sock"], {"recordCleanupResult": [{"data": {}}]})
+    got = call(c, "recordCleanupResult", {"kept": [{"tabId": 1, "age": float("nan")}]})
+    assert isinstance(got, ExtFailure) and got.message.startswith("request can't be sent as JSON: ") and got.fields == {"retryable": False}, got
+    assert net.exchanges == [] and net.sockets == 0, net.exchanges
+    print("PASS [TR4] a NaN deep in a payload: a failure that says so (retryable false), no socket opened")
+
+
 def check_skew_hint() -> None:
     """[TR4] D11: an `Unknown action` failure from an extension whose registered ext_version isn't the server's says to reload it; nothing else changes."""
     hint = "the extension runs 3.5.0: reload it (browser_reload_extension)"
@@ -883,7 +894,7 @@ def main() -> None:
               check_request_too_large, check_one_deadline, check_reply_still_arriving, check_newline_in_chunks, check_os_errors,
               check_bad_replies, check_deep_reply, check_wire_goldens, check_unsafe_never_resent, check_safe_unless_clear,
               check_resend_within_after_timeout, check_recovery_bounded, check_budget_used, check_skew_hint,
-              check_ping_transfer_bound, check_huge_numbers]
+              check_ping_transfer_bound, check_huge_numbers, check_unsendable_payload]
     for check in checks:
         try:
             check()

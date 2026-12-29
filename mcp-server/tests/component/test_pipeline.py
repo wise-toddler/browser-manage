@@ -199,6 +199,29 @@ def check_coercion_refusals() -> None:
     print("PASS [AR1] '1.5'/'nan'/'inf'/'yes' and a 4301-digit number stay text and are refused by the schema (or as a tab id), nothing sent")
 
 
+def check_non_finite_refused() -> None:
+    """[AR2] NaN, an infinity or an int too big for a float in a number argument is refused naming the argument (a batch step too), nothing sent."""
+    nan, inf, huge = float("nan"), float("inf"), 10**400
+    big = "is an integer too big to use"
+    for tool, args, why in (("browser_action", {"action": "click", "x": nan, "y": 1}, "x is NaN, not a finite number"),
+                            ("browser_action", {"action": "scroll", "deltaY": inf}, "deltaY is Infinity, not a finite number"),
+                            ("browser_screenshot", {"clip": {"x": 0, "y": -inf, "width": 5, "height": 5}}, "clip.y is -Infinity, not a finite number"),
+                            ("browser_open_tabs", {"urls": ["https://a.example.com/"], "timeout_ms": huge}, f"timeout_ms {big}"),
+                            ("browser_open_tabs", {"urls": ["https://a.example.com/"], "timeout_ms": 10**5000}, f"timeout_ms {big}"),
+                            ("browser_close_by_ids", {"tab_ids": [3, -huge]}, f"tab_ids[1] {big}")):
+        args = {**({"tab_id": 1} if tool in ("browser_action", "browser_screenshot") else {}), **args}
+        ext = kit.fake()
+        content, failed = kit.run(tool, {**args, "profile": "work"}, ext)
+        assert failed and content == [f"Input validation error: {why}"] and ext.calls == [], (tool, [c[:200] for c in content])
+        content, failed = kit.run("browser_batch", {"actions": [{"tool": tool, "args": args}], "profile": "work"}, ext)
+        assert failed and content[2] == f"Error: input validation error: {why}" and ext.calls == [], (tool, [c[:200] for c in content])
+    # A string argument takes any number as its text, as before
+    ext = kit.fake(("action", {"ok": True}))
+    content, failed = kit.run("browser_action", {"tab_id": 1, "action": "type", "text": huge, "profile": "work"}, ext)
+    assert not failed and payloads(ext, "action")[0]["text"] == str(huge), content
+    print("PASS [AR2] NaN, Infinity and 10**400 as numbers are refused by name (x, clip.y, tab_ids[1]; a batch step too); as text they stay")
+
+
 def check_handler_gets_raw_value_for_any() -> None:
     """[PL1] an Ok answer of any JSON type reaches the handler as is (the port never coerces answers)."""
     ext = kit.fake(("reloadExtension", Ok({"reloading": True})))
@@ -293,7 +316,7 @@ def main() -> None:
     """Run every check."""
     kit.checks(check_unknown_tool_first, check_unknown_args_before_coercion, check_coerce_before_schema, check_schema_before_handles,
                check_handles_before_handler, check_handle_failures, check_profile_pinned, check_exception_boundary, check_batch_same_pipeline, check_coercion_table,
-               check_coercion_true_strings, check_coercion_refusals, check_handler_gets_raw_value_for_any, check_cancelled_handlers_stop, check_app_cancel_and_close)
+               check_coercion_true_strings, check_coercion_refusals, check_non_finite_refused, check_handler_gets_raw_value_for_any, check_cancelled_handlers_stop, check_app_cancel_and_close)
 
 
 if __name__ == "__main__":

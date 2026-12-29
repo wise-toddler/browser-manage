@@ -52,9 +52,9 @@ def check_clamp() -> None:
     clamp = numbers.clamp
     assert (clamp(5, 1, 10, 3), clamp(0, 1, 10, 3), clamp(99, 1, 10, 3), clamp(-1e9, 1, 10, 3)) == (5, 1, 10, 1)
     assert clamp(2.5, 1, 10, 3) == 2.5 or clamp(2.5, 1, 10, 3) == 2
-    for odd in (True, False, math.nan, math.inf, -math.inf, "5", None, [5], {"v": 5}):
+    for odd in (True, False, math.nan, math.inf, -math.inf, 10**400, -10**400, "5", None, [5], {"v": 5}):
         assert clamp(odd, 1, 10, 3) == 3, (odd, clamp(odd, 1, 10, 3))
-    print("PASS [core/numbers] clamp: in range for finite numbers, the default for bools, NaN, infinities and non-numbers")
+    print("PASS [core/numbers] clamp: in range for finite numbers, the default for bools, NaN, infinities, ints too big for a float and non-numbers")
 
 
 def check_clock() -> None:

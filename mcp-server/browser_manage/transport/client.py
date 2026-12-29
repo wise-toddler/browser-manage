@@ -145,7 +145,11 @@ class ExtensionClient:
             # The OS refused the path (no permission, a NUL in it): the same again on a retry
             return {"error": f"native host socket error: {e}", "retryable": False}
         # One request per connection, so the reply needs no matching against this id
-        line = wire.request_line(uuid.uuid4().hex, action, payload)
+        try:
+            line = wire.request_line(uuid.uuid4().hex, action, payload)
+        except ValueError as e:
+            # A NaN or Infinity the argument checks didn't see (inside a free-form object)
+            return {"error": f"request can't be sent as JSON: {e}", "retryable": False}
         if len(line) > MAX_REQUEST_BYTES:
             return {"error": f"request too large ({len(line) >> 10} KB): native messaging carries at most 1MB per "
                              "message to the extension (send less code or smaller files)", "retryable": False}
