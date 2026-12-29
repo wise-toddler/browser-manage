@@ -1893,8 +1893,8 @@
    "id": "M120a",
    "row": "cdp: only the top frame's count is read",
    "file": "extension/src/platform/cdp.js",
-   "find": "found.some(n => n > 0)",
-   "replace": "found[0] > 0",
+   "find": "if (!found.some(n => n > 0)) throw refused();",
+   "replace": "if (!(found[0] > 0)) throw refused();",
    "target": "js",
    "tests": [
     "extension/test/component/platform-cdp.test.mjs"
