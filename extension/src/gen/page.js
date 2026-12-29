@@ -530,16 +530,14 @@ export function markByText(text, mark) {
 // Remove a text click's mark, wherever it sits (it can be inside a shadow root, where the click found it)
 export function unmarkText(mark) {
   // shared helpers (generated from page-src/lib)
-  // The document and every open shadow root in it, breadth-first
-  const shadowRoots = () => {
-    const roots = [document];
-    for (let i = 0; i < roots.length; i++) {
-      for (const e of roots[i].querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot);
-    }
-    return roots;
+  // Every match (open shadow roots included)
+  const deepAll = (q, root = document, out = []) => {
+    out.push(...root.querySelectorAll(q));
+    for (const x of root.querySelectorAll('*')) if (x.shadowRoot) deepAll(q, x.shadowRoot, out);
+    return out;
   };
   // end of shared helpers
-  for (const root of shadowRoots()) for (const e of root.querySelectorAll(`[${mark}]`)) e.removeAttribute(mark);
+  for (const e of deepAll(`[${mark}]`)) e.removeAttribute(mark);
 }
 
 // Center of the element matching sel (open shadow roots included) after scrolling it into view, or null if absent
@@ -645,6 +643,12 @@ export function activeEditable() {
 // the focused element); false when nothing has focus
 export function markEditor() {
   // shared helpers (generated from page-src/lib)
+  // Every match (open shadow roots included)
+  const deepAll = (q, root = document, out = []) => {
+    out.push(...root.querySelectorAll(q));
+    for (const x of root.querySelectorAll('*')) if (x.shadowRoot) deepAll(q, x.shadowRoot, out);
+    return out;
+  };
   // The focused element, followed into open shadow roots
   const deepActive = () => {
     let a = document.activeElement;
@@ -657,7 +661,7 @@ export function markEditor() {
   // name="parentElement"> in it form.parentElement is that input, whose parent is the form, and a climb never ends
   const parentOf = e => Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get.call(e);
   // end of shared helpers
-  document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
+  deepAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
   const a = deepActive();
   if (!a) return false;
   let root = a;
@@ -669,6 +673,15 @@ export function markEditor() {
 // Whether focus is still in the marked editor, or on any other editable field
 export function inEditor() {
   // shared helpers (generated from page-src/lib)
+  // The first match, open shadow roots included (depth-first), or null
+  const deepQuery = (sel, root = document) => {
+    const hit = root.querySelector(sel);
+    if (hit) return hit;
+    for (const e of root.querySelectorAll('*')) {
+      if (e.shadowRoot) { const h = deepQuery(sel, e.shadowRoot); if (h) return h; }
+    }
+    return null;
+  };
   // The focused element, followed into open shadow roots
   const deepActive = () => {
     let a = document.activeElement;
@@ -680,14 +693,22 @@ export function inEditor() {
     || (/^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.readOnly && !a.disabled));
   // end of shared helpers
   const a = deepActive();
-  const root = document.querySelector('[data-bm-typing]');
+  const root = deepQuery('[data-bm-typing]');
   if (root && a && (root === a || root.contains(a))) return true;
   return isEditable(a);
 }
 
 // Removes markEditor's mark
 export function clearEditorMark() {
-  document.querySelectorAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
+  // shared helpers (generated from page-src/lib)
+  // Every match (open shadow roots included)
+  const deepAll = (q, root = document, out = []) => {
+    out.push(...root.querySelectorAll(q));
+    for (const x of root.querySelectorAll('*')) if (x.shadowRoot) deepAll(q, x.shadowRoot, out);
+    return out;
+  };
+  // end of shared helpers
+  deepAll('[data-bm-typing]').forEach(e => e.removeAttribute('data-bm-typing'));
 }
 
 // Counts trusted input events reaching the page (the listener is installed once), so type can tell when its text went
