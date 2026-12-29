@@ -209,6 +209,29 @@ await check('[R8-B2] [CP1] in a zoomed-out tab (dpr below 1, no override) a crop
   });
 });
 
+await check('[R8-J5] [CP1] a zoomed-out tab\'s box inside the view is not taken with captureBeyondViewport past the limits', async () => {
+  const box = { x: 0, y: 0, width: MAX_SIDE_PX + 1, height: 100, sx: 0, sy: 0, inView: true };
+  const flagged = since => shots.slice(since).filter(s => s.captureBeyondViewport && s.clip.width > 1);
+  // Page scale 2: the quick capture is not tried. Then a quick capture that doesn't answer in time
+  await withPage({ viewportInfo: viewport(0.25), cropBox: { ...box, scale: 2 } }, async () => {
+    const i = shots.length;
+    assert.strictEqual(text(await call('screenshot', { tabId: 6, selector: '#big' })), text({ error: oversize(MAX_SIDE_PX + 1, 100) }));
+    assert.deepStrictEqual(flagged(i), []);
+  });
+  await withPage({ viewportInfo: viewport(0.25), cropBox: box }, async () => {
+    const i = shots.length;
+    // (a clip: no settle frames, whose captures would be held too; released, so such captures stay on for later checks)
+    fake.hold('Page.captureScreenshot');
+    try {
+      const r = await call('screenshot', { tabId: 6, clip: { width: 10, height: 10 } });
+      assert.strictEqual(text(r), text({ error: oversize(MAX_SIDE_PX + 1, 100) }));
+    } finally {
+      fake.release('Page.captureScreenshot');
+    }
+    assert.deepStrictEqual(shots.slice(i).map(s => !!s.captureBeyondViewport), [false]);
+  });
+});
+
 // The scroll save/restore of one call: [saves, restores, restore after the last capture and the save]
 function scrollSteps(i) {
   const steps = fake.log.slice(i).filter(e => e.fn === 'saveScroll' || e.fn === 'restoreScroll' || e.method === 'Page.captureScreenshot')
