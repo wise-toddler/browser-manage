@@ -3,7 +3,7 @@
 // contract's MAX_SIDE_PX per side, MAX_AREA_PX in all, at the page's dpr) is refused before Chrome is asked to render
 // it, at the clip (before any debugger call), the viewport, the crop box or the hidden tab's view; a full-page tile is
 // the tallest that fits those limits and FULL_PAGE_MAX_HEIGHT (an oversized capture can crash the whole browser). The
-// tile count per call (MAX_TILES) is the server's loop (tools/capture.py), so its mutant M26 dies in WS5's tests: the
+// tile count per call (MAX_TILES) is the server's loop (tools/capture.py), so its mutant M26 dies in the server's tests: the
 // extension captures one tile per call. CP2: an offscreen capture saves the page's scroll positions first and puts
 // them back on every path (success, crop missing or too big, a tile past the page, a failing layout read or capture),
 // warns when the restore itself failed, and leaves no emulation override behind; the on-screen path touches neither.

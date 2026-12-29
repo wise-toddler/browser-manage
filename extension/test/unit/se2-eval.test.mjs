@@ -40,7 +40,7 @@ const CODE_CALLS = { executeScript: [0, { fields: ['func', 'files'] }], onLeftov
 // The documented exceptions: a function whose returned template literal may become code, and why
 const EXCEPTIONS = [{
   file: 'extension/src/services/evaluate.js', fn: 'asFunctionBody',
-  why: "run_script's caller code wrapped in an async function, as BASE (rewrite-notes WS2 item 13)",
+  why: "run_script's caller code wrapped in an async function, as BASE (3.5.0) did",
 }];
 const KEYWORDS = new Set(['const', 'let', 'var', 'new', 'typeof', 'instanceof', 'await', 'async', 'return', 'function',
   'true', 'false', 'null', 'undefined', 'this', 'in', 'of', 'void', 'delete', 'if', 'else', 'yield', 'super']);

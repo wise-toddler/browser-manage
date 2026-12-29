@@ -303,8 +303,8 @@ async function offscreenShot(cmd, shot, tileY) {
   if (isFailure(area)) return area;
   // A box inside the viewport is rendered by its clip alone. captureBeyondViewport emulates the view for the capture,
   // which fires a resize event in the frame it renders, before the page's own scroll handling: a list that keeps its
-  // place on resize from scroll state it updates a frame late (a chat or virtual list, as in the Slack report) moved
-  // after cropBox measured, and the crop showed its neighbour (R6-SHOT2); a viewport shot showed it moved
+  // place on resize from scroll state it updates a frame late (a chat or virtual list) moved after cropBox measured,
+  // and the crop showed its neighbour; a viewport shot showed it moved
   const params = { format: shot.format, clip: area.clip, ...shot.q };
   const quick = area.inView ? await flaglessCapture(cmd, params, FLAGLESS_MS, 'screenshot') : null;
   const how = quick ? 'clip only' : `captureBeyondViewport${area.inView ? ' (clip only off or slow)' : ''}`;
@@ -342,8 +342,8 @@ async function offscreenClip(cmd, shot, tileY) {
  * measured again (no scrolling) after a frame is rendered for it, until it stays put (at most SETTLE_FRAMES frames). A
  * hidden page hears of a scroll (cropBox's, or the agent's before the call) and runs its ResizeObserver and
  * requestAnimationFrame work only in its next frame, which was the capture's own: a list that settles then moved after
- * the measure, and the crop showed its neighbour (R6-SHOT3; the Slack report: of two identical crops the first was
- * shifted, the second right). A re-measure that fails keeps the box before it.
+ * the measure, and the crop showed its neighbour (of two identical crops the first was shifted, the second right). A
+ * re-measure that fails keeps the box before it.
  * @param {Cmd} cmd
  * @param {Shot} shot
  * @returns {Promise<Box | Failure>}

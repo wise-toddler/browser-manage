@@ -2,9 +2,9 @@
 // Running caller code in a tab's page, the run_script way: the domain allowlist (checked before the run, again once
 // attached, and after the frozen-tab wake: SC1; between that last check and the script, the tab is watched for a
 // navigation to a host the allowlist refuses), the frozen-tab wake, the script log, a timeout that stops a script
-// still running, and a result cap. Two features run code this way: run_script and download's page mode (added by WS2:
-// features never import each other, so the path both share lives here). The allowlist is a human's: only the popup
-// writes it (PU4, SE1).
+// still running, and a result cap. Two features run code this way: run_script and download's page mode (features
+// never import each other, so the path both share lives here). The allowlist is a human's: only the popup writes it
+// (PU4, SE1).
 // Debugger path: REPL-mode Runtime.evaluate; without a debugger (or blocked by another extension's frame): indirect
 // eval in the page's main world (subject to the page's CSP), retried only on a parse error, never after a rejection
 // (SC2, page-src pageEval).

@@ -75,7 +75,7 @@ def check_code_dirs() -> None:
         for p in (os.path.join(d, "site-packages.txt"), os.path.join(d, "my_node_modules", "x"), os.path.join(d, "x.pth.txt"), os.path.join(d, "pth"),
                   os.path.join(d, "resnet50.pth"), os.path.join(d, "x.PTH")):
             assert why(p) == "", (p, why(p))
-        # run_script's out_path into a site dir: refused before the extension is asked, nothing written (rescore 5 B3's repro)
+        # run_script's out_path into a site dir: refused before the extension is asked, nothing written
         site = os.path.join(d, "lib", "python3.13", "site-packages")
         os.makedirs(site)
         for out, refused in ((os.path.join(site, "zz.pth"), True), (os.path.join(d, "model.pth"), False)):

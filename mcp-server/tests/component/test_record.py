@@ -233,7 +233,7 @@ def check_start_needs_profile() -> None:
 
 
 def check_key_names_profile() -> None:
-    """A profile argument names its connected entry (rewrite-notes WS5 decision 7): 'work' and edge-54f24d93 are one recording."""
+    """A profile argument names its connected entry: 'work' and edge-54f24d93 are one recording."""
     ext = port(entry("aaa"), entry("54f24d93", "work"))
     ctx = kit.make_ctx(ext)
     assert record_key(" Edge-Gone ", 7) == ("edge-gone", 7) and record_key(None, 7) == ("", 7)
@@ -248,7 +248,7 @@ def check_key_names_profile() -> None:
     call(ctx, "browser_screenshot", {"tab_id": 9, "profile": "work"})
     assert ext.profile_lookups == before + 2 and ctx.recordings.frame_count(("edge-54f24d93", 9)) == 3
     ctx.recordings.discard_all(ctx.files)
-    print("PASS record keys (WS5 decision 7): 'work' and its key are one recording (case-folded; an unconnected name keys as itself); "
+    print("PASS record keys: 'work' and its key are one recording (case-folded; an unconnected name keys as itself); "
           "each call looks its profile up once")
 
 

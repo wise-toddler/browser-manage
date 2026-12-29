@@ -23,7 +23,7 @@ BODY_CAP_K = BODY_CAP // 1000
 
 
 # A row is the extension's data, typed by nothing: a field that isn't what it should be shows as text or a dash, and
-# never fails the listing (rescore 5 PY-E1)
+# never fails the listing
 def _clock(ms: object) -> str:
     """HH:MM:SS.mmm for an epoch-ms timestamp; dashes for anything else (or one past the platform's time range)."""
     if not is_finite(ms) or not ms:

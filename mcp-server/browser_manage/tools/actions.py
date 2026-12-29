@@ -108,7 +108,7 @@ def browser_action(args: Args, ctx: ToolContext) -> Content:
     # The extension may settle (wait), then wait up to timeoutMs for the load and the expected change: the contract's
     # budget. tabId last: a stray tabId in args must not override the validated tab_id
     payload = {**payload, "tabId": args["tab_id"]}
-    # Always one: the args passed on are the schema's properties, each a payload key (checked at import, ST-E3); the
+    # Always one: the args passed on are the schema's properties, each a payload key (checked at import); the
     # check types the payload, the one built from the call's own keys
     if not is_action_payload(payload):
         return fail(f"Error: not an action payload: {sorted(payload)}")

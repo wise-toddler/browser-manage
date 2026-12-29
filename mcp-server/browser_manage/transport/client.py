@@ -1,7 +1,7 @@
 """ExtensionClient: the real ExtensionPort, one action to one profile's extension over its native host's socket."""
 
 # BASE's ipc.send_extension_command, send_to_entry and _after_timeout, with the clock, the run dir and the socket
-# factory injected; every text and flag is BASE's. WS5's app.py builds one and hands it to the tools as ToolContext.ext
+# factory injected; every text and flag is BASE's. app.py builds one and hands it to the tools as ToolContext.ext
 import os
 import stat
 import uuid

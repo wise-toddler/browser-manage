@@ -9,6 +9,7 @@
 # read ("until v5.0", "go in v5.0") must name a version after the one this tree ships (v3.4.0 still said "until v3.3").
 # Run from mcp-server: cd mcp-server && uv run --locked python3 tests/unit/test_docs.py
 import contextlib
+import glob
 import hashlib
 import json
 import os
@@ -381,12 +382,57 @@ def check_promises() -> None:
           f"name a version after v{shown}")
 
 
+# Folders whose every file README's "Files" tree names (in the folder's own line, or as an entry under it)
+NAMED_WHOLE = ("extension/popup", "native-host/bm_host", "scripts", "scripts/gen",
+               *(f"extension/src/{d}" for d in ("core", "platform", "services", "features", "gen")))
+
+
+def files_tree(readme: str) -> dict[str, str]:
+    """README's "Files" tree: each path it draws (one per name of an entry) -> that entry's text."""
+    tree = readme.split("\n## Files\n", 1)[1].split("```", 2)[1]
+    out: dict[str, str] = {}
+    folders: list[str] = []
+    drawn: list[str] = []
+    for line in tree.splitlines():
+        entry = re.match(r"((?:│   |    )*)[├└]── (.*?)(?:\s+#\s*(.*))?$", line)
+        if entry:
+            folders = folders[:len(entry[1]) // 4]
+            drawn = ["/".join([*folders, name.rstrip("/")]) for name in entry[2].split(", ")]
+            folders.append(drawn[0].rsplit("/", 1)[-1] if len(folders) else drawn[0])
+            out.update(dict.fromkeys(drawn, entry[3] or ""))
+        elif "#" in line:
+            for path in drawn:
+                out[path] += " " + line.split("#", 1)[1]
+    return out
+
+
+def tree_problems(readme: str, root: str) -> list[str]:
+    """What README's "Files" tree draws that isn't on disk, and what a folder of NAMED_WHOLE holds that it doesn't name."""
+    tree = files_tree(readme)
+    out = [f"{path} is not on disk" for path in tree if not glob.glob(os.path.join(root, path))]
+    for folder in NAMED_WHOLE:
+        told = " ".join([tree.get(folder, ""), *(f"{os.path.basename(p)} {tree[p]}" for p in tree if os.path.dirname(p) == folder)])
+        names = [n for n in os.listdir(os.path.join(root, folder)) if n not in CACHES and not n.startswith((".", "__"))]
+        out += [f"{folder}/{n} is not named" for n in sorted(names) if not re.search(rf"(?<![\w-]){re.escape(n.split('.')[0])}(?![\w-])", told)]
+    return out
+
+
+def check_files_tree() -> None:
+    """[CT5] README's "Files" tree draws only what is on disk, and names every module of the folders it lists whole."""
+    readme = read(ROOT, "README.md")
+    assert not tree_problems(readme, ROOT), tree_problems(readme, ROOT)
+    for old, new, want in ((", foreign-frames", "", "extension/src/services/foreign-frames.js is not named"),
+                           ("── build-firefox.sh", "── build-chrome.sh", "extension/build-chrome.sh is not on disk")):
+        assert readme.count(old) == 1 and tree_problems(readme.replace(old, new), ROOT) == [want], (old, tree_problems(readme.replace(old, new), ROOT))
+    print(f"PASS [CT5] README's Files tree: its {len(files_tree(readme))} paths are on disk, and {len(NAMED_WHOLE)} folders are named whole")
+
+
 def main() -> None:
     """Run every check; list the failures at the end."""
     assert len(REGISTRY) > len(listed()) > 0, "the tool registry is empty"
     failed = []
     for check in (check_current, check_write_is_a_no_op, check_hand_edits, check_test_tree, check_registry_change, check_tools_list,
-                  check_promise_refused, check_readme_content, check_promises):
+                  check_promise_refused, check_readme_content, check_files_tree, check_promises):
         try:
             check()
         except Exception:

@@ -2,7 +2,7 @@
 
 The goldens (`mcp-server/tests/golden/tools/*.json`, `extension/test/golden/*.json`) were recorded on BASE (v3.5.0,
 067e129) and are the proof that the rewrite keeps the tool contract (architecture.md §4.2). A golden changes only with
-an entry here that the owner approved: the case, the old and new output, why.
+an entry here that the owner approved: the case and its golden's file name, the old and new output, why.
 
 Expected (architecture.md §6): D11's skew hint (an `Unknown action` error may gain "the extension runs X: reload
 it"), and D12 (not taken in the rewrite; 4.1.0 takes it for a browser that has no debugger at all, its row below).
