@@ -40,8 +40,9 @@ export const NOT_SCRIPTABLE = 'page returned nothing (not scriptable: browser/ex
 export const isNotScriptable = (/** @type {unknown} */ e) =>
   e instanceof PageScriptError && e.message === NOT_SCRIPTABLE;
 
-// Chrome's words for the refusal a tab with another extension's frame gives every debugger attach
-const FOREIGN_FRAME_RE = /URL of different extension/;
+// Chrome's words for the refusal a tab with another extension's frame (e.g. an injected overlay iframe) gives every
+// debugger attach, which kills every CDP tool on that tab
+export const FOREIGN_FRAME_RE = /URL of different extension/;
 
 /**
  * Whether e says the debugger can't be had (missing, or blocked by a foreign frame), however it was raised.
