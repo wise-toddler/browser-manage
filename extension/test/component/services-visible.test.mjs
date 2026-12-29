@@ -3,7 +3,7 @@
 // debugger session. setVisible(tabId, { ms }) turns fake visible mode on (ms > 0: spoofed visibility, focus emulation,
 // a tiny screencast) or off (ms = 0); setViewport(tabId, { width, height, dpr, mobile } | { reset }) emulates a viewport.
 // Each runs one change at a time per tab (serialByKey) and records its mode only after the step it depends on.
-// Invariants V1–V2, VP1.
+// Invariants V1–V2, VP1–VP2.
 import assert from 'node:assert';
 import { start, someTabs, check, finish, flush, sleep, wire, calls, methodsSince, pageCallsSince, attachedNow } from './platform-kit.mjs';
 
@@ -142,7 +142,7 @@ await check('[VP1] two first sets at once pin once: one reset ends the emulation
 });
 
 await check('[VP1] a second first set that fails does not take the first one\'s pin with it', async () => {
-  world.cdp['Emulation.setDeviceMetricsOverride'] = { $byTab: { 9: { $seq: [{}, { $error: 'emulation refused' }] } } };
+  world.cdp['Emulation.setDeviceMetricsOverride'] = { $byTab: { 9: { $seq: [{}, { $error: 'emulation refused' }, {}] } } };
   let a, b;
   try {
     [a, b] = await Promise.all([viewport.setViewport(9, { width: 800, height: 600 }), viewport.setViewport(9, { width: 1024, height: 768 })]);
@@ -238,6 +238,70 @@ await check('[VP1] a failed first set\'s cleanup is bounded: a step that hangs h
     delete world.cdp['Emulation.clearDeviceMetricsOverride'];
     cdp.unpin(7, 'capture');
   }
+});
+
+// Every Emulation command sent while fn runs, as [method, width or enabled]; fail(method, params) an error text for one
+async function emulations(fn, fail = () => null) {
+  const sent = [];
+  const { sendCommand } = fake.chrome.debugger;
+  fake.chrome.debugger.sendCommand = (t, method, params) => {
+    if (method.startsWith('Emulation.')) sent.push([method.slice('Emulation.'.length), params?.width ?? params?.enabled]);
+    const error = fail(method, params);
+    return error ? Promise.reject(new Error(error)) : sendCommand(t, method, params);
+  };
+  try {
+    await fn();
+  } finally {
+    fake.chrome.debugger.sendCommand = sendCommand;
+  }
+  return sent;
+}
+const PHONE = { width: 390, height: 844, mobile: true };
+
+await check('[VP2] a second set that fails puts the override before it back: the status names what is on', async () => {
+  await viewport.setViewport(2, { width: 800, height: 600 });
+  world.page.measure = { $throw: 'Error: Execution context was destroyed.' };
+  let r;
+  try {
+    const sent = await emulations(async () => { r = wire(await viewport.setViewport(2, PHONE)); });
+    assert.deepStrictEqual(sent, [['setDeviceMetricsOverride', 390], ['setTouchEmulationEnabled', true],
+      ['setDeviceMetricsOverride', 800], ['setTouchEmulationEnabled', false]]);
+  } finally {
+    delete world.page.measure;
+  }
+  assert.match(String(r.error), /Execution context was destroyed/, 'the set\'s own error is the answer');
+  assert.deepStrictEqual(viewport.getViewportOverride(2), { width: 800, height: 600, dpr: 1, mobile: false });
+  await sleep(IDLE_DETACH_MS + 1000);
+  assert.ok(attached(2), 'the override before lost its pin');
+  await viewport.setViewport(2, { reset: true });
+  await flush();
+  assert.ok(!attached(2));
+});
+
+await check('[VP2] ... and when that fails too, the emulation is cleared and nothing is on record', async () => {
+  await viewport.setViewport(3, { width: 800, height: 600 });
+  let r, sets = 0;
+  const sent = await emulations(async () => { r = wire(await viewport.setViewport(3, PHONE)); },
+    method => (method === 'Emulation.setTouchEmulationEnabled' && sets++ < 2 ? `touch refused ${sets}` : null));
+  assert.strictEqual(r.error, 'touch refused 1');
+  assert.deepStrictEqual(sent.slice(-2), [['clearDeviceMetricsOverride', undefined], ['setTouchEmulationEnabled', false]]);
+  assert.strictEqual(viewport.getViewportOverride(3), null);
+  await flush();
+  assert.ok(!attached(3), 'the pin stayed');
+});
+
+await check('[VP2] ... a second set the user cancels (the debugger bar) leaves no override, record or session', async () => {
+  await viewport.setViewport(5, { width: 800, height: 600 });
+  fake.hold('Emulation.setDeviceMetricsOverride');
+  const set = viewport.setViewport(5, PHONE);
+  await flush(10);
+  fake.state.attached.delete(5);
+  fake.events.debuggerDetach.fire({ tabId: 5 }, 'canceled_by_user');
+  fake.release('Emulation.setDeviceMetricsOverride');
+  assert.strictEqual(typeof wire(await set).error, 'string');
+  await flush();
+  assert.strictEqual(viewport.getViewportOverride(5), null);
+  assert.ok(!attached(5), 'the cleanup\'s own session stayed');
 });
 
 await check('viewport: a viewport out of bounds is refused before any CDP call', async () => {
