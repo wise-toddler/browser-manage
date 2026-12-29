@@ -287,6 +287,22 @@ def check_catalog_lists_once() -> None:
     print(f"PASS [R6-ST-S6] catalog.py imports the {len(imported)} tool areas once, in listing order, restated nowhere; no TOOL_MODULES copy")
 
 
+def registers_tools(module: ast.Module) -> bool:
+    """Whether a module calls the registry's tool() (as @tool(...) or otherwise, bare or through the module)."""
+    return any(isinstance(n, ast.Call) and (n.func.id if isinstance(n.func, ast.Name) else attr_chain(n.func)) in ("tool", "registry.tool")
+               for n in ast.walk(module))
+
+
+def check_catalog_has_every_area() -> None:
+    """[R8-E-2] every module that registers a tool is imported by tools/catalog.py: one left out would lose its tools without a word."""
+    listed = {a.name for n in tree(f"{ROOT_NAME}.tools.catalog").body if isinstance(n, ast.ImportFrom) and n.level == 1 and not n.module for a in n.names}
+    areas = {m for m in MODULES if registers_tools(tree(m))}
+    missing = sorted(areas - {f"{ROOT_NAME}.tools.{a}" for a in listed})
+    assert not missing, f"tools/catalog.py doesn't import {missing}: their @tool functions are never registered"
+    assert len(areas) == len(listed), f"catalog.py imports modules without a tool: {sorted(listed)} vs {sorted(areas)}"
+    print(f"PASS [R8-E-2] the {len(areas)} modules that call @tool are all in tools/catalog.py")
+
+
 # PV1 (§3.5): URL literals the server may hold. The browser's own pages, GitHub (the PR lookups gh makes when
 # check_prs=true) and Google Docs paths matched on the open tab; generated modules are checked from their sources
 URL = re.compile(r"\b([a-z][a-z0-9+.-]*)://([A-Za-z0-9.-]*)")
@@ -327,6 +343,8 @@ def check_rules_bite() -> None:
     assert isinstance(wb, ast.Call) and write_mode(wb) and isinstance(rd, ast.Call) and not write_mode(rd)
     assert URL.findall("see https://evil.example/x and edge://newtab/") == [("https", "evil.example"), ("edge", "newtab")]
     assert is_ask_raw(first_expr("ask_raw(ctx, 'getTabs', {}, args)")) and is_ask_raw(first_expr("context.ask_raw(ctx, 'x', {}, a)"))
+    assert registers_tools(ast.parse("@tool('x', 'y', {})\ndef f(): ...")) and registers_tools(ast.parse("registry.tool('x')(f)"))
+    assert not registers_tools(ast.parse("def tool(): ...\nx.tool()"))
     print("PASS [§1.5] the AST helpers find a time.time, an ext.call, a write-mode open and an ask_raw call in samples")
 
 
@@ -335,7 +353,7 @@ def main() -> None:
     failed = []
     for check in (check_layers_known, check_import_order, check_no_cycles, check_tools_never_import_transport, check_areas_independent,
                   check_clock_only, check_sockets_only_in_transport, check_writes_only_in_files, check_every_extension_call_through_ask,
-                  check_no_raw_reply_indexing, check_one_clamp, check_transport_reuses_core, check_catalog_lists_once, check_url_literals, check_rules_bite):
+                  check_no_raw_reply_indexing, check_one_clamp, check_transport_reuses_core, check_catalog_lists_once, check_catalog_has_every_area, check_url_literals, check_rules_bite):
         try:
             check()
         except AssertionError as e:
