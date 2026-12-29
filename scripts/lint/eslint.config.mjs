@@ -60,6 +60,11 @@ export default [
     files: ['extension/test/**/*.mjs'],
     languageOptions: { globals: { ...globals.node, ...globals.webextensions, ...globals.browser } },
   },
+  // The smoke test's second extension: a content script
+  {
+    files: ['extension/test/smoke/other-extension/**/*.js'],
+    languageOptions: { globals: { ...globals.browser, ...globals.webextensions } },
+  },
   // This config, the generators, the lint checks, the live e2e's helpers
   { files: ['scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
   // §3.8: line length, function length, complexity and parameter count on the rewrite's code (page-src included: its

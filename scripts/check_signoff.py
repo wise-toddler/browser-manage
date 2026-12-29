@@ -32,7 +32,7 @@ def cells(line: str) -> list[str]:
 
 
 def approved(cell: str) -> bool:
-    """Whether an Approved cell says so: ['Round 7 WS-A; '] approved [by the owner] [date] [(the owner delegated ...)]."""
+    """Whether an Approved cell says so: ['Round 7 WS-A; '] approved [by the owner] [date] [(delegation note)]."""
     return bool(APPROVED.fullmatch(cell))
 
 
@@ -49,7 +49,8 @@ def unapproved(text: str) -> tuple[list[tuple[int, str]], bool]:
     for n, line in enumerate(lines, 1):
         row = cells(line)
         starts, inside = bool(row) and not inside, bool(row)
-        if starts and n < len(lines) and cells(lines[n]) and SEPARATOR.match(lines[n]) and row[-1].lower() == "approved":
+        header = starts and n < len(lines) and cells(lines[n]) and SEPARATOR.match(lines[n])
+        if header and row[-1].lower() == "approved":
             width, found = len(row), True
             continue
         if row and not SEPARATOR.match(line) and not approved(" | ".join(row[width - 1 :])):

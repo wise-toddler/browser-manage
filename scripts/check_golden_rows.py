@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Refuse a change to a golden file that no added or changed row of CHANGES.md names (ci.yml's lint job, on pull requests)."""
+"""Refuse a change to a golden file that no new or changed row of CHANGES.md names (ci.yml's lint job, on PRs)."""
 
 # Usage: python3 scripts/check_golden_rows.py <base commit>
 # The replays compare the code with the golden files as they are, so editing both together passes them; this asks for
-# the row that tells the owner, with the golden's file name in it (a row only spaced anew is no changed row). A new golden
-# file changes nothing an agent saw, so it needs none. Exit 0 when fine, 1 when a row is missing, 2 when git can't tell
+# the row that tells the owner, with the golden's file name in it (a row only spaced anew is no changed row). A new
+# golden file changes nothing an agent saw, so it needs none. Exit 0 when fine, 1 when a row is missing, 2 when git can't tell
 # Only the replay goldens (GOLDENS), not tools_list.golden.json: it holds the tools' descriptions, not their output, and
 # an edit there is reviewed in README's tool table
 import os
@@ -48,7 +48,8 @@ def main(argv: list[str], root: str = ROOT) -> int:
         return 2
     missing = unnamed(changed.splitlines(), table)
     for path in missing:
-        print(f"::error file={path}::this golden changed, but no added or changed row of {CHANGES} names {os.path.basename(path)}")
+        print(f"::error file={path}::this golden changed, but no added or changed row of {CHANGES} names "
+              f"{os.path.basename(path)}")
     return 1 if missing else 0
 
 
