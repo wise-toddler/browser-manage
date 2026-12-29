@@ -307,6 +307,9 @@ async function offscreenShot(cmd, shot, tileY) {
   // and the crop showed its neighbour; a viewport shot showed it moved
   const params = { format: shot.format, clip: area.clip, ...shot.q };
   const quick = area.inView ? await flaglessCapture(cmd, params, FLAGLESS_MS, 'screenshot') : null;
+  // With the flag a box inside the view counts beyondDpr too: past the limits so, it would only time out
+  const big = !quick && !shot.fullPage && oversize(area.clip.width, area.clip.height, shot.beyondDpr);
+  if (big) return fail(big);
   const how = quick ? 'clip only' : `captureBeyondViewport${area.inView ? ' (clip only off or slow)' : ''}`;
   shot.mode = `offscreen, ${how}, ${shot.frames ?? 0} settle frame(s)`;
   // captureBeyondViewport renders the whole page even with a viewport clip, so long pages need more time
