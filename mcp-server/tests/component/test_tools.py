@@ -268,6 +268,14 @@ def check_sheets_reports_every_warning() -> None:
     sheet.action, sheet.script = acted, ran  # type: ignore[method-assign]
     content, failed, _ = sheets(sheet, {"B2": "hi", "C3": "x"})
     assert not failed and json.loads(content[1])["warnings"] == [removed(n) for n in (3, 1, 2, 4)], content
+    # A step's own warning isn't one of these: it stays out (a cell that doesn't land has it as its note), also beside removed frames
+    own = "sent as DOM events (the debugger is blocked)"
+    for given, want in ((own, None), (f"{own}; {removed(1)}", [removed(1)])):
+        sheet = Sheet()
+        plain = sheet.action
+        sheet.action = lambda p, plain=plain, given=given: {**plain(p), "warning": given}  # type: ignore[method-assign,misc]
+        content, failed, _ = sheets(sheet, {"B2": "hi"})
+        assert not failed and json.loads(content[1]).get("warnings") == want, content
     # A step that fails after it removed some, and a read-back that fails: the call's error still says so
     sheet = Sheet()
     script2 = sheet.script

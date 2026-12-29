@@ -35,6 +35,8 @@ STEP_SETTLE_MS = 200
 STEP_EXTRA_S = ACTION_S - ACTION_TIMEOUT_MS / MS_PER_S - STEP_SETTLE_MS / MS_PER_S
 # The gviz read-back script's own limit (ms); its IPC wait is that plus an attach and slack (the contract's budget)
 READ_SCRIPT_MS = 30000
+# The part of a warning that says other extensions' frames were removed, always its last (services/foreign-frames.js)
+REMOVED_RE = re.compile(r"removed \d+ frame\(s\) of other extensions .*", re.S)
 URL_SHOWN = 80
 DIALOG_SHOWN = 160
 # A pass writes every cell; the second only the misses worth a retry
@@ -55,10 +57,15 @@ class Sheet:
     warnings: list[str] = field(default_factory=list)
 
 
-def _noted(sh: Sheet, reply: Reply) -> Any:
-    """checked(reply), the warning it carries (a failure's too) kept in sh.warnings."""
+def _noted(sh: Sheet, reply: Reply, step: bool = False) -> Any:
+    """checked(reply), the warning it carries (a failure's too) kept in sh.warnings; of a step's, only REMOVED_RE's."""
     raw = reply.fields if isinstance(reply, ExtFailure) else reply.value
-    if isinstance(raw, dict) and (warned := raw.get("warning")) and warned not in sh.warnings:
+    warned = raw.get("warning") if isinstance(raw, dict) else None
+    if step:
+        # A step's own warning (how it was typed) would repeat on every write of the tab
+        found = REMOVED_RE.search(str(warned or ""))
+        warned = found[0] if found else None
+    if warned and warned not in sh.warnings:
         sh.warnings.append(warned)
     return checked(reply)
 
@@ -82,7 +89,7 @@ def _act(sh: Sheet, action: str, *, selector: str | None = None, clear: bool = F
         payload["text"] = text
     if key is not None:
         payload["key"] = key
-    r = _noted(sh, ask_raw(sh.ctx, "action", payload, sh.args, extra_s=STEP_EXTRA_S))
+    r = _noted(sh, ask_raw(sh.ctx, "action", payload, sh.args, extra_s=STEP_EXTRA_S), step=True)
     if isinstance(r, Failed):
         return text_of(r), None
     return None, r.get("warning")
@@ -92,7 +99,7 @@ def _escape(sh: Sheet) -> None:
     """Escape out of an edit this call opened (the cell keeps what it had): sent even once the call was cancelled."""
     payload: ActionPayload = {"tabId": sh.tab_id, "wait": STEP_SETTLE_MS, "report": False, "action": "key",
                               "key": "Escape"}
-    _noted(sh, cleanup_raw(sh.ctx, "action", payload, sh.args, extra_s=STEP_EXTRA_S))
+    _noted(sh, cleanup_raw(sh.ctx, "action", payload, sh.args, extra_s=STEP_EXTRA_S), step=True)
 
 
 def _enter(sh: Sheet) -> str | None:
