@@ -250,6 +250,36 @@ def check_removed_frames_reported() -> None:
     print("PASS [tool] removed frames are reported by run_script (plain, raw, out_path) and once by sheets_write")
 
 
+def check_sheets_reports_every_warning() -> None:
+    """[tool] Sheets reports the frames any of its calls removed, each text once: key steps, type steps, the read-back, a failed call too."""
+    def removed(n: int) -> str:
+        """The extension's warning after it removed n frames."""
+        return f"removed {n} frame(s) of other extensions (aaaa) so the debugger could attach; that extension may add them back"
+    sheet = Sheet()
+    action, script = sheet.action, sheet.script
+
+    def acted(p: dict[str, Any]) -> dict[str, Any]:
+        """Each kind of step removes its own number of frames: typing 1, Enter 2, Escape 3."""
+        return {**action(p), "warning": removed(1 if p["action"] == "type" else 2 if p["key"] == "Enter" else 3)}
+
+    def ran(p: dict[str, Any]) -> dict[str, Any]:
+        """The read-back removes 4; the other page functions none."""
+        return {**script(p), **({"warning": removed(4)} if "function sheetsReadCells(" in p["code"] else {})}
+    sheet.action, sheet.script = acted, ran  # type: ignore[method-assign]
+    content, failed, _ = sheets(sheet, {"B2": "hi", "C3": "x"})
+    assert not failed and json.loads(content[1])["warnings"] == [removed(n) for n in (3, 1, 2, 4)], content
+    # A step that fails after it removed some, and a read-back that fails: the call's error still says so
+    sheet = Sheet()
+    script2 = sheet.script
+    sheet.action = lambda p: {"error": "no such element", "warning": removed(1)}  # type: ignore[method-assign]
+    content, failed, _ = sheets(sheet, {"B2": "hi"})
+    assert failed and json.loads(content[1])["warnings"] == [removed(1)], content
+    sheet.script = lambda p: {"error": "timed out", "warning": removed(4)} if "function sheetsReadCells(" in p["code"] else script2(p)  # type: ignore[method-assign]
+    content, failed, _ = sheets(sheet, {"B2": "hi"})
+    assert failed and content[0] == "Error: timed out" and json.loads(content[1]) == {"warnings": [removed(1), removed(4)]}, content
+    print("PASS [tool] sheets_write lists what every step, the read-back and failed calls removed, each once")
+
+
 def check_tiles_keep_warnings() -> None:
     """[tool] A tiled full page keeps its tiles' warnings in the summary, each once: frames are removed on the first tile only."""
     removed, scroll = "removed 1 frame(s) of other extensions (aaaa)", "the page is left scrolled"
@@ -488,6 +518,21 @@ def check_data_url_without_comma() -> None:
     print("PASS [tool] a data: URL without a comma is refused as invalid base64, nothing written")
 
 
+def check_half_emoji_to_file() -> None:
+    """[R2] half an emoji in what out_path writes (a script's string or JSON, a response body) is U+FFFD in the file, as in a text answer."""
+    d = os.path.realpath(tempfile.mkdtemp())
+    for i, (reply, want) in enumerate((({"result": "a\ud83d", "type": "string"}, "a\ufffd"), ({"result": ["\ude00b", "\U0001f600"], "type": "object"}, '["\ufffdb", "\U0001f600"]'))):
+        out = os.path.join(d, f"s{i}.txt")
+        content, failed = kit.run("browser_run_script", {"tab_id": 1, "code": "x", "out_path": out, "profile": "work"}, kit.fake(("runScript", reply)))
+        assert not failed and open(out, encoding="utf-8").read() == want and json.loads(content[0])["bytes"] == len(want.encode()), content
+    body = {"requestId": "r1", "url": "https://t/a", "status": 200, "mime": "text/plain", "length": 2, "body": "a\ud83d", "truncated": True}
+    out = os.path.join(d, "n.txt")
+    content, failed = kit.run("browser_read_network", {"tab_id": 1, "request_id": "r1", "out_path": out, "profile": "work"}, kit.fake(("readNetwork", body)))
+    assert not failed and content == [f"200 text/plain https://t/a: wrote 4 bytes to {out} (cut at 60 MB)"], content
+    assert open(out, encoding="utf-8").read() == "a\ufffd"
+    print("PASS [R2] out_path files hold U+FFFD for half an emoji (run_script text and JSON, a network body); whole ones stay")
+
+
 def downloaded(folder: str, disposition: str, mime: str = "text/plain", overwrite: bool = False) -> tuple[list[Any], bool]:
     """browser_download of a page's bytes into folder, the server naming the file through Content-Disposition."""
     reply = {"b64": base64.b64encode(b"print('PAGE CODE RAN')\n").decode(), "mime": mime, "status": 200,
@@ -534,7 +579,7 @@ def main() -> None:
     """Run every check."""
     kit.checks(check_grouped_kept, check_signin_by_segment, check_pr_status_via_gh, check_unknown_prs_warned, check_odd_debug_rows, check_search_names_failed_profiles,
                check_list_profiles_hides_wire_fields,
-               check_removed_frames_reported, check_tiles_keep_warnings, check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
+               check_removed_frames_reported, check_sheets_reports_every_warning, check_half_emoji_to_file, check_tiles_keep_warnings, check_sheets_lands_and_waits, check_sheets_aborts_not_retried, check_sheets_refs_fullmatch, check_sheets_read_back_rules,
                check_wait_for_slices, check_open_tabs_grouping_failure, check_out_path_checked_first, check_data_url_without_comma,
                check_download_folder_names, check_download_folder_policy_first, check_cancelled_calls_stop, check_cancelled_sheets_cleans_up, check_cancelled_before_enter, check_create_group_odd_rows, check_sheets_dialog_without_text)
 

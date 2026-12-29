@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from browser_manage.core.numbers import MS_PER_S
+from browser_manage.core.reply import ExtFailure, Reply
 from browser_manage.core.results import Args, Content, Failed, fail, text, text_of
 from browser_manage.gen.page_fns import PageFnName, js_call
 from browser_manage.gen.contract_types import ActionPayload, RunScriptPayload
@@ -50,8 +51,21 @@ class Sheet:
     ctx: ToolContext
     args: Args
     tab_id: int
-    # What its page calls warned of (another extension's frames removed), each once
+    # What its calls warned of (another extension's frames removed), each once
     warnings: list[str] = field(default_factory=list)
+
+
+def _noted(sh: Sheet, reply: Reply) -> Any:
+    """checked(reply), the warning it carries (a failure's too) kept in sh.warnings."""
+    raw = reply.fields if isinstance(reply, ExtFailure) else reply.value
+    if isinstance(raw, dict) and (warned := raw.get("warning")) and warned not in sh.warnings:
+        sh.warnings.append(warned)
+    return checked(reply)
+
+
+def _warned(sh: Sheet) -> dict[str, Any]:
+    """The warnings so far as an answer's field, none when there are none."""
+    return {"warnings": sh.warnings} if sh.warnings else {}
 
 
 def _act(sh: Sheet, action: str, *, selector: str | None = None, clear: bool = False, text: str | None = None,
@@ -68,7 +82,7 @@ def _act(sh: Sheet, action: str, *, selector: str | None = None, clear: bool = F
         payload["text"] = text
     if key is not None:
         payload["key"] = key
-    r = ask(sh.ctx, "action", payload, sh.args, extra_s=STEP_EXTRA_S)
+    r = _noted(sh, ask_raw(sh.ctx, "action", payload, sh.args, extra_s=STEP_EXTRA_S))
     if isinstance(r, Failed):
         return text_of(r), None
     return None, r.get("warning")
@@ -78,7 +92,7 @@ def _escape(sh: Sheet) -> None:
     """Escape out of an edit this call opened (the cell keeps what it had): sent even once the call was cancelled."""
     payload: ActionPayload = {"tabId": sh.tab_id, "wait": STEP_SETTLE_MS, "report": False, "action": "key",
                               "key": "Escape"}
-    cleanup_raw(sh.ctx, "action", payload, sh.args, extra_s=STEP_EXTRA_S)
+    _noted(sh, cleanup_raw(sh.ctx, "action", payload, sh.args, extra_s=STEP_EXTRA_S))
 
 
 def _enter(sh: Sheet) -> str | None:
@@ -93,11 +107,9 @@ def _enter(sh: Sheet) -> str | None:
 
 def _js(sh: Sheet, name: PageFnName, *fn_args: Any) -> tuple[Any, str | None]:
     """Run a sheets page function in the tab: (its result, None), or (None, 'Error: ...': allowlist, debugger...)."""
-    r = ask(sh.ctx, "runScript", {"tabId": sh.tab_id, "code": js_call(name, *fn_args)}, sh.args)
+    r = _noted(sh, ask_raw(sh.ctx, "runScript", {"tabId": sh.tab_id, "code": js_call(name, *fn_args)}, sh.args))
     if isinstance(r, Failed):
         return None, text_of(r)
-    if (warned := r.get("warning")) and warned not in sh.warnings:
-        sh.warnings.append(warned)
     return r.get("result"), None
 
 
@@ -211,7 +223,7 @@ def _read(sh: Sheet, sheet_id: str, gid: str | None, refs: list[str]) -> dict[st
     """Current values of refs via the gviz CSV endpoint, fetched inside the tab so it uses the user's session."""
     code = js_call("sheetsReadCells", sheet_id, gid, refs)
     payload: RunScriptPayload = {"tabId": sh.tab_id, "code": code, "timeoutMs": READ_SCRIPT_MS}
-    r = checked(ask_raw(sh.ctx, "runScript", payload, sh.args), dict)
+    r = _noted(sh, ask_raw(sh.ctx, "runScript", payload, sh.args))
     if isinstance(r, Failed):
         return text_of(r)
     result = r.get("result")
@@ -273,7 +285,7 @@ def _write_passes(sh: Sheet, cells: dict[str, str], where: tuple[str, str | None
         sh.ctx.clock.sleep(SAVE_WAIT_S)
         read = _read(sh, *where, todo)
         if isinstance(read, str):
-            return fail(read)
+            return fail(read, _warned(sh))
         progress.got.update(read)
         progress.pending = [ref for ref in progress.pending if not _landed(cells[ref], progress.got.get(ref, ""))]
         # Aborted cells and refusals would only repeat (and an abort must never turn into a guess): retry the rest
@@ -330,7 +342,7 @@ def browser_sheets_write(args: Args, ctx: ToolContext) -> Content:
     # page function: one the page refuses (script allowlist, no debugger) stops here, before anything is typed
     filter_on, err = _js(sh, "sheetsFilterOn")
     if err:
-        return fail(f"{err} (checking the sheet before writing; nothing written)")
+        return fail(f"{err} (checking the sheet before writing; nothing written)", _warned(sh))
     progress = _write_passes(sh, cells, where, bool(args.get("accept_protection_warning")))
     if isinstance(progress, Failed):
         return progress
@@ -338,7 +350,6 @@ def browser_sheets_write(args: Args, ctx: ToolContext) -> Content:
     report = {ref: {"value": cells[ref], "read_back": progress.got.get(ref, ""), "landed": ref not in pending,
                     **(stops[ref] if ref in stops and ref in pending else {})} for ref in cells}
     summary = _summary(cells, progress, filter_on is True)
-    warned = {"warnings": sh.warnings} if sh.warnings else {}
-    details = text(json.dumps({"ok": not pending, "filter_on": filter_on is True, "cells": report, **warned}))
+    details = text(json.dumps({"ok": not pending, "filter_on": filter_on is True, "cells": report, **_warned(sh)}))
     # A cell that didn't land fails the call (batch stops on it, MCP isError); the report stays the same
     return Failed([text(f"Error: {summary}"), details]) if pending else [text(summary), details]
