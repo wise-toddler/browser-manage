@@ -44,6 +44,10 @@
      one;
    - only then is the draft published.
 
+`mcp-server/tests/unit/test_release_gate.py` holds these gates to release.yml, and a hash of the whole file (comments and
+the commits its actions are pinned to left out): after any other edit, check that every gate above still runs and can
+still fail the release, then change the hash in the same pull request.
+
 A failed run leaves at most a draft, never a public release. Fix the cause on main, then move the tag
 (`git push --delete origin v<version>`, tag the fixed commit, push again) or re-run the failed job if the failure was not in
 the code. Never publish a release by hand: one published before its checks still gets the zip, with a warning in the
