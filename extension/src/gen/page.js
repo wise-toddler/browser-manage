@@ -1391,7 +1391,10 @@ export async function pageDownload(url, max) {
       return { ...head, bodyStart: /^text\/|json|xml/.test(mime) ? await textStart(r, 300) : '' };
     }
     const len = Number(r.headers.get('content-length'));
-    if (len > max) return { ...head, tooBig: len };
+    if (len > max) {
+      r.body?.cancel().catch(() => {});
+      return { ...head, tooBig: len };
+    }
     const body = await readCapped(r, max);
     if (body.stopped) return { ...head, tooBig: body.n, stopped: true };
     const blob = new Blob(body.chunks);

@@ -27,6 +27,7 @@ const EMPTY = Object.freeze({ dialogs: [], notes: [], target: null, focus: null,
 // own report could take no second look). Answering that same dialog diffs against it
 /** @type {Map<number, { dialog: unknown, before: Snapshot }>} */
 const beforeDialog = new Map();
+onTabEvent('removed', (/** @type {number} */ tabId) => { beforeDialog.delete(tabId); });
 
 /**
  * The page as the change report sees it: pageState's answer, or { url, title, failed } when it couldn't be had.

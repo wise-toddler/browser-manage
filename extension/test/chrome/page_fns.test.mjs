@@ -78,11 +78,12 @@ root.appendChild(f); window.foreignLeft = () => root.querySelectorAll('iframe').
 const STREAM_TOTAL = 16 * 1024 * 1024;
 const STREAM_CHUNK = 64 * 1024;
 const STREAM_GAP_MS = 50;
-const STREAMS = { '/stream/big': [200, 'application/octet-stream'], '/stream/err': [404, 'text/plain'] };
+const STREAMS = { '/stream/big': [200, 'application/octet-stream'], '/stream/err': [404, 'text/plain'],
+  '/stream/long': [200, 'application/octet-stream', { 'content-length': String(STREAM_TOTAL) }] };
 const streamed = {}, streamDone = {};
 function stream(res, path) {
-  const [status, type] = STREAMS[path];
-  res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+  const [status, type, more] = STREAMS[path];
+  res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', ...more });
   const chunk = Buffer.alloc(STREAM_CHUNK, 'x');
   streamed[path] = 0;
   streamDone[path] = false;
@@ -414,7 +415,9 @@ try {
       JSON.stringify(big)?.slice(0, 300));
     const err = await call('pageDownload', `${base}/stream/err`, 1000);
     assert.deepStrictEqual([err?.status, err?.bodyStart], [404, 'x'.repeat(300)], JSON.stringify(err)?.slice(0, 300));
-    await until(() => streamDone['/stream/big'] && streamDone['/stream/err'], 10_000, 'both streams closed')
+    // One refused by its Content-Length is cancelled too
+    assert.strictEqual((await call('pageDownload', `${base}/stream/long`, 1000))?.tooBig, STREAM_TOTAL);
+    await until(() => Object.keys(STREAMS).every(p => streamDone[p]), 10_000, 'every stream closed')
       .catch(e => { throw new Error(`${e.message}; sent ${JSON.stringify(streamed)}, closed ${JSON.stringify(streamDone)}`); });
     for (const path of Object.keys(STREAMS)) {
       assert.ok(streamed[path] < STREAM_TOTAL / 2, `${path}: the page read ${streamed[path]} of ${STREAM_TOTAL} bytes`);

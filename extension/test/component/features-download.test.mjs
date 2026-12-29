@@ -331,4 +331,20 @@ await check('[R8-F2] [SC1] extension mode gives nothing back from a host off the
   }
 });
 
+await check('[DL2] extension mode: a body refused by its Content-Length is cancelled, not left open', async () => {
+  world.page = PAGE_FAILS;
+  const real = globalThis.fetch;
+  let cancelled = 0;
+  const url = page(11, '/big.zip'), len = DOWNLOAD_MAX_BYTES + 1;
+  globalThis.fetch = async () => Object.defineProperty(new Response(new ReadableStream({ cancel() { cancelled += 1; } }),
+    { headers: { 'content-length': String(len) } }), 'url', { value: url });
+  try {
+    assert.strictEqual((await call('download', { tabId: 11, url })).error, tooBig(url, len));
+    assert.strictEqual(cancelled, 1);
+  } finally {
+    globalThis.fetch = real;
+    delete world.page;
+  }
+});
+
 finish('features-download.test');

@@ -209,7 +209,10 @@ async function fetchBytes(url, ms) {
     return finish({ ...head, bodyStart }, 'extension', url);
   }
   const len = Number(r.headers.get('content-length'));
-  if (len > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: len }, 'extension', url);
+  if (len > DOWNLOAD_MAX_BYTES) {
+    r.body?.cancel().catch(() => {}); // swallow: the answer is already decided; the connection just closes
+    return finish({ ...head, tooBig: len }, 'extension', url);
+  }
   const body = await readCapped(r, DOWNLOAD_MAX_BYTES);
   if (body.stopped) return finish({ ...head, tooBig: body.n, stopped: true }, 'extension', url);
   if (body.n > DOWNLOAD_MAX_BYTES) return finish({ ...head, tooBig: body.n }, 'extension', url);
