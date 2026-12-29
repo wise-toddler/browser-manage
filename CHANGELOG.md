@@ -4,7 +4,7 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (the release workflow checks
 the tag matches the manifest and the version has a section here).
 
-## Unreleased
+## 4.1.1 (2026-12-29)
 
 - A NaN, infinite or far too big number as an argument is refused at once, naming the argument; it used to reach the
   browser as invalid JSON, or fail as `OverflowError`.
