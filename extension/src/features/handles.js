@@ -33,10 +33,16 @@ const URL_QUOTE = 120;
 
 /** @param {unknown} v */
 const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
-// A corrupt value reads as no handles (one bad entry would fail every call), and the next bind writes a good one
-const store = key('tabHandles', {
-  fallback: {}, validate: v => isObject(v) && Object.values(/** @type {object} */ (v)).every(isObject),
-});
+// A corrupt value reads as no handles, and the next bind writes a good one
+const store = key('tabHandles', { fallback: {}, validate: isObject });
+/**
+ * all without its corrupt entries (one would fail every call), dropped in place: the other handles stay.
+ * @param {Handles} all
+ */
+function dropBad(all) {
+  for (const [name, h] of Object.entries(all)) if (!isObject(h)) delete all[name];
+  return all;
+}
 const profile = keys([STORAGE_KEYS.profileName, STORAGE_KEYS.profileId]);
 
 /** @param {TabLike} t */
@@ -103,13 +109,13 @@ const boundIn = (all, boot) => new Set(Object.values(all).filter(h => h.tabId !=
 async function update(fn) {
   /** @type {T | undefined} */
   let out;
-  const all = await store.update(async (/** @type {Handles} */ draft) => { out = await fn(draft); });
+  const all = await store.update(async (/** @type {Handles} */ draft) => { out = await fn(dropBad(draft)); });
   bound = boundIn(all, await bootId());
   return /** @type {T} */ (out);
 }
 
 /** @returns {Promise<Handles>} */
-const readAll = () => store.get();
+const readAll = () => store.get().then(dropBad);
 
 /**
  * The handle named name, or undefined: an own key only (a valid name like `constructor` is no Object.prototype member)
