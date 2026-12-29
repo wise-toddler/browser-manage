@@ -16,6 +16,14 @@ the tag matches the manifest and the version has a section here).
   instead of being refused as hidden.
 - A call that names a profile which left in the last 5 minutes (its browser closed, or the extension is reloading) says how
   long ago it was connected, not only "not found".
+- `browser_set_viewport`: a second viewport that fails puts the one before it back (or clears it), so the reported
+  viewport is always the one that is on.
+- `browser_screenshot`: in a zoomed-out tab an element too big for one image is refused at once where the quick capture
+  doesn't work, instead of timing out.
+- Typing into an editor in a web component's open shadow root no longer leaves a `data-bm-typing` attribute behind.
+- `browser_read_console` / `browser_read_network`: a tab that closes as the read starts is reported as gone.
+- Damaged stored tab handles or run-script log no longer fail every call: they read as empty and the next write
+  replaces them.
 
 ## 4.1.0 (2026-12-23)
 

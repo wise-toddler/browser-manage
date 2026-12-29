@@ -226,7 +226,7 @@ The invariants of the rows marked (below), one a line:
 | `services/loader.js` (tabs.js ensureLoaded) | `ensureLoaded(tabId)` → note or null; `ensureLoadedFor(action, payload)` | LD1–LD3 (below) |
 | `services/observe.js` (observe.js snapshot/watchTab/observeAround) | `snapshot`, `watchTab`, `observeAround` | **O1** listeners removed on every path. **O2** a failed snapshot never fails the action (report says unknown) |
 | `services/paint.js` (observe.js pump/paint/settle/waitLoaded) | `pumpFrames`, `pumpFrameAt`, `pumpOnce`, `flaglessCapture`, `needsFrames`, `paintWhile`, `paintFor`, `settle`, `waitLoaded` | **PT1** `paintWhile` stops only its own screencast; reuses visible mode's. **PT2** `settle` bounded by budget; 3 failed probes stop it |
-| `services/visible.js`, `services/viewport.js` (same) | `setVisible`, `isVisibleMode`, `visibleFrames`; `setViewport` | **V1** the mode is recorded only after its pin; a failure after the pin undoes spoof + screencast. **V2** stop reports the real result of the unspoof. **VP1** two first `set`s pin once (serialByKey) |
+| `services/visible.js`, `services/viewport.js` (same) | `setVisible`, `isVisibleMode`, `visibleFrames`; `setViewport` | **V1** the mode is recorded only after its pin; a failure after the pin undoes spoof + screencast. **V2** stop reports the real result of the unspoof. **VP1** two first `set`s pin once (serialByKey). **VP2** the recorded override is the one that is on: a `set` that fails sends the one before it again, or, when that fails too, clears the emulation and drops the record and pin |
 | `services/dialog.js` (dialog.js) | `answerDialog`, `handleDialog`, `raceDialog`, `dialogQuote` | **DG1** an input that raises a dialog ends at once with it in the result; **DG2** a guarded input sends nothing after a dialog opened (also on visible tabs, r5) |
 | `services/targets.js` (read.js refSelector/targetSelector/notFound, target.js) | `refSelector`, `targetSelector`, `notFound`, `resolveTextTarget` → `{q, release}`, `textMark(tabId)` → `{mark, release}` (a call's own text mark: click `text=`, download's `text`) | **TG1** the text mark is released on every path; **TG2** bad ref → `bad ref: <ref>` |
 | `services/wait.js` (read.js waitFor) | `waitFor(tabId, p)` | **W1** one matcher with click `text=` (page-src `lib/text.js`); **W2** probe errors other than a gone tab are reported, `lastError` kept only while nothing was compared |
@@ -741,6 +741,9 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M94 | routing: a prefix also matches a longer host (M94a), a host rule a look-alike without the dot (M94b), a prefix ending in the host's slash misses the bare address (M94c) | M95 | routing: a part of a profile id is enough for a target |
 | M96 | routing: a routing.toml others can write is used (M96); an empty one counts as rules (M96b) | M97 | open_tabs: a routed call opens the resolved targets although another names no profile |
 | M98 | app: the guidance goes out uncapped | M99 | open_tabs: a routed failure after tabs opened keeps `retryable: true` |
+| M100 | viewport: a failed second set leaves the new override on under the old one's record | M101 | capture: a zoomed-out tab's box inside the view is taken with the flag past the limits |
+| M102 | page: the typing mark stays on an editor in a shadow root | M103 | debug: a read whose tab closed as its capture started reads a capture that isn't there |
+| M104 | storage: a corrupt value fails every call, of the handles (M104a) or the script log (M104b) |  |  |
 | M110 | args: a NaN or too big number reaches the handler | M111 | wire: NaN and Infinity go out as Python writes them |
 | M112 | run_script: half an emoji fails an `out_path` write | M113 | read_network: half an emoji fails an `out_path` write |
 | M114 | sheets: a failed step's removed frames go unsaid | M115 | bm: a title's line breaks and bidi controls reach the terminal |
@@ -755,7 +758,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M132 | sign-off: a separator line may stand under any row | | |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
-equivalent, with the reason. A new mutant takes the next free number (M100); IDs never reuse an invariant's (C1, C2…).
+equivalent, with the reason. A new mutant takes the next free number (M130); IDs never reuse an invariant's (C1, C2…).
 Round 7's extension mutants are named after the rescore item each guards (`R7J1` for J-1, `R7M6` for md6, …).
 A mutant that survives blocks the merge; an equivalent mutant is removed from the list with a one-line reason.
 

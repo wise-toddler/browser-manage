@@ -1181,7 +1181,7 @@
    "id": "M64",
    "row": "viewport: a failed first set leaves its override on a tab another capture holds",
    "file": "extension/src/services/viewport.js",
-   "find": "      await withDebugger(tabId, cmd => clearOverride(cmd, CLEANUP_MS), { keep: false, allowDialog: true })\n        .catch(() => {});",
+   "find": "  await run(cmd => clearOverride(cmd, CLEANUP_MS));\n",
    "replace": "",
    "target": "js",
    "tests": [
@@ -1666,6 +1666,72 @@
    "target": "py",
    "tests": [
     "mcp-server/tests/component/test_routed_tabs.py"
+   ]
+  },
+  {
+   "id": "M100",
+   "row": "viewport: a failed second set leaves the new override on under the old one's record",
+   "file": "extension/src/services/viewport.js",
+   "find": "if (before && await run(",
+   "replace": "if (before || await run(",
+   "target": "js",
+   "tests": [
+    "extension/test/component/services-visible.test.mjs"
+   ]
+  },
+  {
+   "id": "M101",
+   "row": "capture: a zoomed-out tab's box inside the view is taken with the flag past the limits",
+   "file": "extension/src/features/capture.js",
+   "find": "!quick && !shot.fullPage && oversize(",
+   "replace": "null && oversize(",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-capture.test.mjs"
+   ]
+  },
+  {
+   "id": "M102",
+   "row": "page: the typing mark stays on an editor in a shadow root",
+   "file": "extension/page-src/input.js",
+   "find": "export function clearEditorMark() {\n  deepAll('[data-bm-typing]')",
+   "replace": "export function clearEditorMark() {\n  document.querySelectorAll('[data-bm-typing]')",
+   "target": "chrome",
+   "tests": [
+    "extension/test/chrome/page_fns.test.mjs"
+   ]
+  },
+  {
+   "id": "M103",
+   "row": "debug: a read whose tab closed as its capture started reads a capture that isn't there",
+   "file": "extension/src/features/debug/session.js",
+   "find": "return cap ? { cap, started: true }",
+   "replace": "return tabId ? { cap, started: true }",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-debug.test.mjs"
+   ]
+  },
+  {
+   "id": "M104a",
+   "row": "handles: a corrupt stored value fails every call",
+   "file": "extension/src/features/handles.js",
+   "find": " validate: v => isObject(v) && Object.values(/** @type {object} */ (v)).every(isObject),",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-handles.test.mjs"
+   ]
+  },
+  {
+   "id": "M104b",
+   "row": "script: a corrupt run log fails every read",
+   "file": "extension/src/services/evaluate.js",
+   "find": ", validate: Array.isArray",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-script.test.mjs"
    ]
   },
   {
