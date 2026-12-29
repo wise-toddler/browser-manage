@@ -279,10 +279,13 @@ async function captureOnScreen(cmd, shot) {
  * @param {unknown} tileY
  */
 async function captureOffscreen(tabId, cmd, shot, tileY) {
-  await cmd('Runtime.evaluate', { expression: pageCall(saveScroll) });
   let out, restored;
   try {
-    out = await acrossReloads(tabId, cmd, c => offscreenShot(c, shot, tileY));
+    // Saved in each take: a page that replaced the one before it has scroll positions of its own
+    out = await acrossReloads(tabId, cmd, async c => {
+      await c('Runtime.evaluate', { expression: pageCall(saveScroll) });
+      return offscreenShot(c, shot, tileY);
+    });
   } finally {
     await sleep(RESTORE_PAUSE_MS);
     restored = await cmd('Runtime.evaluate', { expression: pageCall(restoreScroll) }).then(() => true, () => false);

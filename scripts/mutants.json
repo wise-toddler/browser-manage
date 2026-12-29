@@ -2086,6 +2086,17 @@
    "tests": [
     "mcp-server/tests/unit/test_signoff.py"
    ]
+  },
+  {
+   "id": "M133",
+   "row": "capture: scroll positions are saved once, not on the page a capture is taken again of",
+   "file": "extension/src/features/capture.js",
+   "find": "    out = await acrossReloads(tabId, cmd, async c => {\n      await c('Runtime.evaluate', { expression: pageCall(saveScroll) });",
+   "replace": "    await cmd('Runtime.evaluate', { expression: pageCall(saveScroll) });\n    out = await acrossReloads(tabId, cmd, async c => {",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-capture.test.mjs"
+   ]
   }
  ],
  "removed": [
