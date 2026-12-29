@@ -624,8 +624,8 @@
    "id": "R7M6",
    "row": "capture: two offscreen captures of a tab interleave their scroll save",
    "file": "extension/src/features/capture.js",
-   "find": "await offscreenOf(tabId, () => captureOffscreen(cmd, shot, tileY))",
-   "replace": "await captureOffscreen(cmd, shot, tileY)",
+   "find": "await offscreenOf(tabId, () => captureOffscreen(tabId, cmd, shot, tileY))",
+   "replace": "await captureOffscreen(tabId, cmd, shot, tileY)",
    "target": "js",
    "tests": [
     "extension/test/component/features-capture.test.mjs"
@@ -1716,7 +1716,7 @@
    "id": "M104a",
    "row": "handles: a corrupt stored value fails every call",
    "file": "extension/src/features/handles.js",
-   "find": " validate: v => isObject(v) && Object.values(/** @type {object} */ (v)).every(isObject),",
+   "find": " validate: isObject }",
    "replace": "",
    "target": "js",
    "tests": [
@@ -1732,6 +1732,50 @@
    "target": "js",
    "tests": [
     "extension/test/component/features-script.test.mjs"
+   ]
+  },
+  {
+   "id": "M104c",
+   "row": "handles: one corrupt entry fails every call",
+   "file": "extension/src/features/handles.js",
+   "find": "if (!isObject(h)) delete all[name];",
+   "replace": "if (!name) delete all[name];",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-handles.test.mjs"
+   ]
+  },
+  {
+   "id": "M105a",
+   "row": "cdp: a call is run again after a detach under a later command, where input may have gone in",
+   "file": "extension/src/platform/cdp.js",
+   "find": "use.sent > 1 || ",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/platform-cdp.test.mjs"
+   ]
+  },
+  {
+   "id": "M105b",
+   "row": "cdp: a call the user's Cancel ended attaches the debugger again",
+   "file": "extension/src/platform/cdp.js",
+   "find": "s.detached === TARGET_CLOSED && ",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/platform-cdp.test.mjs"
+   ]
+  },
+  {
+   "id": "M106",
+   "row": "capture: a page replaced under a capture is not noticed, so the capture times out",
+   "file": "extension/src/services/paint.js",
+   "find": "      count++;\n      lose(new Error('the page was replaced'));\n",
+   "replace": "",
+   "target": "js",
+   "tests": [
+    "extension/test/component/features-capture.test.mjs"
    ]
   },
   {

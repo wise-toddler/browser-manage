@@ -177,7 +177,7 @@ The invariants of the rows marked (below), one a line:
 **L1 platform** (tested against `test/harness/fake-chrome.mjs`)
 | Module (from) | API | Invariants |
 |---|---|---|
-| `platform/cdp.js` (cdp.js) | `withDebugger(tabId, fn, {keep, allowDialog, onDrop})`, `pin/unpin(tabId, owner)`, `getDialog/clearDialog`, `onDebuggerEvent/onDetach`, `sendDebuggerCommand`, `evalValue`, `pageCall`, `HAS_DEBUGGER`, `onLeftoverCleanup` | C1–C11 (below) |
+| `platform/cdp.js` (cdp.js) | `withDebugger(tabId, fn, {keep, allowDialog, onDrop})`, `pin/unpin(tabId, owner)`, `getDialog/clearDialog`, `onDebuggerEvent/onDetach`, `sendDebuggerCommand`, `evalValue`, `pageCall`, `HAS_DEBUGGER`, `onLeftoverCleanup` | C1–C12 (below) |
 | `platform/scripting.js` (cdp.js inPage/inEveryFrame) | `runInPage(tabId, fn, args, {ms, world})`, `runInFrames`; `ISOLATED` (the options of a page function that only reads the page: the extension's isolated world, where the page's own globals can't change what it sees, within `CDP_MS`) | **S1** an empty injection result → `PageScriptError('page returned nothing (not scriptable)')`; **S2** bounded → `TimeoutError` |
 | `platform/tabs.js` (util.js, tabs.js, handles.js, main.js chrome.tabs/windows/tabGroups) | `getTab` (null when gone), `queryTabs`, `editTabs` (drag retry), `isPainting`, `waitForComplete`, `focusTab` (the only call that sets active/focused), group ops, `captureTab`/`canCaptureTab` (Firefox only) | T1–T4 (below) |
 | `platform/store.js` (handles.js, tracking.js, script.js storage code) | `key(name, {area, fallback, validate})` → `{get, update(fn), set}`; `bootId()` (storage.session) | **ST1** concurrent `update`s on one key lose nothing. **ST2** a failed write rejects `update` and leaves the cached value as it was; a write caches a key only when no change to it was reported while storage took it (another page may have written it: the next read asks storage). **ST3** a value failing `validate` reads as `fallback` |
@@ -205,6 +205,9 @@ The invariants of the rows marked (below), one a line:
   (so no action's worst case grows, BU1); without `onDrop` (reads, waits, pins, the memory scan) nothing is counted or
   dropped; a caller with it that joins an attach under way, or comes right after a refusal that dropped nothing, still
   gets the drop
+- **C12** such a frame appearing under the first command of a caller that gave `onDrop` (a command that only reads) makes
+  Chrome detach: the call runs once more, its attach (with C11's drop) within the first attach's `CDP_MS`; never after a
+  second command (input may have gone in), nor when the user cancelled the infobar or no such frame is found
 
 `platform/tabs.js`:
 - **T1** drag errors retried ≤ ~5 s, others thrown
@@ -295,7 +298,9 @@ The invariants of the rows marked (below), one a line:
   - on a tab that renders no frames, an element crop is measured again, unscrolled, after a frame is rendered for
     the page (at most 2);
   - the path runs one capture of a tab at a time (each saves the page's scroll positions in the page's one slot and
-    puts them back); one that waited `OFFSCREEN_SHOT_MS` for its turn is refused, retryable, without touching the page.
+    puts them back); one that waited `OFFSCREEN_SHOT_MS` for its turn is refused, retryable, without touching the page;
+  - a capture whose page is replaced under it (a reload) never answers: it is taken again of the new page once that
+    loaded, for about 4 s, then refused saying the page keeps reloading.
 
 `features/script.js`:
 - **SC1** allowlist checked at run and again right after a frozen-tab wake
@@ -743,7 +748,8 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M98 | app: the guidance goes out uncapped | M99 | open_tabs: a routed failure after tabs opened keeps `retryable: true` |
 | M100 | viewport: a failed second set leaves the new override on under the old one's record | M101 | capture: a zoomed-out tab's box inside the view is taken with the flag past the limits |
 | M102 | page: the typing mark stays on an editor in a shadow root | M103 | debug: a read whose tab closed as its capture started reads a capture that isn't there |
-| M104 | storage: a corrupt value fails every call, of the handles (M104a) or the script log (M104b) |  |  |
+| M104 | storage: a corrupt value fails every call, of the handles (M104a, one entry M104c) or the script log (M104b) | M105 | cdp: a call is run again after a detach under a later command (M105a), or one the user's Cancel caused (M105b) |
+| M106 | capture: a page replaced under a capture is not noticed |  |  |
 | M110 | args: a NaN or too big number reaches the handler | M111 | wire: NaN and Infinity go out as Python writes them |
 | M112 | run_script: half an emoji fails an `out_path` write | M113 | read_network: half an emoji fails an `out_path` write |
 | M114 | sheets: a failed step's removed frames go unsaid | M115 | bm: a title's line breaks and bidi controls reach the terminal |
@@ -758,7 +764,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M132 | sign-off: a separator line may stand under any row | | |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
-equivalent, with the reason. A new mutant takes the next free number (M130); IDs never reuse an invariant's (C1, C2…).
+equivalent, with the reason. A new mutant takes the next free number (M135); IDs never reuse an invariant's (C1, C2…).
 Round 7's extension mutants are named after the rescore item each guards (`R7J1` for J-1, `R7M6` for md6, …).
 A mutant that survives blocks the merge; an equivalent mutant is removed from the list with a one-line reason.
 
