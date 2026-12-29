@@ -51,6 +51,21 @@ async function clearOverride(cmd, ms) {
 }
 
 /**
+ * Emulate v in the tab's session.
+ * @param {Cmd} cmd
+ * @param {Viewport} v
+ * @param {number} [ms] a step's budget (default: the command's own)
+ */
+async function sendOverride(cmd, v, ms) {
+  await cmd('Emulation.setDeviceMetricsOverride', {
+    width: v.width, height: v.height, deviceScaleFactor: v.dpr, mobile: v.mobile, screenWidth: v.width,
+    screenHeight: v.height,
+  }, ms);
+  await cmd('Emulation.setTouchEmulationEnabled', v.mobile ? { enabled: true, maxTouchPoints: MOBILE_TOUCH_POINTS }
+    : { enabled: false }, ms);
+}
+
+/**
  * What's wrong with a requested viewport, or null. Sane emulated viewports only, checked before any CDP call: the
  * browser renders the whole emulated surface, and a 40000px one (with a screenshot after it) crashed the whole
  * browser (a CHECK in its main process). Device px per side (CSS px x dpr) stay within the GPU texture limit.
@@ -101,28 +116,34 @@ async function applyViewport(tabId, p) {
   if (!current) await pin(tabId, 'viewport');
   try {
     const measured = await withDebugger(tabId, async cmd => {
-      await cmd('Emulation.setDeviceMetricsOverride', {
-        width: v.width, height: v.height, deviceScaleFactor: v.dpr, mobile: v.mobile, screenWidth: v.width,
-        screenHeight: v.height,
-      });
-      await cmd('Emulation.setTouchEmulationEnabled', v.mobile ? { enabled: true, maxTouchPoints: MOBILE_TOUCH_POINTS }
-        : { enabled: false });
+      await sendOverride(cmd, v);
       return measure(cmd);
     });
     overrides.set(tabId, v);
     const note = 'Override stays (debugging infobar visible) until browser_set_viewport reset=true';
     return { ok: true, viewport: v, measured, note };
   } catch (e) {
-    if (!current) {
-      // The override may be in already, and another owner's pin (a capture, visible mode) keeps the session, so the
-      // unpin alone wouldn't end it. keep: false: when the user cancelled the set's session, this one ends at once.
-      // swallow: the set's own failure is the answer
-      await withDebugger(tabId, cmd => clearOverride(cmd, CLEANUP_MS), { keep: false, allowDialog: true })
-        .catch(() => {});
-      unpin(tabId, 'viewport');
-    }
+    await undoSet(tabId);
     throw e;
   }
+}
+
+/**
+ * After a failed set: the override before it is sent again, so the record stays true (VP2); without one (none was set,
+ * or a detach took it), or when that fails too, the emulation is cleared and the record and pin go.
+ * @param {number} tabId
+ */
+async function undoSet(tabId) {
+  const before = overrides.get(tabId);
+  /** @param {(cmd: Cmd) => Promise<void>} fn */
+  const run = fn => withDebugger(tabId, fn, { keep: false, allowDialog: true }).then(() => true, () => false);
+  if (before && await run(cmd => sendOverride(cmd, before, CLEANUP_MS)) && overrides.has(tabId)) return;
+  // The override may be in already, and another owner's pin (a capture, visible mode) keeps the session, so the
+  // unpin alone wouldn't end it. keep: false: when the user cancelled the set's session, this one ends at once.
+  // swallow: the set's own failure is the answer
+  await run(cmd => clearOverride(cmd, CLEANUP_MS));
+  overrides.delete(tabId);
+  unpin(tabId, 'viewport');
 }
 
 /**
