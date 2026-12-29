@@ -61,7 +61,7 @@ const THROTTLE_HINT = ' Pass timeout_ms (up to 60000) for slow work such as fetc
 // default.
 // Fresh: a domain the user just removed in the popup is refused at once, as BASE read storage on every run
 export const allowlist = key(STORAGE_KEYS.scriptAllowlist, { fallback: SCRIPT_ALLOWLIST_DEFAULT, fresh: true });
-export const scriptLog = key('scriptLog', { fallback: [] });
+export const scriptLog = key('scriptLog', { fallback: [], validate: Array.isArray });
 
 // The runs' Failures that are their script's own timeout, known by identity (a Failure holds only its wire keys)
 /** @type {WeakSet<object>} */

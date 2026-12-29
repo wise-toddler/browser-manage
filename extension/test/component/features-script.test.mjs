@@ -248,4 +248,14 @@ await check('[SE1] [PU4] no native-reachable action writes the allowlist, even o
   assert.deepStrictEqual((await call('getScriptInfo')).allowlist, list);
 });
 
+await check('[ST3] a corrupt script log reads as empty, and the next run writes a good one', async () => {
+  await allow(['*']);
+  for (const corrupt of [null, 'x', {}]) {
+    await fake.chrome.storage.local.set({ scriptLog: corrupt });
+    assert.deepStrictEqual((await call('getScriptInfo')).recent, [], text(corrupt));
+    await call('runScript', { tabId: 5, code: '6 * 7' });
+    assert.deepStrictEqual(scriptLog().map(e => e.code), ['6 * 7'], text(corrupt));
+  }
+});
+
 finish('features-script.test');
