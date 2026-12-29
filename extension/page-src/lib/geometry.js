@@ -55,3 +55,15 @@ export const pageScale = () => window.visualViewport?.scale ?? 1;
 
 // A caller's clip as a box, x and y defaulting to 0
 export const clipBox = clip => ({ x: +clip.x || 0, y: +clip.y || 0, width: +clip.width, height: +clip.height });
+
+// Every scroll position, kept in the page for restoreScroll
+export const keepScroll = () => {
+  const s = [];
+  // Every scrollable box, open shadow roots included, and ones at 0 too: a crop scrolls containers into view, and those
+  // must go back to 0
+  for (const e of shadowRoots().flatMap(r => [...r.querySelectorAll('*')])) {
+    const scrolls = e.scrollTop || e.scrollLeft || e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
+    if (scrolls) s.push([e, e.scrollTop, e.scrollLeft]);
+  }
+  window.__bmScroll = { s, x: scrollX, y: scrollY };
+};

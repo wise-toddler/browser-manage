@@ -1308,7 +1308,7 @@
   {
    "id": "M75",
    "row": "page: a capture saves no scroll position inside a shadow root",
-   "file": "extension/page-src/capture.js",
+   "file": "extension/page-src/lib/geometry.js",
    "find": "shadowRoots().flatMap(r => [...r.querySelectorAll('*')])",
    "replace": "document.querySelectorAll('*')",
    "target": "chrome",
@@ -2091,11 +2091,22 @@
    "id": "M133",
    "row": "capture: scroll positions are saved once, not on the page a capture is taken again of",
    "file": "extension/src/features/capture.js",
-   "find": "    out = await acrossReloads(tabId, cmd, async c => {\n      await c('Runtime.evaluate', { expression: pageCall(saveScroll) });",
-   "replace": "    await cmd('Runtime.evaluate', { expression: pageCall(saveScroll) });\n    out = await acrossReloads(tabId, cmd, async c => {",
+   "find": "      again = true;\n      await c('Runtime.evaluate', { expression: pageCall(saveScroll) });",
+   "replace": "      if (!again) await c('Runtime.evaluate', { expression: pageCall(saveScroll) });\n      again = true;",
    "target": "js",
    "tests": [
     "extension/test/component/features-capture.test.mjs"
+   ]
+  },
+  {
+   "id": "M134",
+   "row": "page: a crop scrolls a page whose scroll positions nobody saved",
+   "file": "extension/page-src/capture.js",
+   "find": "  if (scroll && !window.__bmScroll) keepScroll();\n",
+   "replace": "",
+   "target": "chrome",
+   "tests": [
+    "extension/test/chrome/page_fns.test.mjs"
    ]
   }
  ],

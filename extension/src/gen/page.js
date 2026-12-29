@@ -2,7 +2,7 @@
 // Edit extension/page-src, then run `node scripts/gen/page.mjs` (`scripts/gen/all --check` fails while this is stale).
 // Each function is self-contained, the shared helpers it uses copied in: the page gets only its own source.
 
-// Remember every non-zero scroll position, and put them back
+// Remember every scroll position, and put them back
 export function saveScroll() {
   // shared helpers (generated from page-src/lib)
   // The document and every open shadow root in it, breadth-first
@@ -13,15 +13,19 @@ export function saveScroll() {
     }
     return roots;
   };
+  // Every scroll position, kept in the page for restoreScroll
+  const keepScroll = () => {
+    const s = [];
+    // Every scrollable box, open shadow roots included, and ones at 0 too: a crop scrolls containers into view, and those
+    // must go back to 0
+    for (const e of shadowRoots().flatMap(r => [...r.querySelectorAll('*')])) {
+      const scrolls = e.scrollTop || e.scrollLeft || e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
+      if (scrolls) s.push([e, e.scrollTop, e.scrollLeft]);
+    }
+    window.__bmScroll = { s, x: scrollX, y: scrollY };
+  };
   // end of shared helpers
-  const s = [];
-  // Every scrollable box, open shadow roots included, and ones at 0 too: a crop scrolls containers into view, and those
-  // must go back to 0
-  for (const e of shadowRoots().flatMap(r => [...r.querySelectorAll('*')])) {
-    const scrolls = e.scrollTop || e.scrollLeft || e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
-    if (scrolls) s.push([e, e.scrollTop, e.scrollLeft]);
-  }
-  window.__bmScroll = { s, x: scrollX, y: scrollY };
+  keepScroll();
 }
 
 export function restoreScroll() {
@@ -36,7 +40,8 @@ export function restoreScroll() {
 // Self-contained (serialized into the page): the crop box in viewport CSS px plus the scroll offsets to turn it
 // into page coordinates. With scroll=true (an offscreen capture) an element hidden by a scrolling ancestor (app-shell
 // containers) is scrolled into view first, and the page is told of every scroll before the box is read (scrollsTold);
-// window-level offscreen positions don't need it, captureBeyondViewport reaches them
+// window-level offscreen positions don't need it, captureBeyondViewport reaches them. A page nothing was saved in (it
+// replaced the one saveScroll ran in a moment ago) has its positions saved first: a scroll is always undone
 export function cropBox(sel, clip, scroll) {
   // shared helpers (generated from page-src/lib)
   // The first match, open shadow roots included (depth-first), or null
@@ -120,7 +125,19 @@ export function cropBox(sel, clip, scroll) {
   const pageScale = () => window.visualViewport?.scale ?? 1;
   // A caller's clip as a box, x and y defaulting to 0
   const clipBox = clip => ({ x: +clip.x || 0, y: +clip.y || 0, width: +clip.width, height: +clip.height });
+  // Every scroll position, kept in the page for restoreScroll
+  const keepScroll = () => {
+    const s = [];
+    // Every scrollable box, open shadow roots included, and ones at 0 too: a crop scrolls containers into view, and those
+    // must go back to 0
+    for (const e of shadowRoots().flatMap(r => [...r.querySelectorAll('*')])) {
+      const scrolls = e.scrollTop || e.scrollLeft || e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth;
+      if (scrolls) s.push([e, e.scrollTop, e.scrollLeft]);
+    }
+    window.__bmScroll = { s, x: scrollX, y: scrollY };
+  };
   // end of shared helpers
+  if (scroll && !window.__bmScroll) keepScroll();
   if (scroll && !sel) scrollsTold();
   const r = sel ? elementBox(sel, scroll) : clipBox(clip);
   if (r.error) return r;

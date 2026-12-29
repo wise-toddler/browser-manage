@@ -762,6 +762,7 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M128 | golden rows: any added row covers every changed golden | M129 | release.yml: the zip GitHub serves is not compared with the tested one (M129a), or the checks job may skip Chrome (M129b) |
 | M130 | release.yml: the checks job tests another commit than the tagged one | M131 | golden rows: an approved row edited in place covers a new golden change |
 | M132 | sign-off: a separator line may stand under any row | M133 | capture: scroll positions are saved once, not on the page a capture is taken again of |
+| M134 | page: a crop scrolls a page whose scroll positions nobody saved | | |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
 equivalent, with the reason. A new mutant takes the next free number (M135); IDs never reuse an invariant's (C1, C2…).
