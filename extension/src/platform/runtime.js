@@ -1,6 +1,6 @@
 // @ts-check
 // The extension's own lifecycle (chrome.runtime other than the native port, which is platform/native.js's): reloading
-// the extension. Added by WS2: browser_reload_extension needs it, and no platform module owned chrome.runtime.reload.
+// the extension (browser_reload_extension).
 // And which browser it runs in: the worker's identify and the popup's badge both ask here.
 import { detectBrowser } from '../core/urls.js';
 

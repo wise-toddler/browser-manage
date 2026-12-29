@@ -23,7 +23,10 @@
    - every row of `mcp-server/tests/golden/CHANGES.md` says approved: every golden change the release ships has the
      owner's sign-off (tick the rows before tagging). The owner may hand the call to the maintainer for a release: the
      cell then says so (`approved <date> (the owner delegated the call to <who>)`) and the release PR quotes the
-     owner's words;
+     owner's words. A delegated row counts as the owner's: `scripts/check_signoff.py` reads the wording only and can't
+     tell who wrote it, so the quote in the PR is the evidence, and a delegated row without one is not signed off. An
+     Approved cell holds nothing but where the row came from (`Round 8 fix; `, the forms listed in the script), the
+     approval, its date and that note; any other text, or a table without an Approved column, stops the release;
    - `scripts/test.sh all` on the tagged commit (lint, browserless JS, headless Chrome, the smoke test, Python, the host
      under Python 3.9), skipping `capture.test.mjs` (`SKIP_TESTS`: headless Chrome on Linux never paints a hidden
      tab; `capture-macos` runs it);

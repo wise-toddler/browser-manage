@@ -416,7 +416,7 @@ const RULE_CHECKS = [
 ];
 
 /**
- * rules.json: every rule present, each of the shape its users read
+ * rules.json: every rule present and known here, each of the shape its users read
  * @param {Obj} r
  * @param {Bad} bad
  */
@@ -426,6 +426,11 @@ function checkRules(r, bad) {
   if (missing.length) { bad(where, `missing ${missing.join(', ')}`); return; }
   /** @type {(why: string) => void} */
   const here = why => bad(where, why);
+  const extra = unknownKeys(r, RULE_KEYS);
+  if (extra.length) {
+    here(`unknown rules ${extra.join(', ')}: a new one needs its name in RULE_KEYS and a check of its shape in RULE_CHECKS `
+      + '(scripts/gen/lib/validate.mjs), and its type in class Rules of PY_SHAPES (scripts/gen/lib/render.mjs)');
+  }
   /** @type {(what: string, src: string) => void} */
   const regex = (what, src) => {
     try { new RegExp(src); } catch (e) { here(`${what} is not a regex: ${/** @type {Error} */ (e).message}`); }

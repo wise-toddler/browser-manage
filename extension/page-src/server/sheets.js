@@ -1,4 +1,4 @@
-// In-page functions the MCP server runs in a Google Sheets tab through runScript (browser_sheets_write, spec D7):
+// In-page functions the MCP server runs in a Google Sheets tab through runScript (browser_sheets_write, D7):
 // scripts/gen/page.mjs writes their sources into mcp-server/browser_manage/gen/page_fns.py, and the server calls them
 // with js_call (JSON-encoded arguments), so no JS is built from strings
 import { clean } from '../lib/dom.js';

@@ -254,7 +254,7 @@ The invariants of the rows marked (below), one a line:
 |---|---|---|
 | `features/action/` (actions.js, input.js, navigation.js runs) | `action` | AC1–AC5 (below) |
 | `features/action/{pointer,typing,result}.js` (actions.js drivers) | the input sub-actions' drivers: `aimPoint`/`clickAt`/`wheel` (mouse through the debugger), `aimTyping`/`aimKey`/`typeText`/`pressKey` (keys), `settled`/`domResult` (an input's answer, the DOM fallback's as one) | AC2, AC3, DG1, DG2 test them through `action` |
-| `features/read.js`, `features/upload.js` (read.js) | `readPage`, `findInPage`, `getPageText`, `waitFor`, `uploadFiles` | **RD1** shadow-root matches counted where the input was found (r5); **RD2** page text paging/offset texts as BASE |
+| `features/read.js`, `features/upload.js` (read.js) | `readPage`, `findInPage`, `getPageText`, `waitFor`, `uploadFiles` | **RD1** shadow-root matches counted where the input was found (r5); **RD2** page text pages: `maxChars` (clamped into the contract's range) of the text from `offset` (at least 0), `more` = the characters after them, so the pages put together are the whole text; an `offset` past the end gives an empty page, no error |
 | `features/capture.js` | `screenshot` | CP1, CP2 (below) |
 | `features/script.js` | `runScript`, `getScriptInfo` | SC1–SC4 (below) |
 | `features/download.js` | `download` | **DL1** one budget for find + fetch; in page mode only the page script's own timeout times the download out, any other on its way (an attach, a host check) falls back to extension mode with what is left; **DL2** size cap from contract both modes, a body read only up to it and an HTTP error's text only as far as the start it quotes (page mode through page-src `lib/body.js`, the worker's reader's rule); blob: refused in extension mode only (as BASE: page mode still fetches blob: URLs the page made) |
@@ -269,9 +269,14 @@ The invariants of the rows marked (below), one a line:
 
 `features/action/`:
 - **AC1** every BASE validation row fires before any chrome call (the table below)
-- **AC2** channel choice table unchanged (cdp / cdp hidden / dom hidden / dom unavailable; modes verbatim)
+- **AC2** the channel, and the `mode` the result names it by. A tab that paints: real CDP input, no `mode`. A hidden tab:
+  click and scroll as DOM events, `dom-fallback (tab hidden)`; keys and text by CDP, `cdp (tab hidden)`; a click with
+  `real=true`, or in visible mode, by CDP, `cdp mouse (tab hidden, real)` or `cdp mouse (visible mode, real)` (so does a
+  scroll in visible mode, with no `mode`). No debugger: all four as DOM events, `dom-fallback (no debugger in this
+  browser)` or `dom-fallback (debugger blocked by another extension's frame)`
 - **AC3** every field in `honors[channel]` changes the page the same way on every channel (parity sweep)
-- **AC4** the focus gate comes from the sub-action trait, at BASE's point (after validation)
+- **AC4** the focus gate comes from the sub-action trait and is checked right after validation, before any chrome call: a
+  bad call answers its validation error, not the gate's
 - **AC5** `reload` in a browser without a debugger goes through `chrome.tabs.reload` and answers as the debugger path does
   (D12, taken in 4.1.0); a tab where another extension's frame blocks the debugger stays refused
 
@@ -431,7 +436,9 @@ the server (§1.2). Host `main()`: umask 077, private run dir or exit 1 with std
 The invariants of the rows marked (below), one a line:
 
 `transport/client.py`:
-- **TR4** never raises for OS/socket errors; flags `retryable`/`extension_alive` as BASE
+- **TR4** never raises for OS/socket errors. `retryable`: true when no host listens; false when the OS or a check refuses the
+  socket or the request; after a host lost mid-call or a timeout, whether the action is safe to resend (TR5).
+  `extension_alive`, on a timeout only: whether the extension answered a ping since
 - **TR5** after a timeout: ping, ≤ `RECOVER_WAIT_S`, resend only `resend: safe` (not `clear=true`) within
   `AFTER_TIMEOUT_S`
 - **TR6** request > 1 MiB refused before connecting
@@ -591,7 +598,7 @@ the Python side BLE001/S110 check it.
 | component (server) | `mcp-server/tests/component/` | `tests/fakes.py`: `FakeExtension` (per-action scripted replies; validates every payload against the contract schema with `additionalProperties: false`; records `(action, payload, wait_s)`), `FakeClock`, `tmp_run_dir` | `py` |
 | integration | `mcp-server/tests/integration/` | host.py as a subprocess with a fake extension on its stdio + the real transport; `server.py` over stdio | `py`, `py39` (host) |
 | real browser | `extension/test/chrome/` | headless Chrome; `chrome-bridge.mjs` runs worker modules with `chrome.debugger` bridged to the real CDP; fixture pages; under `PAGE_COVERAGE=1` page-src's coverage in the pages (`test/harness/page-coverage.mjs`) | `chrome` |
-| smoke | `extension/test/smoke/extension.smoke.mjs` | Chrome for Testing + the unpacked extension (or `EXT_DIR` = the release zip) + real host.py + `transport.client`: ping, getTabs and a page action (`action` click, `getPageText`) on a 127.0.0.1 fixture | `smoke` |
+| smoke | `extension/test/smoke/extension.smoke.mjs` | Chrome for Testing + the unpacked extension (or `EXT_DIR` = the release zip) + real host.py + `transport.client`: ping, getTabs and a page action (`action` click, `getPageText`) on a 127.0.0.1 fixture; `runScript` on a page where a second extension (`other-extension/`) holds frames that block the debugger (C11) | `smoke` |
 | Firefox smoke | `extension/test/firefox/firefox.smoke.mjs` | the runner image's Firefox and geckodriver + the packed add-on + the host install.sh registers | CI job `firefox-smoke` only (not required, `continue-on-error`) |
 | live e2e | `scripts/e2e/` (`e2e.sh` + `site/`) | the owner's personal profile, background tab, manual | once per release (docs/releasing.md) |
 
@@ -618,7 +625,9 @@ order), mutating chrome calls in order}`; sources: the 83 `browser_action` scena
 ≥ 3 per action (happy, failure, odd input), every BASE dispatch guard. Comparison: byte-equal results and
 texts; equal mutating call sequences (tabs.update/create/remove/reload, debugger attach/detach/Input.*, scripting); reads and
 virtual elapsed time compared only where a scenario says `timing: exact`. A golden changes only with an owner-approved entry in
-`tests/golden/CHANGES.md` (the release workflow refuses to publish while a row there still says pending), and a case a
+`tests/golden/CHANGES.md`: CI wants the changed golden's file name in an added or changed row, and the release workflow
+refuses to publish unless every row's Approved cell says approved in the words `scripts/check_signoff.py` knows (how a
+delegated sign-off counts: `docs/releasing.md`). A case a
 row names replays as the new form written for it (`NEW_FORM` in `dispatch-goldens.test.mjs` and
 `test_tool_goldens.py`), never as anything else.
 
@@ -650,7 +659,7 @@ hidden + visible duplicates, `fetch().json()` on an HTML page that must run once
 1. Take one module row; for each invariant ID write one test titled `[ID] <behaviour>` at the layer the row's harness names.
 2. Use only the APIs in that row, the harnesses in §4.1 and the contract (import constants from the generated modules; never
    restate a number). 3. Behaviour that agents see is covered by goldens — add a golden only for new paths, recorded on BASE when
-   BASE has the path. 4. Run the module's mutants (§4.7) and confirm each dies. 5. Never: sleep, real sockets outside integration,
+   BASE has the path, else by hand (CLAUDE.md, "Goldens for a new action or tool"). 4. Run the module's mutants (§4.7) and confirm each dies. 5. Never: sleep, real sockets outside integration,
    module-global patches, source parsing, a test that passes with the code deleted (each new test is run once against a stub
    that returns nothing, and must fail).
 

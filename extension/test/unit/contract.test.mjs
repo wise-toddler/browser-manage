@@ -398,7 +398,7 @@ await check('[CT7] each handler annotates its payload with its own action\'s gen
   const registry = readFileSync(join(ROOT, 'extension/src/registry.js'), 'utf8');
   assert.match(registry, /@typedef \{\{ \[A in keyof Payloads\]: \(payload: Payloads\[A\], ctx: Ctx\) => unknown \}\} Handlers/);
   const fns = handlerFunctions(registry), files = featureFiles(registry);
-  assert.deepStrictEqual(Object.keys(fns), Object.keys(actions), 'the handler table names other actions than the contract');
+  assert.deepStrictEqual(Object.keys(fns).sort(), Object.keys(actions).sort(), 'the handler table names other actions than the contract');
   const wrong = [];
   for (const [action, fn] of Object.entries(fns)) {
     if (!fn) continue;
@@ -501,6 +501,8 @@ await check('[CT2] a contract file that is not JSON is refused, naming the file'
   } finally { restore(WORK, CLEAN); }
 });
 await contractCase('[CT2] the unchanged contract, rewritten, is accepted', () => undefined, true);
+await contractCase('[CT2] a rule the generator doesn\'t know is refused, naming the three edits it needs',
+  only('rules', t => { t.newRule = 1; }), ['newRule', 'RULE_KEYS', 'RULE_CHECKS', 'PY_SHAPES']);
 await contractCase(`[CT2] an action without a budget is refused, naming it (${inPageAction})`,
   only('actions', t => { delete t[inPageAction].budget; }), [inPageAction, 'budget']);
 await contractCase(`[CT2] an action without a reply spec is refused, naming it (${inPageAction})`,

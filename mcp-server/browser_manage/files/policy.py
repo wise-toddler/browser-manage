@@ -16,7 +16,7 @@ XDG_VARS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_D
 FOLDER_FLAGS = os.O_DIRECTORY | os.O_CLOEXEC | (getattr(os, "O_SEARCH", 0) or getattr(os, "O_PATH", 0) or os.O_RDONLY)
 # Where an interpreter loads code by itself: a .pth file in a site dir runs in every Python that starts, and a module in
 # site-packages or node_modules runs once imported, and a .pyc in __pycache__ (an unchecked-hash one, PEP 552) runs
-# when its module is imported, its source never compared. Page bytes written there would become code (rescore 5 B3);
+# when its module is imported, its source never compared. Page bytes written there would become code;
 # one policy, so reads are refused there too. A .pth anywhere else runs nothing (and is often a PyTorch checkpoint):
 # only the folders are refused. Compared case-folded (macOS volumes are case-insensitive)
 CODE_DIRS = ("site-packages", "dist-packages", "node_modules", "__pycache__")

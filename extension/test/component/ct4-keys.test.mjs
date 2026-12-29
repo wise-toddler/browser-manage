@@ -3,7 +3,7 @@
 // rewrite's worker and dispatch with its payload wrapped in a Proxy that records which keys the extension reads; the
 // keys read must be among the action's declared payload keys in the contract (contract/actions.json through the
 // generated src/gen/contract.js). An unknown action declares none. The server side of CT4 (FakeExtension refuses an
-// undeclared key) is WS5's.
+// undeclared key) is the server's.
 // The sweep is only as good as its paths, so it also checks the Proxy changes nothing (every result still equals its
 // golden, the CHANGES.md rows aside: dispatch-goldens.test.mjs checks their form) and that every action that declares
 // payload keys had some read recorded. What it can't see: reads of a copy (`{...p}`: browser_action's normalized `q`,

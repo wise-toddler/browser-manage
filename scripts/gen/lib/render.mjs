@@ -437,7 +437,7 @@ function pyAskProtocols(p) {
 }
 
 /**
- * The typed boundary (WS-D binds it): Protocols whose overloaded __call__ gives each action its payload TypedDict (Ask,
+ * The typed boundary: Protocols whose overloaded __call__ gives each action its payload TypedDict (Ask,
  * AskRaw) or reply TypedDict (ReplyFields); generic in what the layers above shared/ own (the context, Failed, Reply)
  * @param {Prepared} p
  * @returns {string[]}

@@ -61,7 +61,7 @@ export async function trackingData() {
   return { tracking: store.tabTracking || {}, decisions: store.decisionLog || [] };
 }
 
-// The script allowlist is written only here (spec PU4), never by an action the MCP side can reach. Unset means the
+// The script allowlist is written only here (PU4), never by an action the MCP side can reach. Unset means the
 // default (every site), the one the worker applies too; a stored value that isn't a list (corrupted) allows nothing in
 // the worker (hostAllowed), so it reads as empty here as well
 /**

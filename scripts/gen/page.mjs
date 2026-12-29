@@ -1,7 +1,7 @@
 // @ts-check
 // Writes the in-page functions from extension/page-src (dev-only, plain node, no dependencies):
 //   extension/src/gen/page.js (the extension's: page-src/*.js) and mcp-server/browser_manage/gen/page_fns.py (the
-//   server's: page-src/server/*.js, their sources as strings and js_call to call one, spec D7); and
+//   server's: page-src/server/*.js, their sources as strings and js_call to call one, D7); and
 //   extension/src/gen/keys.js, page-src/lib/input-keys.js's KEYS as a module of its own: the key tables page code has
 //   copied in (the DOM path) are the ones core/keys.js reads (the CDP path), written once.
 // Usage: node scripts/gen/page.mjs [--check]
@@ -378,7 +378,7 @@ function renderPy(fns) {
   ]);
   return [
     ...PY_HEADER,
-    '"""In-page functions the server runs in a tab through runScript (spec D7): their sources, called with js_call."""',
+    '"""In-page functions the server runs in a tab through runScript (D7): their sources, called with js_call."""',
     '',
     '# Python 3.9-safe, stdlib only. Each source carries the page-src/lib helpers it uses (as in src/gen/page.js)',
     'from __future__ import annotations',

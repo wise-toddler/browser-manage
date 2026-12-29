@@ -1,6 +1,6 @@
 // Run: node extension/test/component/features-session.test.mjs
 // What features leave in a tab's debugger session, and in what order they send through it, through dispatch on
-// FakeChrome (BASE's cdp.test.mjs and actions.test.mjs cases the other component tests don't hold). Pins stay
+// FakeChrome (3.5.0's debugger and action cases the other component tests don't hold). Pins stay
 // balanced under concurrent calls: two capture starts at once pin once, a visible-mode off sent right after an on wins,
 // a pin needs an owner. Visible mode stopped with a dialog open undoes the session side and leaves the blocked page
 // alone (V2), and the session ending while it starts is a failure (V1). A timed-out run_script that is still running

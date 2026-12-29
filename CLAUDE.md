@@ -72,8 +72,8 @@ browser-manage/
 ### Adding New Features
 1. **An extension action**: its entry in `contract/actions.json` (`source`, `inPage`, `resend`, `focus`, `budget`,
    `worstCase`, `payload`, `reply`); a number both sides use goes in `contract/limits.json`, a shared rule in
-   `rules.json`. `scripts/gen/all` regenerates `extension/src/gen/contract.js`, `browser_manage/shared/contract.py` (the
-   data; the host copies it), `browser_manage/gen/contract_types.py` (the server's payload/reply TypedDicts) and the
+   `rules.json` (a new rule: the generator names the edits it needs). `scripts/gen/all` regenerates
+   `extension/src/gen/contract.js`, `browser_manage/shared/contract.py` (the data; the host copies it), `browser_manage/gen/contract_types.py` (the server's payload/reply TypedDicts) and the
    host copies (`scripts/test.sh lint` fails while one is stale). Then the handler `(payload, ctx) → data |
    fail(message, fields)` in its area's module under `extension/src/features/`, listed in `HANDLERS` (`src/registry.js`,
    which throws at import while the contract and the handlers disagree). Dispatch applies the traits, so a handler
@@ -102,9 +102,26 @@ browser-manage/
    `extension/test/component` (FakeChrome, through `dispatch`, on the virtual clock), `extension/test/chrome` (headless
    Chrome), `extension/test/smoke`; `mcp-server/tests/unit`, `component` (`FakeExtension` + `FakeClock` through
    `run_tool`), `integration` (the real host and sockets). No sleeps, no patched project module globals, no reading
-   source text outside the layout and contract checks. What an agent sees is pinned by the goldens (recorded on 3.5.0): a change to one needs a row in
-   `mcp-server/tests/golden/CHANGES.md` the owner approved. A behaviour worth guarding gets a mutant in
-   `scripts/mutants.json` that its test kills (`python3 scripts/mutate.py --only <id>`).
+   source text outside the layout and contract checks. What an agent sees is pinned by the goldens (recorded on BASE, i.e.
+   3.5.0, the release before the 4.0 rewrite): a change to one needs a row in `mcp-server/tests/golden/CHANGES.md`, naming
+   its file, the owner approved. A behaviour worth guarding gets a mutant in `scripts/mutants.json` that its test kills (`python3 scripts/mutate.py --only <id>`).
+   **Goldens for a new action or tool**: BASE has neither, so its goldens are written by hand: a case without `expect`,
+   replayed, the printed answer read against what it should be, then pasted in as `expect`. An action needs at least
+   three (happy, failure, odd input) in `extension/test/golden/<action>.json`, each a call and FakeChrome's `world`; a tool at
+   least one in `mcp-server/tests/golden/tools/<tool>.json`, with the extension's `replies`. New files need no CHANGES.md row.
+   For an action `countTabs` and a tool `browser_count_tabs`, starting from a copied case (`ping.json`,
+   `browser_reload_extension.json`) with its `expect` taken out:
+   ```
+   # case.json: the one case {"name": "one tab", "source": "4.2.0", "action": "countTabs", "payload": {}, "ctx", "world"}
+   node extension/test/harness/golden.mjs --run case.json --module extension/test/component/dispatch-golden-entry.mjs
+   #   {"result":{"count":1},"then":[],"calls":[],"elapsedMs":0}      -> expect: result, calls, elapsedMs
+   cd mcp-server   # N: the case's place among golden.load_cases() (the tools' files by name, each one's cases in order)
+   TZ=UTC uv run --locked python3 tests/component/test_tool_goldens.py --case N
+   #   {"content": ["{\"count\": 3}"], "is_error": false, "calls": [["countTabs", {}, 10]], ...}   -> expect: these three
+   ```
+   A new **listed** tool also changes the unknown-tool text ("--tools lists all 25"), so four tool goldens: a CHANGES.md row,
+   the count in `one_more_listed` (`test_tool_goldens.py`) and in `check_tools_list` (`test_app.py`), and the tool's name in
+   `LISTED` (`tests/integration/test_protocol.py`).
 4. Run `scripts/test.sh` (all checks; or `scripts/test.sh lint|js|chrome|smoke|py|py39`). CI calls the same targets on
    every PR and push to main, and test files are found by glob, so a new one runs in CI by itself; `scripts/gen/all`
    adds it to README's test table. Note the change under "Unreleased" in CHANGELOG.md. Releases bump only

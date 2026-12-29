@@ -18,8 +18,8 @@ import { check, finish } from './core-kit.mjs';
 
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 
-// The modules WS1 delivers (architecture.md §2.1 L0–L2): the layout is not empty, so the checks below check something
-const WS1_MODULES = [
+// The modules of L0–L2 (architecture.md §2.1): the layout is not empty, so the checks below check something
+const LOWER_MODULES = [
   'core/errors.js', 'core/async.js', 'core/numbers.js', 'core/urls.js', 'core/keys.js', 'core/classifier.js', 'core/allowlist.js',
   'core/diff.js', 'platform/cdp.js', 'platform/scripting.js', 'platform/tabs.js', 'platform/store.js', 'services/loader.js',
   'services/observe.js', 'services/paint.js', 'services/visible.js', 'services/viewport.js', 'services/dialog.js',
@@ -102,7 +102,7 @@ function violations(tree) {
       const target = posix.normalize(posix.join(posix.dirname(rel), spec));
       if (target.startsWith('..')) { out.push(`${rel} imports ${spec}, outside src/`); continue; }
       if (!(target in tree)) { out.push(`${rel} imports ${spec}, which does not exist`); continue; }
-      // BASE's generated page.js stands in for gen/page.js (WS3's) only until that exists
+      // BASE's generated page.js stands in for gen/page.js only until that exists
       const tl = target === 'page.js' && !('gen/page.js' in tree) ? 0 : layerOf(target);
       if (tl === null) { out.push(`${rel} imports ${target}, a module outside the layout (BASE's, deleted at the swap)`); continue; }
       if (tl > layer) out.push(`${rel} (L${layer}) imports ${target} (L${tl}): only its own layer or lower`);
@@ -209,7 +209,7 @@ const tree = readTree();
 const layout = Object.keys(tree).filter(rel => layerOf(rel) !== null).sort();
 
 await check('[layers] every L0–L2 module of the spec exists', () => {
-  const missing = WS1_MODULES.filter(rel => !(rel in tree));
+  const missing = LOWER_MODULES.filter(rel => !(rel in tree));
   assert.deepStrictEqual(missing, []);
 });
 

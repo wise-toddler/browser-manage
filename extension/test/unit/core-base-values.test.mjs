@@ -1,5 +1,5 @@
 // Run: node extension/test/unit/core-base-values.test.mjs
-// The values BASE's shared.js exported and shared.test.mjs pinned, now held only by the contract's rules.json: asserted
+// The values the extension shared with its page code at 3.5.0 (BASE), now held only by the contract's rules.json: asserted
 // as BASE's literals against core/classifier.js and core/allowlist.js (contract.test.mjs compared them with BASE's
 // modules while those existed, and skips that once they are gone). The new-tab URLs Close Duplicates closes, the 15
 // memory-hog patterns, the script allowlist default (every site, frozen), the duplicate rule (the exact full URL, query
