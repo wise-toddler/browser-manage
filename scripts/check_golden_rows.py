@@ -4,7 +4,8 @@
 # Usage: python3 scripts/check_golden_rows.py <base commit>
 # The replays compare the code with the golden files as they are, so editing both together passes them; this asks for
 # the row that tells the owner, with the golden's file name in it (a row only spaced anew is no changed row). A new
-# golden file changes nothing an agent saw, so it needs none. Exit 0 when fine, 1 when a row is missing, 2 when git can't tell
+# golden file changes nothing an agent saw, so it needs none. Exit 0 when fine, 1 when a row is missing, 2 when git
+# can't tell
 # Only the replay goldens (GOLDENS), not tools_list.golden.json: it holds the tools' descriptions, not their output, and
 # an edit there is reviewed in README's tool table
 import os
