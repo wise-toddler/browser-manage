@@ -173,13 +173,22 @@ await check('[R7-J-5] a handle named like an Object.prototype key (`constructor`
 });
 
 await check('[ST3] corrupt stored handles read as none, and the next bind writes good ones', async () => {
-  for (const corrupt of [null, 'x', [], { work: null }]) {
+  for (const corrupt of [null, 'x', []]) {
     await fake.chrome.storage.local.set({ tabHandles: corrupt });
     assert.deepStrictEqual(await list(), [], text(corrupt));
     const r = await call('tabHandle', { name: 'work', tabId: 5 });
     assert.strictEqual(r.tab_id, 5, `${text(corrupt)}: ${text(r)}`);
     assert.deepStrictEqual(Object.keys(fake.state.storage.local.tabHandles), ['work']);
   }
+});
+
+await check('[ST3] one corrupt handle is dropped alone: the others read as they were, and the next bind keeps them', async () => {
+  const good = handle('good', { tabId: 7, lastUrl: SITE7, url: SITE7, match: 'site7.example.com/page' });
+  await fake.chrome.storage.local.set({ tabHandles: { bad: null, good, worse: 'x' } });
+  assert.deepStrictEqual((await list()).map(h => h.name), ['good']);
+  assert.strictEqual((await call('resolveTab', { name: 'good' })).tabId, 7);
+  assert.strictEqual((await call('tabHandle', { name: 'work', tabId: 5 })).tab_id, 5);
+  assert.deepStrictEqual(Object.keys(fake.state.storage.local.tabHandles).sort(), ['good', 'work']);
 });
 
 finish('features-handles.test');
