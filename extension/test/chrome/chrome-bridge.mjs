@@ -12,7 +12,7 @@
 //   'present' (chrome.debugger attaches its own CDP session to the page: detach drops it, so emulation and screencasts
 //   end as with the real API), 'none' (no chrome.debugger at all) or 'foreign' (attach refused as for a tab holding
 //   another extension's frame). scripting.executeScript evaluates in the page (ISOLATED: an isolated world of its
-//   own). tabs.get reads url, title and status off the live page (a navigation tabs.update started reads 'loading'
+//   own, with allFrames one per frame of the page's own process, an answer each; MAIN reaches the top frame only). tabs.get reads url, title and status off the live page (a navigation tabs.update started reads 'loading'
 //   until its page is ready, as Chrome's tab status does). realFetch: the worker's fetch is node's (it reaches the
 //   test's local servers) instead of FakeChrome's offline one. .cdpLog lists the CDP methods the extension sent,
 //   .focusCalls() every tabs.update({active}) / windows.update({focused}) and focus-taking CDP method.
@@ -274,12 +274,16 @@ function bridgeScripting(fake, cdp, pageOf) {
     const page = pageOf(opts.target?.tabId);
     await executeScript({ ...opts, func: { name: opts.func?.name } }).catch(() => {}); // logged as FakeChrome logs it
     const params = { expression: `(${opts.func})(...${JSON.stringify(opts.args ?? [])})`, returnByValue: true, awaitPromise: true };
-    if ((opts.world ?? 'ISOLATED') !== 'MAIN') {
-      const w = await cdp.send('Page.createIsolatedWorld', { frameId: page.targetId, worldName: 'bm-isolated' }, page.sessionId);
-      params.contextId = w.executionContextId;
-    }
-    const r = await cdp.send('Runtime.evaluate', params, page.sessionId);
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
-    return [{ frameId: 0, result: r.result.value }];
+    const isolated = (opts.world ?? 'ISOLATED') !== 'MAIN';
+    const inFrame = async (id, frameId) => {
+      const w = isolated && await cdp.send('Page.createIsolatedWorld', { frameId: id, worldName: 'bm-isolated' }, page.sessionId);
+      const r = await cdp.send('Runtime.evaluate', { ...params, ...(w && { contextId: w.executionContextId }) }, page.sessionId);
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+      return { frameId, result: r.result.value };
+    };
+    if (!isolated || !opts.target.allFrames) return [await inFrame(page.targetId, 0)];
+    const { frameTree } = await cdp.send('Page.getFrameTree', {}, page.sessionId);
+    const idsOf = t => [t.frame.id, ...(t.childFrames ?? []).flatMap(idsOf)];
+    return Promise.all(idsOf(frameTree).map(inFrame));
   };
 }

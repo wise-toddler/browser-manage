@@ -732,6 +732,10 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M94 | routing: a prefix also matches a longer host (M94a), a host rule a look-alike without the dot (M94b), a prefix ending in the host's slash misses the bare address (M94c) | M95 | routing: a part of a profile id is enough for a target |
 | M96 | routing: a routing.toml others can write is used (M96); an empty one counts as rules (M96b) | M97 | open_tabs: a routed call opens the resolved targets although another names no profile |
 | M98 | app: the guidance goes out uncapped | M99 | open_tabs: a routed failure after tabs opened keeps `retryable: true` |
+| M120 | cdp: only the top frame's count of other extensions' frames (M120a), or its dropped ids (M120b), is read | M121 | cdp: the ownership check of the attach after a drop gets a `CDP_MS` of its own |
+| M122 | viewport: a failed set's cleanup steps get a command's whole budget | M123 | page: another extension's `embed` or `object` is no foreign frame |
+| M124 | page: a climb takes `document.host`, a form of that name, for a shadow host | M125 | download: the page's capped reader reads past its cap (M125a); an error text's chunks are decoded one by one, in the page (M125b) or the worker (M125c) |
+| M126 | worker: a page whose URL holds the extension's origin runs as the popup | | |
 
 `scripts/mutants.json` holds each row's entries (`M3a`, `M3b`…: several mutations of one row) and the mutants removed as
 equivalent, with the reason. A new mutant takes the next free number (M100); IDs never reuse an invariant's (C1, C2…).

@@ -223,6 +223,23 @@ await check('[R9-J4] [VP1] ending the emulation turns touch off even when cleari
   }
 });
 
+await check('[VP1] a failed first set\'s cleanup is bounded: a step that hangs holds the answer 2s, not a command\'s whole budget', async () => {
+  const cdp = await import('../../src/platform/cdp.js');
+  await cdp.pin(7, 'capture');
+  world.cdp['Emulation.clearDeviceMetricsOverride'] = { $hang: true };
+  world.page.measure = { $throw: 'Error: Execution context was destroyed.' };
+  const t0 = Date.now();
+  try {
+    assert.match(String(wire(await viewport.setViewport(7, { width: 390, height: 844 })).error), /destroyed/);
+    const took = Date.now() - t0;
+    assert.ok(took >= 2000 && took < 2500, `took ${took}ms`);
+  } finally {
+    delete world.page.measure;
+    delete world.cdp['Emulation.clearDeviceMetricsOverride'];
+    cdp.unpin(7, 'capture');
+  }
+});
+
 await check('viewport: a viewport out of bounds is refused before any CDP call', async () => {
   const i = fake.log.length;
   const r = wire(await viewport.setViewport(10, { width: 40000, height: 600 }));

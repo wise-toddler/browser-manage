@@ -225,6 +225,25 @@ await check('[R7-J-md9] extension mode: an HTTP error\'s text body is read only 
   }
 });
 
+await check('[R7-J-md9] an error text split inside a character across chunks is quoted whole, by the worker\'s reader and the '
+  + 'page\'s', async () => {
+  const { textStart } = await import('../../page-src/lib/body.js');
+  const url = 'https://files.example/split.html';
+  const bytes = new TextEncoder().encode('caf\u00e9 ferm\u00e9');
+  const split = () => [bytes.slice(0, 4), bytes.slice(4)]; // inside the first \u00e9
+  world.page = PAGE_FAILS;
+  let restore = streamFetch(url, split(), { 'content-type': 'text/plain; charset=utf-8' }, 404);
+  try {
+    assert.strictEqual((await call('download', { tabId: 9, url })).bodyStart, 'caf\u00e9 ferm\u00e9');
+    restore();
+    restore = streamFetch(url, split());
+    assert.strictEqual(await textStart(await fetch(url), 300), 'caf\u00e9 ferm\u00e9');
+  } finally {
+    restore();
+    delete world.page;
+  }
+});
+
 await check('[R7-J-4] [DL2] the page\'s capped reader (page-src/lib/body.js) reads an answer with no body stream as the '
   + 'worker\'s does: its bytes, whole', async () => {
   const { readCapped } = await import('../../page-src/lib/body.js');
