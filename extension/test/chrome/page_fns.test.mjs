@@ -524,6 +524,21 @@ try {
       await page.eval('document.getElementById("shed").remove(); 1');
     }
   });
+  await check('[CP2] a crop box measured in a page nothing was saved in (it just replaced another) saves its scrolls first, and '
+    + 'one saved before is kept', async () => {
+    await page.eval(`document.body.insertAdjacentHTML('beforeend', '<div id="np" style="height:100px;overflow:auto">'
+      + '<div style="height:3000px"></div><div id="npt" style="height:20px">x</div></div>'); delete window.__bmScroll; 1`);
+    const top = () => page.eval('document.getElementById("np").scrollTop');
+    try {
+      await call('cropBox', '#npt', null, true);
+      assert.ok(await top() > 1000, 'the crop scrolled nothing');
+      await call('cropBox', '#npt', null, true);
+      await call('restoreScroll');
+      assert.strictEqual(await top(), 0);
+    } finally {
+      await page.eval('document.getElementById("np").remove(); scrollTo(0, 0); 1');
+    }
+  });
   await check('[R9-S-1] [PS1] text in a form whose field is named parentElement: markByText (click text=, download text=) marks '
     + 'the text, or its pointer-cursor box, and ends', async () => {
     await page.eval(`document.body.insertAdjacentHTML('beforeend', '<div id="tf"><form><input name="parentElement"><p id="tp">Plain clobber</p>'

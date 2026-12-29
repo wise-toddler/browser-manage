@@ -281,8 +281,12 @@ async function captureOnScreen(cmd, shot) {
 async function captureOffscreen(tabId, cmd, shot, tileY) {
   let out, restored;
   try {
-    // Saved in each take: a page that replaced the one before it has scroll positions of its own
+    // Saved in each take: a page that replaced the one before it has scroll positions of its own. Put back first: the
+    // take before may have scrolled the new page already (cropBox saved them then)
+    let again = false;
     out = await acrossReloads(tabId, cmd, async c => {
+      if (again) await c('Runtime.evaluate', { expression: pageCall(restoreScroll) });
+      again = true;
       await c('Runtime.evaluate', { expression: pageCall(saveScroll) });
       return offscreenShot(c, shot, tileY);
     });
