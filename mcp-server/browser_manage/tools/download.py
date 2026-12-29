@@ -32,6 +32,8 @@ EXT_MAX = 16
 # Not allowed in a file name made from a server's or URL's name (path separators, Windows-reserved, control chars, and
 # bidi controls, which can make "invoice<RLO>fdp.exe" display as "invoiceexe.pdf"; surrogates, which UTF-8 can't hold)
 UNSAFE_CHARS = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]')
+# Dots and spaces a name may not start with, in any mix (". .report.pdf")
+LEADING_DOTS = re.compile(r"^[.\s]+")
 STAR_RE = re.compile(r"(?:^|;)\s*filename\*\s*=\s*([^;]+)", re.I)
 PLAIN_RE = re.compile(r'(?:^|;)\s*filename\s*=\s*("(?:[^"\\]|\\.)*"|[^;]*)', re.I)
 # The built-in table only: every machine picks the same extension (system mime.types files differ)
@@ -85,7 +87,7 @@ def disposition_name(header: str | None) -> str | None:
 def safe_name(name: str | None) -> str:
     """name as a safe file name: last path part, unsafe chars as _, no leading dot, at most NAME_MAX chars and bytes."""
     base = re.split(r"[/\\]", name or "")[-1]
-    base = UNSAFE_CHARS.sub("_", base).strip().lstrip(".").strip()
+    base = LEADING_DOTS.sub("", UNSAFE_CHARS.sub("_", base)).rstrip()
     if len(base) > NAME_MAX or len(base.encode()) > NAME_MAX_BYTES:
         stem, ext = os.path.splitext(base)
         ext = ext if len(ext) <= EXT_MAX else ""

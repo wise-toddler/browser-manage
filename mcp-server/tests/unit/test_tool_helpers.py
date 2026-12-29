@@ -42,7 +42,8 @@ def check_disposition_name() -> None:
 
 def check_safe_name() -> None:
     """Unsafe names: last path part, no leading dot, unsafe and bidi chars as _, trimmed, at most 120 chars and 255 UTF-8 bytes."""
-    unsafe = [("../../.ssh/authorized_keys", "authorized_keys"), (".bashrc", "bashrc"), ("..", ""), ("C:\\Windows\\evil.exe", "evil.exe"),
+    unsafe = [("../../.ssh/authorized_keys", "authorized_keys"), (".bashrc", "bashrc"), ("..", ""),
+              (". .report.pdf", "report.pdf"), (" . \u00a0.. x.txt ", "x.txt"), (". . ", ""), ("C:\\Windows\\evil.exe", "evil.exe"),
               ('a:b*?"<>|.pdf', "a_b______.pdf"), ("tab\there\x00.pdf", "tab_here_.pdf"), ("  spaced.pdf ", "spaced.pdf"),
               ("x" * 200 + ".pdf", "x" * 116 + ".pdf"), ("invoice\u202efdp.exe", "invoice_fdp.exe"),
               ("a\u2066b\u2069\u200f\u061c.txt", "a_b___.txt"),
