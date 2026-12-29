@@ -741,6 +741,11 @@ mutants (M19, M20) on every push; the release workflow runs every mutant before 
 | M94 | routing: a prefix also matches a longer host (M94a), a host rule a look-alike without the dot (M94b), a prefix ending in the host's slash misses the bare address (M94c) | M95 | routing: a part of a profile id is enough for a target |
 | M96 | routing: a routing.toml others can write is used (M96); an empty one counts as rules (M96b) | M97 | open_tabs: a routed call opens the resolved targets although another names no profile |
 | M98 | app: the guidance goes out uncapped | M99 | open_tabs: a routed failure after tabs opened keeps `retryable: true` |
+| M110 | args: a NaN or too big number reaches the handler | M111 | wire: NaN and Infinity go out as Python writes them |
+| M112 | run_script: half an emoji fails an `out_path` write | M113 | read_network: half an emoji fails an `out_path` write |
+| M114 | sheets: a failed step's removed frames go unsaid | M115 | bm: a title's line breaks and bidi controls reach the terminal |
+| M116 | download: only the dots at a name's start are dropped | M117 | store: reading a folder leaves its descriptor open |
+| M118 | profiles: a profile gone for long is said to have been connected | M119 | host: an exiting host leaves its names entry's old date |
 | M120 | cdp: only the top frame's count of other extensions' frames (M120a), or its dropped ids (M120b), is read | M121 | cdp: the ownership check of the attach after a drop gets a `CDP_MS` of its own |
 | M122 | viewport: a failed set's cleanup steps get a command's whole budget | M123 | page: another extension's `embed` or `object` is no foreign frame |
 | M124 | page: a climb takes `document.host`, a form of that name, for a shadow host | M125 | download: the page's capped reader reads past its cap (M125a); an error text's chunks are decoded one by one, in the page (M125b) or the worker (M125c) |

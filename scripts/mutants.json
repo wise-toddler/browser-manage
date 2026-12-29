@@ -1053,7 +1053,7 @@
    "id": "M45",
    "row": "results: a lone surrogate reaches the MCP writer",
    "file": "mcp-server/browser_manage/core/results.py",
-   "find": "text=s.encode(\"utf-16-le\", \"surrogatepass\").decode(\"utf-16-le\", \"replace\"))",
+   "find": "text=whole_text(s))",
    "replace": "text=s)",
    "target": "py",
    "tests": [
@@ -1666,6 +1666,117 @@
    "target": "py",
    "tests": [
     "mcp-server/tests/component/test_routed_tabs.py"
+   ]
+  },
+  {
+   "id": "M110",
+   "row": "arguments: a NaN or too big number reaches the handler",
+   "file": "mcp-server/browser_manage/tools/pipeline.py",
+   "find": "if (why := non_finite(args, entry.tool.input_schema, \"\")):",
+   "replace": "if (why := \"\"):",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_pipeline.py"
+   ]
+  },
+  {
+   "id": "M111",
+   "row": "wire: NaN and Infinity go out as Python writes them",
+   "file": "mcp-server/browser_manage/shared/wire.py",
+   "find": "json.dumps(value, allow_nan=False)",
+   "replace": "json.dumps(value)",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_shared.py",
+    "mcp-server/tests/unit/test_transport.py"
+   ]
+  },
+  {
+   "id": "M112",
+   "row": "run_script: half an emoji fails an out_path write",
+   "file": "mcp-server/browser_manage/tools/script.py",
+   "find": "return whole_text(value if",
+   "replace": "return str(value if",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tools.py"
+   ]
+  },
+  {
+   "id": "M113",
+   "row": "read_network: half an emoji fails an out_path write",
+   "file": "mcp-server/browser_manage/tools/debug.py",
+   "find": "whole_text(body).encode(\"utf-8\")",
+   "replace": "body.encode(\"utf-8\")",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tools.py"
+   ]
+  },
+  {
+   "id": "M114",
+   "row": "sheets: a failed step's removed frames go unsaid",
+   "file": "mcp-server/browser_manage/tools/sheets.py",
+   "find": "raw = reply.fields if isinstance(reply, ExtFailure) else reply.value",
+   "replace": "raw = None if isinstance(reply, ExtFailure) else reply.value",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_tools.py"
+   ]
+  },
+  {
+   "id": "M115",
+   "row": "bm: a title's line breaks and bidi controls reach the terminal",
+   "file": "mcp-server/browser_manage/cli.py",
+   "find": "c if c.isprintable() else",
+   "replace": "c if c != \"\\x1b\" else",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/component/test_cli.py"
+   ]
+  },
+  {
+   "id": "M116",
+   "row": "download: only the dots at a name's start are dropped",
+   "file": "mcp-server/browser_manage/tools/download.py",
+   "find": "r\"^[.\\s]+\"",
+   "replace": "r\"^[.]+\"",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_tool_helpers.py"
+   ]
+  },
+  {
+   "id": "M117",
+   "row": "store: reading a folder leaves its descriptor open",
+   "file": "mcp-server/browser_manage/files/store.py",
+   "find": "    finally:\n        os.close(fd)\n    if len(data) > max_bytes:",
+   "replace": "    finally:\n        pass\n    if len(data) > max_bytes:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_store.py"
+   ]
+  },
+  {
+   "id": "M118",
+   "row": "profiles: a profile gone for long is said to have been connected",
+   "file": "mcp-server/browser_manage/transport/profiles.py",
+   "find": "if not 0 <= age < STALE_ENTRY_S:",
+   "replace": "if len(gone) != 1:",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_transport.py"
+   ]
+  },
+  {
+   "id": "M119",
+   "row": "host: an exiting host leaves its names entry's old date",
+   "file": "native-host/bm_host/host.py",
+   "find": "self.known.left(runtime.entry_key(*self.identity), self.now())",
+   "replace": "pass",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_host_names.py"
    ]
   },
   {
