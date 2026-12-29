@@ -135,6 +135,9 @@ def check_seed_kept_skips_browser_pages() -> None:
 def check_titles_printable() -> None:
     """[D8] `bm tabs` and `bm predictions` print a page's title with every character a terminal could act on replaced, one line a tab."""
     title = "a\x1b]0;pwn\x07\x1b[2J\r\nfake\u202e\x9b\ud83d é \U0001f600"
+    fine = "10\u00a0000\u3000円 \U0001f468\u200d\U0001f469"
+    out, _ = bm(kit.fake(("getTabs", [{**TABS[0], "title": fine}])), "tabs", "edge-x")
+    assert fine in out, ascii(out)
     want = "a�]0;pwn��[2J��fake��� é \U0001f600"
     tabs = [{**TABS[0], "title": title}]
     out, code = bm(kit.fake(("getTabs", tabs)), "tabs", "edge-x")
@@ -143,7 +146,7 @@ def check_titles_printable() -> None:
     out, code = bm(preds, "predictions", "edge-x")
     assert code == 0 and want in out and len(out.splitlines()) == 3, ascii(out)
     out.encode()
-    print("PASS [D8] tabs and predictions: ESC, CSI, line breaks, bidi controls and half an emoji in a title print as U+FFFD")
+    print("PASS [D8] tabs and predictions: ESC, CSI, line breaks, bidi controls and half an emoji in a title print as U+FFFD; other spaces and joined emoji stay")
 
 
 def check_tool_error_exits() -> None:
