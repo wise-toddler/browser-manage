@@ -42,6 +42,8 @@ TITLE_CHARS = 45
 TAB_TITLE_CHARS = 38
 TAB_DOMAIN_CHARS = 33
 PERCENT = 100
+# What a title may not print: control characters (escape sequences), line breaks, bidi controls, lone surrogates
+UNSHOWN = re.compile(r'[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]')
 # The browser's own pages and the web stores (the contract's rule, as the extension's core/urls.js isBrowserPage
 # applies it), and extension pages: never seeded as kept
 BROWSER_PAGE_RE = re.compile(RULES['browserPage']['pattern'])
@@ -147,8 +149,8 @@ def cmd_predictions(ctx: ToolContext, profile: str) -> None:
 
 
 def _shown(title: str) -> str:
-    """A page's title for the terminal: a character that isn't printable (an escape sequence's, a newline) as U+FFFD."""
-    return "".join(c if c.isprintable() else "\ufffd" for c in title)
+    """A page's title for the terminal, each UNSHOWN character as U+FFFD."""
+    return UNSHOWN.sub("\ufffd", title)
 
 
 def _domain(url: str) -> str:

@@ -1728,8 +1728,8 @@
    "id": "M115",
    "row": "bm: a title's line breaks and bidi controls reach the terminal",
    "file": "mcp-server/browser_manage/cli.py",
-   "find": "c if c.isprintable() else",
-   "replace": "c if c != \"\\x1b\" else",
+   "find": "UNSHOWN.sub(\"\\ufffd\", title)",
+   "replace": "title.replace(\"\\x1b\", \"\\ufffd\")",
    "target": "py",
    "tests": [
     "mcp-server/tests/component/test_cli.py"
