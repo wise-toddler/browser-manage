@@ -296,10 +296,34 @@ def check_reply_specs() -> None:
           "echoed as stored)")
 
 
+# dispatch.js adds `loaded` to the object an in-page action answers, when it had to load the tab first: no handler's field
+DISPATCH_FIELD = "loaded"
+
+
+def undeclared(action: str, result: Any) -> list[str]:
+    """The fields of a successful result (of each item, for a list) that its action's reply doesn't declare."""
+    spec = ACTIONS[action]
+    fields = spec["reply"].get("fields")
+    if fields is None:
+        return []
+    known = {*fields, *([DISPATCH_FIELD] if spec["inPage"] is not False else [])}
+    return sorted({k for item in (result if isinstance(result, list) else [result]) if isinstance(item, dict) for k in item if k not in known})
+
+
+def check_reply_fields_declared() -> None:
+    """[CT2] [R8-E-3] every field of a successful result in the extension goldens is declared in its action's contract reply."""
+    got = {(action, k) for _, action, r, _ in ext_results() if action in ACTIONS and not (isinstance(r, dict) and "error" in r) for k in undeclared(action, r)}
+    assert not got, f"reply fields contract/actions.json doesn't declare: {sorted(got)}"
+    # The check itself: an unknown field is seen in an object and in a list's item; `loaded` only from an in-page action
+    assert undeclared("readPage", {"url": "u", "loaded": "x", "tre": ""}) == ["tre"] and undeclared("getTabs", [{"id": 1}, {"titel": "t"}]) == ["titel"]
+    assert undeclared("openTabs", {"loaded": "x"}) == ["loaded"]
+    print("PASS [CT2] [R8-E-3] every field BASE's successful results hold is declared in its action's reply (list items too)")
+
+
 def main() -> None:
     failed = []
     for check in (check_tool_shape, check_calls_in_contract, check_payloads, check_replies_match_calls, check_waits, check_timeout_texts,
-                  check_ext_shape, check_dispatch_guards, check_failure_fields, check_reply_specs):
+                  check_ext_shape, check_dispatch_guards, check_failure_fields, check_reply_specs, check_reply_fields_declared):
         try:
             check()
         except Exception:

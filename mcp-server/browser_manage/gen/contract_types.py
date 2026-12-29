@@ -417,6 +417,15 @@ class ActionReply(TypedDict, total=False):
     expect: dict[str, Any]
     settled_ms: float
     loading: bool
+    accepted: bool
+    dialog: dict[str, Any]
+    visible: bool
+    method: str
+    page: str
+    frames: int
+    ms: int
+    note: str
+    stopped: bool
 
 
 class _ScreenshotPayloadRequired(TypedDict):
@@ -574,8 +583,15 @@ class _GetTabActivityReplyRequired(TypedDict):
 class GetTabActivityReply(_GetTabActivityReplyRequired, total=False):
     """One item of the getTabActivity action's reply (a list)."""
 
-    url: str
+    windowId: int
     title: str
+    url: str
+    groupId: int
+    groupInfo: Optional[dict[str, Any]]
+    active: bool
+    pinned: bool
+    discarded: bool
+    status: str
     created_at: float
     last_visited_at: float
     open_duration_mins: float
@@ -597,8 +613,15 @@ class _GetStaleTabsReplyRequired(TypedDict):
 class GetStaleTabsReply(_GetStaleTabsReplyRequired, total=False):
     """One item of the getStaleTabs action's reply (a list)."""
 
-    url: str
+    windowId: int
     title: str
+    url: str
+    groupId: int
+    groupInfo: Optional[dict[str, Any]]
+    active: bool
+    pinned: bool
+    discarded: bool
+    status: str
     created_at: float
     last_visited_at: float
     open_duration_mins: float
@@ -811,6 +834,7 @@ class UploadFilesReply(TypedDict, total=False):
     changed: dict[str, Any]
     expect: dict[str, Any]
     warning: str
+    target: str
 
 
 class _DebugCapturePayloadRequired(TypedDict):
@@ -966,6 +990,8 @@ class TabHandleReply(TypedDict, total=False):
     warning: str
     handles: list[dict[str, Any]]
     forgotten: bool
+    settled_ms: float
+    painted: bool
 
 
 class _ResolveTabPayloadRequired(TypedDict):
