@@ -4,6 +4,11 @@ One section per release, newest first; the GitHub release notes have the details
 `extension/manifest.json`: a release bumps it and renames "Unreleased" to that version (the release workflow checks
 the tag matches the manifest and the version has a section here).
 
+## Unreleased
+
+- A NaN, infinite or far too big number as an argument is refused at once, naming the argument; it used to reach the
+  browser as invalid JSON, or fail as `OverflowError`.
+
 ## 4.1.0 (2026-12-23)
 
 - `install.sh` registers the host with every browser it finds (Chrome, Chromium, Brave, Edge and their channels, Firefox,

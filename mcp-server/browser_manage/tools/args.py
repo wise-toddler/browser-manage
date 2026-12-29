@@ -7,6 +7,7 @@ import math
 import re
 from typing import Any
 
+from browser_manage.core.numbers import is_finite, is_number
 from browser_manage.core.results import Args
 
 from .registry import REGISTRY, listed
@@ -134,6 +135,25 @@ def coerce(value: Any, prop: dict[str, Any]) -> Any:
     if value is None:
         return value
     return _scalar(value, types)
+
+
+def non_finite(value: Any, prop: Any, where: str) -> str | None:
+    """Why the first number in value (of schema property prop, named where) can't be used: NaN, infinite; or None."""
+    # After the schema check: a value has its property's type, and only declared numbers are looked at (a batch step's
+    # arguments are checked as that step's call)
+    if not isinstance(prop, dict):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"{where} is {json.dumps(value)}, not a finite number"
+    if is_number(value) and not is_finite(value):
+        return f"{where} is an integer too big to use"
+    inner: list[tuple[Any, Any, str]] = []
+    if isinstance(value, list):
+        inner = [(v, prop.get("items"), f"{where}[{i}]") for i, v in enumerate(value)]
+    elif isinstance(value, dict):
+        props = prop.get("properties") or {}
+        inner = [(v, props.get(k), f"{where}.{k}" if where else k) for k, v in value.items()]
+    return next((why for v, p, at in inner if (why := non_finite(v, p, at))), None)
 
 
 def prepare(name: str, args: Args) -> tuple[Args, str | None]:

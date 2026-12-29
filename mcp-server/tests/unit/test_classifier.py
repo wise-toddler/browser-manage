@@ -129,6 +129,8 @@ def check_odd_data() -> None:
     f = tab_features({"url": "https://c.com/"}, {"activationTimestamps": 5, "createdAt": "x", "lastVisitedAt": None, "totalFocusMs": "1",
                                                  "activationCount": [2], "domain": 7}, {}, NOW_MS)
     assert (f["domain"], f["ageMinutes"], f["avgGapMinutes"], f["totalFocusMs"], f["activationCount"]) == ("c.com", 0, 0, 0, 0), f
+    f = tab_features({"url": "https://c.com/"}, {"createdAt": 10**400, "totalFocusMs": -10**400, "activationTimestamps": [0, 10**400, 60000]}, {}, NOW_MS)
+    assert (f["ageMinutes"], f["totalFocusMs"], f["avgGapMinutes"]) == (0, 0, 1.0), f
     f = tab_features({}, {"activationTimestamps": [0, "x", 60000, 180000], "activationCount": 3, "totalFocusMs": 300}, {}, NOW_MS)
     assert (f["avgGapMinutes"], f["maxGapMinutes"], f["avgFocusPerVisit"]) == (1.5, 2, 100), f
     print("PASS odd extension data (non-dict stats or features, non-list timestamps, non-numbers) counts as missing")

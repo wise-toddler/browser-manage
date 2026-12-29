@@ -13,7 +13,7 @@ import jsonschema
 from browser_manage.core.profiles import key
 from browser_manage.core.results import Args, Content, Failed, fail
 
-from .args import prepare, unknown_tool_error
+from .args import non_finite, prepare, unknown_tool_error
 from .context import ToolContext, tab_id_error
 from .handles import resolve_handles
 from .registry import REGISTRY, Entry
@@ -45,6 +45,8 @@ def check(name: str, raw_args: Args, invalid: str = SERVER_INVALID) -> Checked |
         jsonschema.validate(instance=args, schema=entry.tool.input_schema)
     except jsonschema.ValidationError as e:
         return fail(invalid.format(e.message))
+    if (why := non_finite(args, entry.tool.input_schema, "")):
+        return fail(invalid.format(why))
     return Checked(entry, args)
 
 

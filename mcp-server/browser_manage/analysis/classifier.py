@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
+from browser_manage.core.numbers import is_finite
 from browser_manage.shared.contract import RULES
 
 # The classifier needs this many decisions before it predicts, and calls itself confident past HIGH_CONFIDENCE_DECISIONS
@@ -33,7 +34,7 @@ def _num(value: object, default: float = 0) -> float:
     """value when it is a finite number (a bool as 0/1), else default: the extension's stored data is checked."""
     if isinstance(value, bool):
         return int(value)
-    return value if isinstance(value, (int, float)) and math.isfinite(value) else default
+    return value if is_finite(value) else default
 
 
 def _features(decision: Mapping[str, Any]) -> dict[str, Any]:
@@ -140,8 +141,7 @@ def _domain(tab: Mapping[str, Any], tracking: Mapping[str, Any]) -> str:
 def _gaps(tracking: Mapping[str, Any]) -> tuple[float, float]:
     """Average and longest gap between the tab's activations, in minutes (0, 0 with fewer than two)."""
     stamps = tracking.get('activationTimestamps')
-    ts = [t for t in stamps if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)] \
-        if isinstance(stamps, list) else []
+    ts = [t for t in stamps if is_finite(t)] if isinstance(stamps, list) else []
     gaps = [ts[i] - ts[i - 1] for i in range(1, len(ts))] if len(ts) > 1 else []
     return (sum(gaps) / len(gaps) / MS_PER_MINUTE, max(gaps) / MS_PER_MINUTE) if gaps else (0, 0)
 

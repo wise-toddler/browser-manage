@@ -21,13 +21,18 @@ HEADER_BYTES = _HEADER.size
 
 
 def dumps(value: Any) -> bytes:
-    """value as the wire carries it (json.dumps defaults, UTF-8): the size limits count these bytes."""
-    return json.dumps(value).encode("utf-8")
+    """value as the wire carries it (UTF-8 JSON): the size limits count these bytes; ValueError for NaN/Infinity."""
+    return json.dumps(value, allow_nan=False).encode("utf-8")
+
+
+def _not_json(name: str) -> None:
+    """Refuse the NaN, Infinity or -Infinity Python's json reads: no JSON, and dumps() couldn't send it on."""
+    raise ValueError(f"{name} is not JSON")
 
 
 def loads(data: bytes) -> Any:
     """A JSON value from wire bytes; ValueError when they are not JSON (or not UTF-8)."""
-    return json.loads(data.decode("utf-8"))
+    return json.loads(data.decode("utf-8"), parse_constant=_not_json)
 
 
 def encode_frame(body: bytes) -> bytes:

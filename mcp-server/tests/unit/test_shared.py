@@ -146,6 +146,11 @@ def check_codecs(runtime: Any, wire: Any, C: Any) -> None:
         assert wire.loads(wire.dumps(v)) == v
     raises(ValueError, wire.loads, b"{oops")
     raises(ValueError, wire.loads, b"\xff\xfe")
+    # NaN and the infinities aren't JSON: a strict parser (the browser's) refuses the whole message
+    for v in (float("nan"), float("inf"), {"payload": {"x": -float("inf")}}):
+        raises(ValueError, wire.dumps, v)
+    for b in (b"NaN", b'{"x": Infinity}', b"[-Infinity]"):
+        raises(ValueError, wire.loads, b)
     line = wire.request_line("r1", "getTabs", {"tabId": 5})
     assert line.endswith(b"\n") and line.count(b"\n") == 1, line
     assert list(json.loads(line).items()) == [("id", "r1"), ("action", "getTabs"), ("payload", {"tabId": 5})], line
@@ -153,7 +158,7 @@ def check_codecs(runtime: Any, wire: Any, C: Any) -> None:
     assert list(json.loads(out).items()) == [("id", None), ("result", {"error": "bad request: not JSON"})] and out.endswith(b"\n"), out
     assert wire.encode_line({"x": "a\nb"}).count(b"\n") == 1
     assert wire.PROTOCOL == 1
-    print("PASS [H4] dumps/loads are BASE's json bytes; request and reply lines keep BASE's keys and order; protocol 1")
+    print("PASS [H4] dumps/loads are BASE's json bytes (NaN and infinities refused); request and reply lines keep BASE's keys and order; protocol 1")
 
 
 def check_socket_path(runtime: Any, wire: Any, C: Any) -> None:
