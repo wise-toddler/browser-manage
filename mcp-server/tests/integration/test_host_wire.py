@@ -704,7 +704,8 @@ def check_added_again() -> None:
         host("c", browser="chrome", name=None, browsers=chrome.udd)
         assert wait_for(lambda: registry(run)["chrome-c"].get("browser_name") == "Research"), registry(run)
         got = client.call("getTabs", {}, profile="research")
-        assert isinstance(got, ExtFailure) and got.message == "Profile 'research' not found. Active: ['Research (chrome-c)']", got
+        assert isinstance(got, ExtFailure) and got.message.startswith(
+            "Profile 'research' not found. Active: ['Research (chrome-c)']; research (firefox-two) was connected "), got
     finally:
         for ext in list(running):
             stop(ext)
@@ -737,7 +738,8 @@ def check_denied_folder() -> None:
         ext = Ext(run, "work", name=None, browser="chrome", browsers=edge.udd)
         started(ext, "chrome-work")
         got = client.call("getTabs", {}, profile="work")
-        assert isinstance(got, ExtFailure) and got.message == "Profile 'work' not found. Active: ['chrome-work']", got
+        assert isinstance(got, ExtFailure) and got.message.startswith(
+            "Profile 'work' not found. Active: ['chrome-work']; work (edge-old) was connected "), got
         ext.close()
         exited(ext)
         # Removed and added again: a new id without a name, until the user types it in the popup again

@@ -14,6 +14,8 @@ the tag matches the manifest and the version has a section here).
 - `bm tabs` and `bm predictions` print a page's title without terminal control characters.
 - A download into a folder whose server-given name starts with dots and spaces (`. .report.pdf`) is saved as `report.pdf`
   instead of being refused as hidden.
+- A call that names a profile which left in the last 5 minutes (its browser closed, or the extension is reloading) says how
+  long ago it was connected, not only "not found".
 
 ## 4.1.0 (2026-12-23)
 

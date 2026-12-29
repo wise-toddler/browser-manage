@@ -272,6 +272,11 @@ def remembered(*entries: dict[str, Any] | bytes) -> None:
         f.write(data)
 
 
+def left(who: str, seconds: int) -> str:
+    """What 'not found' adds for a profile that was connected lately."""
+    return f"; {who} was connected {seconds}s ago and isn't now: if its browser is still open, try again in a few seconds"
+
+
 def reaches(c: Any, net: FakeNet, asked: str, want: dict[str, Any]) -> None:
     """A call naming `asked` goes to want's host, and named() says so too."""
     net.hosts.clear()
@@ -320,10 +325,30 @@ def check_folder_is_no_name() -> None:
         clock, net, c = world([other])
         reaches(c, net, "Profile 1", other)
         clock, net, c = world([work])
-        refused(c, "Profile 1", "Profile 'Profile 1' not found. Active: ['work (edge-a1)']")
+        refused(c, "Profile 1", "Profile 'Profile 1' not found. Active: ['work (edge-a1)']" + (left("Profile 1 (edge-b2)", 0) if known else ""))
         assert c.named("Profile 1") == [] and net.exchanges == []
     os.unlink(NAMES)
     print("PASS [NM1] 'Profile 1' is the profile called that, never the one in that folder, whichever is online")
+
+
+def check_seen_lately() -> None:
+    """[NM1] a name not found whose profile was connected in the last STALE_ENTRY_S says how long ago; an older, unknown or ambiguous one doesn't."""
+    home, other = entry("b2", "home"), entry("c3", None, browser="chrome", browser_name="Other")
+    for asked, seen, want in (("home", 40, left("home (edge-b2)", 40)), (" EDGE-b2 ", 0, left("home (edge-b2)", 0)),
+                              ("home", C.STALE_ENTRY_S, ""), ("home", -5, ""), ("nope", 40, "")):
+        remembered(dict(home, last_seen=NOW - seen), other)
+        clock, net, c = world([other])
+        refused(c, asked, f"Profile '{asked}' not found. Active: ['Other (chrome-c3)']{want}")
+        assert net.exchanges == [], net.exchanges
+    # A part of two offline keys names neither
+    remembered(home, entry("b9", "job"))
+    clock, net, c = world([other])
+    refused(c, "edge-b", "Profile 'edge-b' not found. Active: ['Other (chrome-c3)']")
+    # Renamed since: the old name is nobody's
+    clock, net, c = world([dict(home, name="job"), other])
+    refused(c, "home", f"Profile 'home' not found. Active: {[label(dict(home, name='job')), 'Other (chrome-c3)']}")
+    os.unlink(NAMES)
+    print("PASS [NM1] a profile gone for less than STALE_ENTRY_S: 'not found' says when it was connected; gone longer, unknown or ambiguous: as before")
 
 
 def check_offline_names() -> None:
@@ -333,7 +358,7 @@ def check_offline_names() -> None:
     clock, net, c = world([edge, chrome])
     reaches(c, net, "work", edge)
     clock, net, c = world([chrome])
-    refused(c, "work", "Profile 'work' not found. Active: ['Work (chrome-b2)']")
+    refused(c, "work", "Profile 'work' not found. Active: ['Work (chrome-b2)']" + left("work (edge-a1)", 0))
     reaches(c, net, "chrome/work", chrome)
     one, two = entry("a1", None, browser_name="Personal"), entry("b2", None, browser="chrome", browser_name="Personal")
     remembered(one, two)
@@ -889,7 +914,7 @@ def check_skew_hint() -> None:
 def main() -> None:
     """Run every check; list the failures at the end."""
     failed = []
-    checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_browser_names, check_folder_is_no_name, check_offline_names, check_wrong_typed_entries, check_huge_entry_numbers, check_corrupt_registry, check_deep_registry,
+    checks = [check_no_profile, check_ambiguous_and_not_found, check_match_order, check_exact_key_beats_containing, check_browser_names, check_folder_is_no_name, check_seen_lately, check_offline_names, check_wrong_typed_entries, check_huge_entry_numbers, check_corrupt_registry, check_deep_registry,
               check_stale_entries, check_stale_ping_only_requested, check_registry_read_once, check_registry_owner, check_socket_owner, check_socket_folder, check_timed_out_sentinel,
               check_request_too_large, check_one_deadline, check_reply_still_arriving, check_newline_in_chunks, check_os_errors,
               check_bad_replies, check_deep_reply, check_wire_goldens, check_unsafe_never_resent, check_safe_unless_clear,
