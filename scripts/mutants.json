@@ -1793,8 +1793,8 @@
    "id": "M127b",
    "row": "sign-off: a table without an Approved column needs no approval",
    "file": "scripts/check_signoff.py",
-   "find": " and row[-1].lower() == \"approved\":",
-   "replace": ":",
+   "find": "if header and row[-1].lower() == \"approved\":",
+   "replace": "if header:",
    "target": "py",
    "tests": [
     "mcp-server/tests/unit/test_signoff.py"
