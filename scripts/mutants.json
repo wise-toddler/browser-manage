@@ -2108,6 +2108,17 @@
    "tests": [
     "extension/test/chrome/page_fns.test.mjs"
    ]
+  },
+  {
+   "id": "M135",
+   "row": "golden rows: an approved row rewritten to less than half its text covers a new golden change",
+   "file": "scripts/check_golden_rows.py",
+   "find": "        rows = [row for row in rows if row[-1:] != old[-1:] or files.isdisjoint(JSON_NAME.findall(\" | \".join(row)))]\n",
+   "replace": "",
+   "target": "py",
+   "tests": [
+    "mcp-server/tests/unit/test_golden_rows.py"
+   ]
   }
  ],
  "removed": [
